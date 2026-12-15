@@ -14,6 +14,8 @@ export interface LampPlacement {
 export interface BuiltDistrict {
   key: string;
   group: THREE.Group;
+  buildingsGroup: THREE.Group;
+  farGroup: THREE.Group;
   minorGroup: THREE.Group;
   detailGroup: THREE.Group;
   bodies: CANNON.Body[];
@@ -37,7 +39,19 @@ export class CityBuilder {
   private readonly lampPoolMaterial: THREE.MeshBasicMaterial;
   private readonly groundMaterial: THREE.MeshStandardMaterial;
   private readonly skylineMaterial: THREE.MeshStandardMaterial;
+  private readonly farBuildingMaterial: THREE.MeshStandardMaterial;
   private readonly built = new Map<string, BuiltDistrict>();
+
+  // Proximity-based static collision: only buildings near the player keep CANNON bodies
+  // attached to the world, so physics cost stays constant (~100 bodies) instead of
+  // growing with every streamed 1 km² district (thousands of bodies).
+  private readonly attachedBodies = new Set<CANNON.Body>();
+  private static readonly COLLIDER_RADIUS = 190;
+  private physFocusX = 0;
+  private physFocusZ = 0;
+  private lastSyncX = Number.NaN;
+  private lastSyncZ = Number.NaN;
+  private hasPhysFocus = false;
 
   // Pooled dynamic point lights attached to the nearest streetlamps at night
   private readonly lampLights: THREE.PointLight[] = [];
@@ -234,6 +248,12 @@ export class CityBuilder {
       metalness: 0.1,
     });
 
+    this.farBuildingMaterial = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.93,
+      metalness: 0.02,
+    });
+
     for (let i = 0; i < 8; i++) {
       const pl = new THREE.PointLight(0xffcf88, 0, 42, 1.65);
       pl.castShadow = false;
@@ -316,8 +336,11 @@ export class CityBuilder {
   public unloadDistrict(key: string): void {
     const d = this.built.get(key);
     if (!d) return;
-    if (d.bodiesAttached) {
-      for (const b of d.bodies) this.physics.world.removeBody(b);
+    for (const b of d.bodies) {
+      if (this.attachedBodies.has(b)) {
+        this.physics.world.removeBody(b);
+        this.attachedBodies.delete(b);
+      }
     }
     this.scene.remove(d.group);
     d.group.traverse((obj) => {
@@ -332,17 +355,65 @@ export class CityBuilder {
     this.built.delete(key);
   }
 
-  public buildDistrict(chunk: OsmChunk, attachPhysics = true): BuiltDistrict {
+  /**
+   * Keeps CANNON colliders attached only for buildings within COLLIDER_RADIUS of the
+   * active focus (player/camera). Called every frame; cheap no-op unless focus moved.
+   */
+  public syncPhysicsProximity(focusX: number, focusZ: number, force = false): void {
+    const dxFocus = focusX - this.lastSyncX;
+    const dzFocus = focusZ - this.lastSyncZ;
+    if (!force && this.hasPhysFocus && dxFocus * dxFocus + dzFocus * dzFocus < 100) return;
+    this.lastSyncX = focusX;
+    this.lastSyncZ = focusZ;
+    this.physFocusX = focusX;
+    this.physFocusZ = focusZ;
+    this.hasPhysFocus = true;
+
+    const rSq = CityBuilder.COLLIDER_RADIUS * CityBuilder.COLLIDER_RADIUS;
+    for (const d of this.built.values()) {
+      if (d.lod >= 3) continue;
+      let anyAttached = false;
+      for (const b of d.bodies) {
+        const dx = b.position.x - focusX;
+        const dz = b.position.z - focusZ;
+        const want = dx * dx + dz * dz <= rSq;
+        const has = this.attachedBodies.has(b);
+        if (want && !has) {
+          this.physics.world.addBody(b);
+          this.attachedBodies.add(b);
+        } else if (!want && has) {
+          this.physics.world.removeBody(b);
+          this.attachedBodies.delete(b);
+        }
+        if (want) anyAttached = true;
+      }
+      d.bodiesAttached = anyAttached;
+    }
+  }
+
+  public getPhysicsDebugStats(): { attachedColliders: number; totalWorldBodies: number } {
+    return {
+      attachedColliders: this.attachedBodies.size,
+      totalWorldBodies: this.physics.world.bodies.length,
+    };
+  }
+
+  public buildDistrict(chunk: OsmChunk, _attachPhysics = true): BuiltDistrict {
     const existing = this.built.get(chunk.meta.district);
     if (existing) return existing;
 
     const group = new THREE.Group();
     group.name = `chunk-${chunk.meta.district}`;
+    const buildingsGroup = new THREE.Group();
+    buildingsGroup.name = `chunk-buildings-${chunk.meta.district}`;
+    const farGroup = new THREE.Group();
+    farGroup.name = `chunk-far-${chunk.meta.district}`;
+    farGroup.visible = false;
     const minorGroup = new THREE.Group();
     minorGroup.name = `chunk-minor-${chunk.meta.district}`;
     const detailGroup = new THREE.Group();
     detailGroup.name = `chunk-detail-${chunk.meta.district}`;
-    group.add(minorGroup, detailGroup);
+    group.add(buildingsGroup, farGroup, minorGroup, detailGroup);
 
     const bodies: CANNON.Body[] = [];
     const lampPlacements: LampPlacement[] = [];
@@ -360,15 +431,22 @@ export class CityBuilder {
       utilityPlacements,
       wireSegments
     );
-    const renderedBldgs = this.buildBuildings(chunk.buildings, group, detailGroup, bodies);
+    const renderedBldgs = this.buildBuildings(
+      chunk.buildings,
+      buildingsGroup,
+      farGroup,
+      detailGroup,
+      bodies
+    );
     this.buildStreetLamps(lampPlacements, detailGroup);
     this.buildUtilityPolesAndWires(utilityPlacements, wireSegments, detailGroup);
     this.buildLandmarks(chunk, group, bodies);
 
     const lampPositions = lampPlacements.map((l) => l.pos);
 
-    if (!attachPhysics) {
-      for (const b of bodies) {
+    // Colliders start detached; proximity sync attaches only the ones near the player.
+    for (const b of bodies) {
+      if (this.physics.world.bodies.includes(b)) {
         this.physics.world.removeBody(b);
       }
     }
@@ -381,40 +459,50 @@ export class CityBuilder {
     const record: BuiltDistrict = {
       key: chunk.meta.district,
       group,
+      buildingsGroup,
+      farGroup,
       minorGroup,
       detailGroup,
       bodies,
-      bodiesAttached: attachPhysics,
-      lod: attachPhysics ? 0 : 2,
+      bodiesAttached: false,
+      lod: 0,
       lampPositions,
       buildingCount: renderedBldgs,
     };
     this.built.set(chunk.meta.district, record);
+    if (this.hasPhysFocus) {
+      this.syncPhysicsProximity(this.physFocusX, this.physFocusZ, true);
+    }
     return record;
   }
 
   /**
-   * 3-tier Chunk LOD:
-   * 0 = Full detail (buildings, roads, sidewalks, props, trees, streetlights, physics)
-   * 1 = Medium LOD (buildings, major + minor roads, no detail props/trees/physics)
-   * 2 = Far skyline LOD (buildings & major arteries only)
-   * 3 = Culled / unloaded
+   * 4-tier Chunk LOD:
+   * 0 = Full detail (detailed facades, roads, sidewalks, props, trees, streetlights)
+   * 1 = Medium LOD (detailed buildings, major + minor roads, no small props/trees)
+   * 2 = Far LOD (instanced low-poly building blocks + major arteries + parks)
+   * 3 = Culled / hidden
    */
   public setChunkLOD(key: string, lod: ChunkLOD): void {
     const d = this.built.get(key);
     if (!d || d.lod === lod) return;
     d.lod = lod;
     d.group.visible = lod < 3;
+    d.buildingsGroup.visible = lod <= 1;
+    d.farGroup.visible = lod === 2;
     d.minorGroup.visible = lod <= 1;
     d.detailGroup.visible = lod === 0;
 
-    const needPhysics = lod === 0;
-    if (needPhysics && !d.bodiesAttached) {
-      for (const b of d.bodies) this.physics.world.addBody(b);
-      d.bodiesAttached = true;
-    } else if (!needPhysics && d.bodiesAttached) {
-      for (const b of d.bodies) this.physics.world.removeBody(b);
+    if (lod >= 3) {
+      for (const b of d.bodies) {
+        if (this.attachedBodies.has(b)) {
+          this.physics.world.removeBody(b);
+          this.attachedBodies.delete(b);
+        }
+      }
       d.bodiesAttached = false;
+    } else if (this.hasPhysFocus) {
+      this.syncPhysicsProximity(this.physFocusX, this.physFocusZ, true);
     }
   }
 
@@ -469,6 +557,7 @@ export class CityBuilder {
     const neemCenters: THREE.Vector3[] = [];
     const gulmoharCenters: THREE.Vector3[] = [];
     const palmCenters: THREE.Vector3[] = [];
+    const benchPlacements: { x: number; z: number; rotY: number }[] = [];
 
     for (const area of areas) {
       if (area.ring.length < 3) continue;
@@ -502,7 +591,7 @@ export class CityBuilder {
         }
         const spanX = maxX - minX;
         const spanZ = maxZ - minZ;
-        const count = Math.min(44, Math.max(4, Math.floor((spanX * spanZ) / 700)));
+        const count = Math.min(72, Math.max(5, Math.floor((spanX * spanZ) / 620)));
         for (let i = 0; i < count; i++) {
           const tx = minX + (0.08 + Math.random() * 0.84) * spanX;
           const tz = minZ + (0.08 + Math.random() * 0.84) * spanZ;
@@ -511,6 +600,41 @@ export class CityBuilder {
             else if (i % 4 === 1) gulmoharCenters.push(new THREE.Vector3(tx, 0, tz));
             else neemCenters.push(new THREE.Vector3(tx, 0, tz));
           }
+        }
+
+        // Park benches set just inside the boundary, facing the lawn/interior
+        let cSumX = 0;
+        let cSumZ = 0;
+        for (const [rx, rz] of area.ring) {
+          cSumX += rx;
+          cSumZ += rz;
+        }
+        const centX = cSumX / area.ring.length;
+        const centZ = cSumZ / area.ring.length;
+        const maxBenches = Math.min(8, Math.max(2, Math.floor((spanX + spanZ) / 130)));
+        let placedBenches = 0;
+        const nRing = area.ring.length;
+        for (let e = 0; e < nRing && placedBenches < maxBenches; e++) {
+          const [ax, az] = area.ring[e];
+          const [bx2, bz2] = area.ring[(e + 1) % nRing];
+          const edgeLen = Math.hypot(bx2 - ax, bz2 - az);
+          if (edgeLen < 26 || edgeLen > 260) continue;
+          const mx = (ax + bx2) * 0.5;
+          const mz = (az + bz2) * 0.5;
+          const towardX = centX - mx;
+          const towardZ = centZ - mz;
+          const towardLen = Math.hypot(towardX, towardZ);
+          if (towardLen < 8) continue;
+          const inset = Math.min(7, Math.max(3, towardLen * 0.06));
+          const bxPos = mx + (towardX / towardLen) * inset;
+          const bzPos = mz + (towardZ / towardLen) * inset;
+          if (!this.pointInPolygon(bxPos, bzPos, area.ring)) continue;
+          benchPlacements.push({
+            x: bxPos,
+            z: bzPos,
+            rotY: Math.atan2(towardX, towardZ),
+          });
+          placedBenches++;
         }
       }
     }
@@ -536,6 +660,33 @@ export class CityBuilder {
     if (neemCenters.length > 0) this.buildNeemTrees(neemCenters, detailGroup, false);
     if (gulmoharCenters.length > 0) this.buildNeemTrees(gulmoharCenters, detailGroup, true);
     if (palmCenters.length > 0) this.buildPalmTrees(palmCenters, detailGroup);
+    if (benchPlacements.length > 0) this.buildParkBenches(benchPlacements, detailGroup);
+  }
+
+  private buildParkBenches(benches: { x: number; z: number; rotY: number }[], parent: THREE.Group): void {
+    const seat = new THREE.BoxGeometry(1.9, 0.1, 0.52);
+    seat.translate(0, 0.46, 0);
+    const back = new THREE.BoxGeometry(1.9, 0.46, 0.09);
+    back.rotateX(-0.14);
+    back.translate(0, 0.80, -0.27);
+    const legL = new THREE.BoxGeometry(0.14, 0.46, 0.48);
+    legL.translate(-0.76, 0.23, 0);
+    const legR = new THREE.BoxGeometry(0.14, 0.46, 0.48);
+    legR.translate(0.76, 0.23, 0);
+    const benchGeo = mergeGeometries([seat, back, legL, legR], false)!;
+    const benchMat = new THREE.MeshStandardMaterial({ color: 0x9a6a3c, roughness: 0.86, metalness: 0.02 });
+    const inst = new THREE.InstancedMesh(benchGeo, benchMat, benches.length);
+    inst.receiveShadow = true;
+    const dummy = new THREE.Object3D();
+    benches.forEach((b, idx) => {
+      dummy.position.set(b.x, 0.02, b.z);
+      dummy.rotation.set(0, b.rotY, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      inst.setMatrixAt(idx, dummy.matrix);
+    });
+    inst.computeBoundingSphere();
+    parent.add(inst);
   }
 
   private buildNeemTrees(positions: THREE.Vector3[], parent: THREE.Group, isGulmohar = false): void {
@@ -1147,10 +1298,12 @@ export class CityBuilder {
   private buildBuildings(
     buildings: BuildingData[],
     parent: THREE.Group,
+    farParent: THREE.Group,
     detailGroup: THREE.Group,
     bodies: CANNON.Body[]
   ): number {
     const buckets: THREE.BufferGeometry[][] = Array.from({ length: 10 }, () => []);
+    const farBlocks: { cx: number; cy: number; cz: number; sx: number; sy: number; sz: number; rotY: number; colorHex: number }[] = [];
     const roofCaps: { cx: number; y: number; cz: number; sx: number; sz: number; rotY: number }[] = [];
     const roofProps: { x: number; y: number; z: number }[] = [];
     const mumties: { x: number; y: number; z: number; rotY: number }[] = [];
@@ -1158,6 +1311,10 @@ export class CityBuilder {
     const awnings: { x: number; y: number; z: number; sx: number; rotY: number; idx: number }[] = [];
     const compoundWalls: { x: number; y: number; z: number; sx: number; sz: number; rotY: number }[] = [];
     const compoundGates: { x: number; y: number; z: number; rotY: number }[] = [];
+    const farPalette = [
+      0xc9c2b6, 0xd8cfc0, 0xbfb6a8, 0xd9c7ad, 0xc7b299, 0xe0d6c8, 0xb7c0cc, 0xcbb7a6,
+      0xd2cbc0, 0xbcc4c9,
+    ];
     let renderedCount = 0;
 
     for (const b of buildings) {
@@ -1227,6 +1384,18 @@ export class CityBuilder {
 
         const sinR = Math.sin(obb.rotY);
         const cosR = Math.cos(obb.rotY);
+
+        // Far LOD2 proxy block (single instanced box per building)
+        farBlocks.push({
+          cx: obb.cx,
+          cy: b.minHeight + depth * 0.5,
+          cz: obb.cz,
+          sx: obb.hx * 2,
+          sy: depth,
+          sz: obb.hz * 2,
+          rotY: obb.rotY,
+          colorHex: farPalette[paletteIdx % farPalette.length],
+        });
 
         // Rooftop parapet trim, staircase mumty & Sintex water tanks (instanced in detailGroup)
         if (obb.hx > 2.2 && obb.hz > 2.2) {
@@ -1319,6 +1488,27 @@ export class CityBuilder {
     });
 
     const dummy = new THREE.Object3D();
+
+    // Far LOD2 proxy: one InstancedMesh per chunk (12 tris / building instead of full extrusions)
+    if (farBlocks.length > 0) {
+      const unitBox = new THREE.BoxGeometry(1, 1, 1);
+      const farInst = new THREE.InstancedMesh(unitBox, this.farBuildingMaterial, farBlocks.length);
+      farInst.castShadow = false;
+      farInst.receiveShadow = false;
+      const fcol = new THREE.Color();
+      farBlocks.forEach((fb, idx) => {
+        dummy.position.set(fb.cx, fb.cy, fb.cz);
+        dummy.rotation.set(0, fb.rotY, 0);
+        dummy.scale.set(fb.sx, fb.sy, fb.sz);
+        dummy.updateMatrix();
+        farInst.setMatrixAt(idx, dummy.matrix);
+        fcol.setHex(fb.colorHex);
+        farInst.setColorAt(idx, fcol);
+      });
+      if (farInst.instanceColor) farInst.instanceColor.needsUpdate = true;
+      farInst.computeBoundingSphere();
+      farParent.add(farInst);
+    }
 
     if (roofCaps.length > 0) {
       const capGeo = new THREE.BoxGeometry(1, 0.38, 1);

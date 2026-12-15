@@ -37,6 +37,10 @@ const GUJARATI_SHOPS = [
   { guj: 'રાજ લક્ષ્મી જ્વેલર્સ', eng: 'RAJLAXMI JEWELLERS', bg: '#4c1d95', fg: '#fde68a' },
   { guj: 'જય અંબે ટી સ્ટોલ', eng: 'JAI AMBE CHAI', bg: '#713f12', fg: '#fef3c7' },
   { guj: 'સૌરાષ્ટ્ર બુક ડેપો', eng: 'SAURASHTRA BOOKS', bg: '#0f172a', fg: '#7dd3fc' },
+  { guj: 'જય સોમનાથ પાન ભંડાર', eng: 'JAI SOMNATH PAAN', bg: '#14532d', fg: '#fef9c3' },
+  { guj: 'આશાપુરી કિરાણા સ્ટોર', eng: 'ASHAPURI KIRANA', bg: '#9a3412', fg: '#fffbeb' },
+  { guj: 'શિવશક્તિ ઓટો પાર્ટ્સ', eng: 'SHIVSHAKTI AUTO PARTS', bg: '#1e293b', fg: '#fbbf24' },
+  { guj: 'મહાદેવ મિઠાઈ ભંડાર', eng: 'MAHADEV SWEETS', bg: '#831843', fg: '#fce7f3' },
 ];
 
 export function createCityTextures(): CityTextureSet {
@@ -195,8 +199,61 @@ export function createCityTextures(): CityTextureSet {
   const sidewalkNormal = makeNormalTex('/textures/pbr/pavement_02_nor.jpg', 1);
   const sidewalkRough = makeRoughTex('/textures/pbr/pavement_02_rough.jpg', 215, 1);
 
-  // 3. Real CC0 Natural Earth & Grass (aerial_grass_rock) + Lush Park Lawn
-  const groundMap = makePbrColorTex('/textures/pbr/aerial_grass_rock_diff.jpg', '#8c7d65', 520);
+  // 3. Semi-arid Urban Earth Ground (derived from CC0 aerial_grass_rock, re-graded to
+  // packed dusty soil so built-up city plots read as Rajkot's dry urban ground while
+  // proper parks stay lush green via the separate parkMaterial) + Lush Park Lawn
+  const ugc = document.createElement('canvas');
+  ugc.width = 512;
+  ugc.height = 512;
+  const ugctx = ugc.getContext('2d')!;
+  const paintUrbanGround = (img?: HTMLImageElement) => {
+    if (img) {
+      ugctx.drawImage(img, 0, 0, 512, 512);
+      const id = ugctx.getImageData(0, 0, 512, 512);
+      const d = id.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i];
+        const g = d[i + 1];
+        const b = d[i + 2];
+        const lum = 0.3 * r + 0.59 * g + 0.11 * b;
+        // Blend half original detail, half warm compacted-earth luminance
+        d[i] = Math.min(255, (lum * 1.16 + 24) * 0.62 + r * 0.38);
+        d[i + 1] = Math.min(255, (lum * 1.01 + 14) * 0.62 + g * 0.38);
+        d[i + 2] = Math.min(255, (lum * 0.82 + 4) * 0.62 + b * 0.38);
+      }
+      ugctx.putImageData(id, 0, 0);
+    } else {
+      ugctx.fillStyle = '#a5947c';
+      ugctx.fillRect(0, 0, 512, 512);
+      for (let i = 0; i < 9000; i++) {
+        const v = 128 + Math.floor(Math.random() * 58);
+        ugctx.fillStyle = `rgba(${v + 16},${v + 3},${v - 18},0.45)`;
+        ugctx.fillRect(Math.random() * 512, Math.random() * 512, 2 + Math.random() * 4, 2 + Math.random() * 4);
+      }
+    }
+    // Scattered gravel / dusty earth patches for close-up detail
+    for (let i = 0; i < 850; i++) {
+      const x = Math.random() * 512;
+      const y = Math.random() * 512;
+      const w = 2 + Math.random() * 8;
+      const h = 1 + Math.random() * 4;
+      ugctx.fillStyle =
+        i % 4 === 0
+          ? 'rgba(118, 100, 78, 0.26)'
+          : i % 4 === 1
+            ? 'rgba(202, 186, 160, 0.22)'
+            : i % 4 === 2
+              ? 'rgba(102, 90, 72, 0.18)'
+              : 'rgba(158, 148, 116, 0.16)';
+      ugctx.fillRect(x, y, w, h);
+    }
+  };
+  paintUrbanGround();
+  const groundMap = makeCanvasTex(ugc, 520, true);
+  loader.load('/textures/pbr/aerial_grass_rock_diff.jpg', (img) => {
+    paintUrbanGround(img);
+    groundMap.needsUpdate = true;
+  });
   const groundNormal = makeNormalTex('/textures/pbr/aerial_grass_rock_nor.jpg', 520);
   const groundRough = makeRoughTex('/textures/pbr/aerial_grass_rock_rough.jpg', 235, 520);
 
@@ -428,15 +485,55 @@ export function createCityTextures(): CityTextureSet {
                 ctx.fillRect(winX, sy, winW, 4);
               }
             } else {
+              // Open shopfront: warm lit interior visible even in daytime, with
+              // shelves, colourful goods and glass mullions for a lively bazaar feel.
               const sg = ctx.createLinearGradient(winX, winY, winX, winY + winH);
-              sg.addColorStop(0, '#334155');
-              sg.addColorStop(1, '#1e293b');
+              sg.addColorStop(0, '#3a2a18');
+              sg.addColorStop(0.35, '#7a592e');
+              sg.addColorStop(0.78, '#b98544');
+              sg.addColorStop(1, '#d6a35c');
               ctx.fillStyle = sg;
               ctx.fillRect(winX, winY, winW, winH);
-              rfctx.fillStyle = '#141414';
+              rfctx.fillStyle = '#3a3a3a';
               rfctx.fillRect(winX, winY, winW, winH);
 
-              // Warm recessed shop interior gradient with shelf/mullion silhouettes
+              // Dark shelf ledges
+              ctx.fillStyle = 'rgba(28, 18, 8, 0.72)';
+              ctx.fillRect(winX + 8, winY + 56, winW - 16, 5);
+              ctx.fillRect(winX + 8, winY + 102, winW - 16, 5);
+              // Assorted packaged goods on shelves
+              const goodsCols = [
+                '#dc2626', '#2563eb', '#16a34a', '#f59e0b', '#f8fafc',
+                '#a855f7', '#0ea5e9', '#fde047', '#ec4899',
+              ];
+              for (let gi = 0; gi < 20; gi++) {
+                const colIdx = (gi + col * 3 + pal.shopOffset) % goodsCols.length;
+                ctx.fillStyle = goodsCols[colIdx];
+                ctx.globalAlpha = 0.86;
+                const gx = winX + 12 + (gi % 10) * 20;
+                const gy = gi < 10 ? winY + 32 + ((gi * 7) % 6) : winY + 76 + ((gi * 5) % 7);
+                ctx.fillRect(gx, gy, 13, gi < 10 ? 24 - ((gi * 7) % 6) : 26 - ((gi * 5) % 7));
+                ctx.globalAlpha = 1;
+              }
+              // Glass panes & dark mullions
+              ctx.fillStyle = '#0f172a';
+              ctx.fillRect(winX + winW * 0.48, winY, 8, winH);
+              ctx.fillRect(winX, winY, 6, winH);
+              ctx.fillRect(winX + winW - 6, winY, 6, winH);
+              // Diagonal glass reflection streaks
+              ctx.strokeStyle = 'rgba(224, 242, 254, 0.30)';
+              ctx.lineWidth = 9;
+              ctx.beginPath();
+              ctx.moveTo(winX + 22, winY + winH - 4);
+              ctx.lineTo(winX + 88, winY + 4);
+              ctx.stroke();
+              ctx.lineWidth = 4;
+              ctx.beginPath();
+              ctx.moveTo(winX + 42, winY + winH - 4);
+              ctx.lineTo(winX + 108, winY + 4);
+              ctx.stroke();
+
+              // Matching warm emissive glow for dusk/night activation
               const eg = ectx.createLinearGradient(winX, winY, winX, winY + winH);
               eg.addColorStop(0, '#9a6e38');
               eg.addColorStop(0.55, '#593d1c');

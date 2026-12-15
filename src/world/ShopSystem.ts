@@ -199,21 +199,82 @@ export class ShopSystem {
     kiosk.position.set(x, 0, z);
     kiosk.rotation.y = heading;
 
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.78 });
-    const awningMat = new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.6 });
+    const accentCss = `#${accentHex.toString(16).padStart(6, '0')}`;
+    const accentMat = new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.58 });
     const counterMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.65 });
+
+    // Painted plaster stall wall texture with rolling shutter + grilled side windows,
+    // so the kiosk looks like a real roadside shop from every direction.
+    const wallCanvas = document.createElement('canvas');
+    wallCanvas.width = 512;
+    wallCanvas.height = 432;
+    const wctx = wallCanvas.getContext('2d')!;
+    wctx.fillStyle = '#efe7d7';
+    wctx.fillRect(0, 0, 512, 432);
+    for (let i = 0; i < 1600; i++) {
+      const v = 200 + Math.floor(Math.random() * 38);
+      wctx.fillStyle = `rgba(${v},${v - 8},${v - 22},0.20)`;
+      wctx.fillRect(Math.random() * 512, Math.random() * 432, 2, 2);
+    }
+    // Painted accent plinth & parapet bands
+    wctx.fillStyle = accentCss;
+    wctx.fillRect(0, 0, 512, 34);
+    wctx.fillRect(0, 398, 512, 34);
+    wctx.fillStyle = 'rgba(15,23,42,0.28)';
+    wctx.fillRect(0, 34, 512, 5);
+    wctx.fillRect(0, 393, 512, 5);
+    // Central rolling shutter
+    const shG = wctx.createLinearGradient(0, 64, 0, 372);
+    shG.addColorStop(0, '#9aa7b8');
+    shG.addColorStop(0.5, '#c3cedb');
+    shG.addColorStop(1, '#8794a6');
+    wctx.fillStyle = shG;
+    wctx.fillRect(140, 62, 232, 310);
+    wctx.fillStyle = 'rgba(30,41,59,0.42)';
+    for (let sy = 70; sy < 370; sy += 15) wctx.fillRect(144, sy, 224, 3);
+    wctx.strokeStyle = '#475569';
+    wctx.lineWidth = 6;
+    wctx.strokeRect(140, 62, 232, 310);
+    // Side grilled display windows
+    for (const wx of [26, 396]) {
+      wctx.fillStyle = '#475569';
+      wctx.fillRect(wx - 4, 70, 92, 142);
+      const wg = wctx.createLinearGradient(wx, 74, wx, 208);
+      wg.addColorStop(0, '#2c4257');
+      wg.addColorStop(1, '#162433');
+      wctx.fillStyle = wg;
+      wctx.fillRect(wx, 74, 84, 134);
+      wctx.fillStyle = '#0f172a';
+      for (let gx = wx + 10; gx < wx + 84; gx += 16) wctx.fillRect(gx, 74, 4, 134);
+      wctx.fillRect(wx, 136, 84, 4);
+    }
+    // Colourful local product posters on the lower side walls
+    const posterCols = ['#f59e0b', '#dc2626', '#16a34a', '#2563eb'];
+    for (const px of [34, 404]) {
+      wctx.fillStyle = '#f8fafc';
+      wctx.fillRect(px, 244, 72, 110);
+      wctx.fillStyle = posterCols[(px + accentHex) % posterCols.length];
+      wctx.fillRect(px, 244, 72, 26);
+      wctx.fillStyle = posterCols[(px + accentHex + 2) % posterCols.length];
+      wctx.fillRect(px + 6, 280, 60, 30);
+      wctx.fillStyle = 'rgba(30,41,59,0.55)';
+      wctx.fillRect(px + 8, 320, 56, 5);
+      wctx.fillRect(px + 8, 332, 40, 5);
+    }
+    const wallTex = new THREE.CanvasTexture(wallCanvas);
+    wallTex.colorSpace = THREE.SRGBColorSpace;
+    wallTex.anisotropy = 4;
+    const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.82 });
 
     const body = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.7, 2.2), wallMat);
     body.position.set(0, 1.35, 0);
     body.castShadow = true;
     body.receiveShadow = true;
 
-    const awning = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.16, 1.15), awningMat);
-    awning.position.set(0, 2.38, -1.35);
-    awning.rotation.x = 0.22;
-
-    const counter = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.9, 0.5), counterMat);
-    counter.position.set(0, 0.45, -1.25);
+    // Overhanging roof slab + trim
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(3.64, 0.2, 2.76), accentMat);
+    roof.position.set(0, 2.8, 0);
+    roof.castShadow = true;
 
     // Bilingual Gujarati + English illuminated shop fascia
     const canvas = document.createElement('canvas');
@@ -226,12 +287,12 @@ export class ShopSystem {
     ctx.lineWidth = 6;
     ctx.strokeRect(4, 4, 504, 120);
     ctx.fillStyle = '#ffd166';
-    ctx.font = 'bold 34px "Noto Sans Gujarati", "Segoe UI", sans-serif';
+    ctx.font = 'bold 36px "Nirmala UI", "Shruti", "Noto Sans Gujarati", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(gujarati, 256, 56);
+    ctx.fillText(gujarati, 256, 56, 480);
     ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 26px "Segoe UI", sans-serif';
-    ctx.fillText(name, 256, 100);
+    ctx.font = 'bold 25px "Segoe UI", sans-serif';
+    ctx.fillText(name, 256, 100, 480);
 
     const signTex = new THREE.CanvasTexture(canvas);
     signTex.colorSpace = THREE.SRGBColorSpace;
@@ -242,11 +303,27 @@ export class ShopSystem {
       emissiveIntensity: 0.42,
       roughness: 0.4,
     });
-    const signBoard = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 0.8), signMat);
-    signBoard.position.set(0, 2.85, -1.12);
-    signBoard.rotation.y = Math.PI;
 
-    kiosk.add(body, awning, counter, signBoard);
+    kiosk.add(body, roof);
+
+    // Front (counter side) and back both get a signboard and awning
+    for (const side of [-1, 1]) {
+      const signBoard = new THREE.Mesh(new THREE.PlaneGeometry(3.06, 0.74), signMat);
+      signBoard.position.set(0, 2.02, side * 1.115);
+      signBoard.rotation.y = side === -1 ? Math.PI : 0;
+      kiosk.add(signBoard);
+
+      const awning = new THREE.Mesh(new THREE.BoxGeometry(3.44, 0.14, 0.95), accentMat);
+      awning.position.set(0, 2.56, side * 1.32);
+      awning.rotation.x = side === -1 ? 0.22 : -0.22;
+      awning.castShadow = true;
+      kiosk.add(awning);
+    }
+
+    const counter = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.9, 0.5), counterMat);
+    counter.position.set(0, 0.45, -1.25);
+    counter.castShadow = true;
+    kiosk.add(counter);
     this.scene.add(kiosk);
 
     // Glowing sidewalk trigger ring directly in front of the counter

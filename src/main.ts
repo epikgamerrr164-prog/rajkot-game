@@ -114,6 +114,7 @@ async function initGame(): Promise<void> {
   );
   player.setSensitivity(initialSens);
   player.snapBehind(spawnRoad.heading + Math.PI);
+  cityBuilder.syncPhysicsProximity(spawnRoad.x, spawnRoad.z, true);
 
   // Drivable cars, motorcycles & auto-rickshaws parked cleanly along Race Course Ring Road & Jubilee/Shastri
   const vehicles = new VehicleManager(scene, physics, renderer.domElement, sound);
@@ -577,8 +578,148 @@ async function initGame(): Promise<void> {
     }
   });
 
+  // Performance telemetry (exposed through the debug handle for local verification)
+  const perfStats = {
+    frameMs: 0,
+    physicsMs: 0,
+    renderMs: 0,
+    streamMs: 0,
+  };
+  renderer.info.autoReset = false;
+
   // Expose debug handle for automated runtime verification
   (window as unknown as Record<string, unknown>).__RAJKOT_GAME__ = {
+    getPerfStats: () => ({
+      fps: currentFps,
+      frameMs: Number(perfStats.frameMs.toFixed(2)),
+      physicsMs: Number(perfStats.physicsMs.toFixed(2)),
+      streamMs: Number(perfStats.streamMs.toFixed(2)),
+      renderMs: Number(perfStats.renderMs.toFixed(2)),
+      drawCalls: renderer.info.render.calls,
+      triangles: renderer.info.render.triangles,
+      lines: renderer.info.render.lines,
+      points: renderer.info.render.points,
+      geometries: renderer.info.memory.geometries,
+      textures: renderer.info.memory.textures,
+      renderedBuildings: cityBuilder.getRenderedBuildingCount(),
+      physicsBodies: physics.world.bodies.length,
+      attachedColliders: cityBuilder.getPhysicsDebugStats().attachedColliders,
+      builtChunks: streamer.getBuiltChunkCount(),
+    }),
+    getMapStats: () => mapLoader.getMapDebugStats(),
+    getSceneRoots: () => {
+      return scene.children.map((child) => {
+        let visibleMeshes = 0;
+        let visibleTris = 0;
+        child.traverseVisible((o) => {
+          const m = o as THREE.Mesh;
+          if (m.isMesh) {
+            visibleMeshes++;
+            const geo = m.geometry;
+            const idx = geo.getIndex();
+            const pos = geo.getAttribute('position');
+            let c = idx ? idx.count : pos ? pos.count : 0;
+            if ((m as unknown as { isInstancedMesh?: boolean }).isInstancedMesh) {
+              c *= (m as unknown as { count: number }).count;
+            }
+            visibleTris += c / 3;
+          }
+        });
+        return {
+          name: child.name || '(unnamed)',
+          type: child.type,
+          children: child.children.length,
+          visible: child.visible,
+          visibleMeshes,
+          visibleTris: Math.round(visibleTris),
+        };
+      });
+    },
+    getSceneBreakdown: (topName?: string) => {
+      const out: Record<string, { meshes: number; tris: number; instanced: number; visible: boolean }> = {};
+      scene.traverseVisible((obj) => {
+        const mesh = obj as THREE.Mesh;
+        const isLine = (obj as unknown as { isLine?: boolean }).isLine;
+        if (!mesh.isMesh && !isLine) return;
+        let top: THREE.Object3D = obj;
+        while (top.parent && top.parent !== scene) top = top.parent;
+        const key = top.name || top.type;
+        if (topName && key !== topName) return;
+        const geo = mesh.geometry as THREE.BufferGeometry | undefined;
+        let tris = 0;
+        if (geo) {
+          const idx = geo.getIndex();
+          const pos = geo.getAttribute('position');
+          const count = idx ? idx.count : pos ? pos.count : 0;
+          tris = count / 3;
+        }
+        let subKey = key;
+        if (topName) {
+          // resolve sub-group chain under the chunk group
+          const chain: string[] = [];
+          let cur: THREE.Object3D = obj;
+          while (cur && cur !== top) {
+            if (cur.name) chain.unshift(cur.name);
+            cur = cur.parent!;
+          }
+          const matName =
+            (mesh as THREE.Mesh).material && !Array.isArray((mesh as THREE.Mesh).material)
+              ? ((mesh as THREE.Mesh).material as THREE.Material).type
+              : 'multi';
+          subKey = `${chain.join('/') || 'root'}:${(mesh as unknown as { isInstancedMesh?: boolean }).isInstancedMesh ? 'inst' : isLine ? 'line' : 'mesh'}:${matName}`;
+        }
+        const isInst = Boolean((mesh as unknown as { isInstancedMesh?: boolean }).isInstancedMesh);
+        if (isInst) tris *= (mesh as unknown as { count: number }).count;
+        const rec = out[subKey] || (out[subKey] = { meshes: 0, tris: 0, instanced: 0, visible: true });
+        rec.meshes++;
+        rec.tris += Math.round(tris);
+        if (isInst) rec.instanced++;
+      });
+      return out;
+    },
+    getChunkDetailDebug: (chunkKey: string, groupName?: string) => {
+      const root = scene.getObjectByName(`chunk-${chunkKey}`);
+      if (!root) return null;
+      const target = groupName ? scene.getObjectByName(`${groupName}-${chunkKey}`) ?? root : root;
+      const out: { type: string; tris: number; count: number; color: string; map: boolean }[] = [];
+      target.traverseVisible((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const geo = mesh.geometry;
+        const idx = geo.getIndex();
+        const pos = geo.getAttribute('position');
+        const c = idx ? idx.count : pos ? pos.count : 0;
+        const count = (mesh as unknown as { count?: number }).count ?? 1;
+        const mat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+        out.push({
+          type: (mesh as unknown as { isInstancedMesh?: boolean }).isInstancedMesh ? 'inst' : 'mesh',
+          tris: Math.round((c / 3) * count),
+          count,
+          color: mat && mat.color ? `#${mat.color.getHexString()}` : '',
+          map: Boolean(mat && mat.map),
+        });
+      });
+      return out.sort((a, b) => b.tris - a.tris);
+    },
+    findRoute: (x1: number, z1: number, x2: number, z2: number) => {
+      const t0 = performance.now();
+      const route = mapLoader.findRoute(x1, z1, x2, z2);
+      let dist = 0;
+      for (let i = 1; i < route.length; i++) {
+        dist += Math.hypot(route[i][0] - route[i - 1][0], route[i][1] - route[i - 1][1]);
+      }
+      return {
+        points: route.length,
+        distMeters: Math.round(dist),
+        ms: Number((performance.now() - t0).toFixed(1)),
+        first: route[0],
+        last: route[route.length - 1],
+      };
+    },
+    getRoadsInBounds: (minX: number, maxX: number, minZ: number, maxZ: number) =>
+      mapLoader.getRoadsInBounds(minX, maxX, minZ, maxZ).length,
+    getBuildingsInBounds: (minX: number, maxX: number, minZ: number, maxZ: number) =>
+      mapLoader.getBuildingsInBounds(minX, maxX, minZ, maxZ).length,
     getPlayerPos: () => player.getPosition(),
     getCameraPos: () => camera.position.clone(),
     getStance: () => player.getStance(),
@@ -645,6 +786,47 @@ async function initGame(): Promise<void> {
         z: s.ringMesh.position.z,
       })),
     getWallet: () => ({ rupees, items: Array.from(inventory), sprintBoosted: player.isSprintBoosted() }),
+    raycastScreen: (ndcX: number, ndcY: number) => {
+      const rc = new THREE.Raycaster();
+      rc.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
+      const hits = rc.intersectObjects(scene.children, true).slice(0, 4);
+      return hits.map((h) => {
+        const chain: string[] = [];
+        let cur: THREE.Object3D | null = h.object;
+        while (cur && cur !== scene) {
+          chain.unshift(cur.name || cur.type);
+          cur = cur.parent;
+        }
+        const mesh = h.object as THREE.Mesh;
+        const mat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+        mesh.geometry.computeBoundingBox();
+        const bb = mesh.geometry.boundingBox!;
+        const size = bb.getSize(new THREE.Vector3());
+        return {
+          dist: Number(h.distance.toFixed(1)),
+          chain: chain.join(' > '),
+          instanceId: h.instanceId ?? null,
+          point: h.point ? [Number(h.point.x.toFixed(1)), Number(h.point.y.toFixed(1)), Number(h.point.z.toFixed(1))] : null,
+          mat: mat ? { color: mat.color ? `#${mat.color.getHexString()}` : '', map: Boolean(mat.map), type: mat.type } : null,
+          geoSize: [Number(size.x.toFixed(2)), Number(size.y.toFixed(2)), Number(size.z.toFixed(2))],
+          geoType: mesh.geometry.type,
+        };
+      });
+    },
+    teleportPlayer: (x: number, z: number, yaw = 0) => {
+      const activeV = vehicles.getActiveVehicle();
+      if (activeV) return false;
+      player.restorePose(x, 1.4, z, yaw);
+      cityBuilder.syncPhysicsProximity(x, z, true);
+      return true;
+    },
+    teleportToRoad: (x: number, z: number, yaw?: number) => {
+      if (vehicles.getActiveVehicle()) return false;
+      const road = mapLoader.findNearestRoadInfo(x, z, true);
+      player.restorePose(road.x, 0.6, road.z, yaw ?? road.heading + Math.PI);
+      cityBuilder.syncPhysicsProximity(road.x, road.z, true);
+      return { x: road.x, z: road.z, name: road.name };
+    },
     saveGame: () => saveProgress(false),
     loadGame: async () => {
       const d = saveSystem.load();
@@ -664,10 +846,15 @@ async function initGame(): Promise<void> {
 
   function animate(now: number): void {
     requestAnimationFrame(animate);
-    const dt = Math.min((now - lastTime) / 1000, 0.05);
+    const rawFrameMs = Math.max(0, now - lastTime);
+    const dt = Math.min(rawFrameMs / 1000, 0.05);
     lastTime = now;
+    perfStats.frameMs = perfStats.frameMs * 0.92 + Math.min(rawFrameMs, 250) * 0.08;
+    renderer.info.reset();
 
+    const physicsStart = performance.now();
     physics.step(dt);
+    perfStats.physicsMs = perfStats.physicsMs * 0.9 + (performance.now() - physicsStart) * 0.1;
     const focusPos = getFocusPos();
     weather.update(dt, focusPos.x, focusPos.z, atmosphere.nightFactor);
     const nightFactor = atmosphere.update(
@@ -704,7 +891,9 @@ async function initGame(): Promise<void> {
     }
 
     // Stream nearby 1 km x 1 km chunks & update 3-tier LOD
+    const streamStart = performance.now();
     streamer.update(dt, focusPos.x, focusPos.z, preset.districtViewDistance);
+    perfStats.streamMs = perfStats.streamMs * 0.9 + (performance.now() - streamStart) * 0.1;
 
     let headingRad = player.getCameraYaw();
     if (activeV) {
@@ -719,7 +908,7 @@ async function initGame(): Promise<void> {
     }
 
     frameCount++;
-    fpsTimer += dt;
+    fpsTimer += Math.min(rawFrameMs / 1000, 1);
     if (fpsTimer >= 0.5) {
       currentFps = Math.round(frameCount / fpsTimer);
       frameCount = 0;
@@ -772,7 +961,9 @@ async function initGame(): Promise<void> {
       }
     }
 
+    const renderStart = performance.now();
     postPipeline.render();
+    perfStats.renderMs = perfStats.renderMs * 0.9 + (performance.now() - renderStart) * 0.1;
   }
 
   requestAnimationFrame(animate);

@@ -12,6 +12,8 @@ export class ChunkStreamer {
   public expandedMode = false;
   private lastStreamCx = Number.NaN;
   private lastStreamCz = Number.NaN;
+  private currentCx = 0;
+  private currentCz = 0;
   private lodTimer = 0;
 
   private onNewChunksBuilt?: () => void;
@@ -98,6 +100,7 @@ export class ChunkStreamer {
       if (pcx !== this.lastStreamCx || pcz !== this.lastStreamCz) {
         this.lastStreamCx = pcx;
         this.lastStreamCz = pcz;
+        this.unloadDistantChunks(pcx, pcz);
         this.requestSurroundingChunks(playerX, playerZ);
       }
     }
@@ -107,17 +110,13 @@ export class ChunkStreamer {
       const next = this.buildQueue.shift()!;
       this.queuedKeys.delete(next.meta.district);
       if (!this.builtKeys.has(next.meta.district)) {
-        const b = next.meta.bounds;
-        const cx = (b.minX + b.maxX) * 0.5;
-        const cz = (b.minZ + b.maxZ) * 0.5;
-        const dist = Math.hypot(playerX - cx, playerZ - cz);
-        this.cityBuilder.buildDistrict(next, dist < 1350);
+        this.cityBuilder.buildDistrict(next, false);
         this.builtKeys.add(next.meta.district);
         this.onNewChunksBuilt?.();
       }
     }
 
-    // 3. Update 3-tier LOD across all built chunks (~4 Hz)
+    // 3. Update 4-tier LOD across all built chunks (~4 Hz)
     this.lodTimer += dt;
     if (this.lodTimer >= 0.25) {
       this.lodTimer = 0;
@@ -129,11 +128,29 @@ export class ChunkStreamer {
         const dist = Math.hypot(playerX - cx, playerZ - cz);
 
         let lod: ChunkLOD = 3;
-        if (dist < 1250) lod = 0;
-        else if (dist < Math.min(2200, viewDistance * 0.72)) lod = 1;
+        if (dist < 1100) lod = 0;
+        else if (dist < Math.min(1750, viewDistance * 0.62)) lod = 1;
         else if (dist < viewDistance) lod = 2;
 
         this.cityBuilder.setChunkLOD(chunk.meta.district, lod);
+      }
+    }
+
+    // 4. Keep only nearby building colliders attached to the physics world
+    this.cityBuilder.syncPhysicsProximity(playerX, playerZ);
+  }
+
+  private unloadDistantChunks(pcx: number, pcz: number): void {
+    const keepRadius = 2; // keep the 5x5 km active window around the player
+    for (const key of Array.from(this.builtKeys)) {
+      const match = /^c_(-?\d+)_(-?\d+)$/.exec(key);
+      if (!match) continue;
+      const cx = Number(match[1]);
+      const cz = Number(match[2]);
+      if (Math.abs(cx - pcx) > keepRadius || Math.abs(cz - pcz) > keepRadius) {
+        this.cityBuilder.unloadDistrict(key);
+        this.builtKeys.delete(key);
+        this.mapLoader.unloadChunk(key);
       }
     }
   }
@@ -143,6 +160,12 @@ export class ChunkStreamer {
     if (!m) return;
     const pcx = Math.floor(playerX / m.chunkSize);
     const pcz = Math.floor(playerZ / m.chunkSize);
+    this.currentCx = pcx;
+    this.currentCz = pcz;
+
+    // Drop stale queue entries from a previous neighbourhood
+    this.buildQueue.length = 0;
+    this.queuedKeys.clear();
 
     const targets: { cx: number; cz: number; d: number }[] = [];
     const radius = 2; // 5x5 km active streaming neighborhood around player
@@ -167,8 +190,14 @@ export class ChunkStreamer {
     targets.sort((a, b) => a.d - b.d);
     for (const t of targets) {
       void this.mapLoader.loadChunk(t.cx, t.cz).then((chunk) => {
-        if (chunk && !this.builtKeys.has(chunk.meta.district) && !this.queuedKeys.has(chunk.meta.district)) {
-          this.queuedKeys.add(chunk.meta.district);
+        if (!chunk) return;
+        const key = chunk.meta.district;
+        // Ignore chunks belonging to a neighbourhood the player already left
+        if (this.expandedMode && (Math.abs(t.cx - this.currentCx) > 2 || Math.abs(t.cz - this.currentCz) > 2)) {
+          return;
+        }
+        if (!this.builtKeys.has(key) && !this.queuedKeys.has(key)) {
+          this.queuedKeys.add(key);
           this.buildQueue.push(chunk);
         }
       });

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { MapLoader } from '../world/MapLoader';
+import type { RoadData } from '../types/world';
 import type { DrivableVehicle } from '../vehicles/VehicleManager';
+import { getRoadMapStyle } from './InteractiveMap';
 
 export interface NavTarget {
   name: string;
@@ -140,13 +142,15 @@ export class MinimapAndNav {
     // Rotate map so player's facing direction is up
     ctx.rotate(headingRad);
 
-    const viewRange = (w * 0.75) / scale;
-    const minBX = px - viewRange - 250;
-    const maxBX = px + viewRange + 250;
-    const minBZ = pz - viewRange - 250;
-    const maxBZ = pz + viewRange + 250;
+    // World-space radius needed to cover the rotated square viewport plus padding
+    const viewRange = Math.hypot(w, h) * 0.5 / scale + 60;
+    const minBX = px - viewRange;
+    const maxBX = px + viewRange;
+    const minBZ = pz - viewRange;
+    const maxBZ = pz + viewRange;
+    const clipR = Math.hypot(w, h) * 0.5 + 24;
 
-    // 1. Parks & Water (O(1) spatial cell query)
+    // 1. Parks & Water (O(1) spatial cell query from full-city overview data)
     for (const area of this.mapLoader.getAreasInBounds(minBX, maxBX, minBZ, maxBZ)) {
       if (area.ring.length < 3) continue;
       ctx.beginPath();
@@ -155,64 +159,95 @@ export class MinimapAndNav {
         ctx.lineTo((area.ring[i][0] - px) * scale, (area.ring[i][1] - pz) * scale);
       }
       ctx.closePath();
-      ctx.fillStyle = area.kind === 'water' ? 'rgba(56, 189, 248, 0.45)' : 'rgba(74, 222, 128, 0.28)';
+      ctx.fillStyle =
+        area.kind === 'water'
+          ? 'rgba(56, 189, 248, 0.45)'
+          : area.kind === 'park' || area.kind === 'garden' || area.kind === 'playground'
+            ? 'rgba(74, 222, 128, 0.26)'
+            : 'rgba(100, 116, 139, 0.16)';
       ctx.fill();
     }
 
-    // 2. Roads (O(1) spatial cell query)
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    for (const road of this.mapLoader.getRoadsInBounds(minBX, maxBX, minBZ, maxBZ)) {
-      if (road.points.length < 2) continue;
-
-      const isMajor =
-        road.highway === 'trunk' || road.highway === 'primary' || road.highway === 'secondary';
-      ctx.strokeStyle = road.bridge
-        ? '#f59e0b'
-        : isMajor
-          ? '#64748b'
-          : '#334155';
-      ctx.lineWidth = Math.max(1.2, road.width * scale * 0.75);
+    // 2. Building blocks (real OSM + Overture footprints near the player)
+    const blocks = this.mapLoader.getBuildingsInBounds(minBX, maxBX, minBZ, maxBZ);
+    if (blocks.length > 0) {
       ctx.beginPath();
-      ctx.moveTo((road.points[0][0] - px) * scale, (road.points[0][1] - pz) * scale);
-      for (let i = 1; i < road.points.length; i++) {
-        ctx.lineTo((road.points[i][0] - px) * scale, (road.points[i][1] - pz) * scale);
+      for (const [bx, bz, hx, hz] of blocks) {
+        const sx = (bx - px) * scale;
+        const sz = (bz - pz) * scale;
+        if (Math.abs(sx) > clipR || Math.abs(sz) > clipR) continue;
+        ctx.rect(sx - Math.max(1, hx * scale), sz - Math.max(1, hz * scale), Math.max(1.6, hx * 2 * scale), Math.max(1.6, hz * 2 * scale));
       }
-      ctx.stroke();
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.24)';
+      ctx.fill();
     }
 
-    // 3. Active GPS Route
+    // 3. Roads – every class, consistent with the full-screen GPS map
+    const roads = this.mapLoader.getRoadsInBounds(minBX, maxBX, minBZ, maxBZ);
+    const locals: RoadData[] = [];
+    const majors: RoadData[] = [];
+    for (const r of roads) {
+      if (r.points.length < 2) continue;
+      const hw = r.highway;
+      if (hw === 'trunk' || hw === 'primary' || hw === 'motorway' || hw === 'secondary') majors.push(r);
+      else locals.push(r);
+    }
+
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const strokeSet = (list: RoadData[], minW: number, alpha: number) => {
+      ctx.globalAlpha = alpha;
+      for (const road of list) {
+        const st = getRoadMapStyle(road, scale, minW);
+        ctx.strokeStyle = st.color;
+        ctx.lineWidth = st.width;
+        ctx.beginPath();
+        ctx.moveTo((road.points[0][0] - px) * scale, (road.points[0][1] - pz) * scale);
+        for (let i = 1; i < road.points.length; i++) {
+          ctx.lineTo((road.points[i][0] - px) * scale, (road.points[i][1] - pz) * scale);
+        }
+        ctx.stroke();
+      }
+    };
+    strokeSet(locals, 1.1, 0.75);
+    ctx.globalAlpha = 1;
+    strokeSet(majors, 1.5, 1);
+
+    // 4. Active GPS Route
     if (this.route.length >= 2 && this.target) {
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 3.2;
       ctx.beginPath();
       ctx.moveTo(0, 0);
       for (const [rx, rz] of this.route) {
         ctx.lineTo((rx - px) * scale, (rz - pz) * scale);
       }
       ctx.lineTo((this.target.x - px) * scale, (this.target.z - pz) * scale);
+      ctx.strokeStyle = 'rgba(11, 18, 32, 0.85)';
+      ctx.lineWidth = 5.4;
+      ctx.stroke();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 3;
       ctx.stroke();
     }
 
-    // 4. Parked Vehicles & Shops
+    // 5. Shops & Parked Vehicles
     for (const s of this.shops) {
       const sx = (s.x - px) * scale;
       const sz = (s.z - pz) * scale;
-      if (Math.abs(sx) > w * 0.6 || Math.abs(sz) > h * 0.6) continue;
+      if (Math.abs(sx) > clipR || Math.abs(sz) > clipR) continue;
       ctx.fillStyle = '#22c55e';
       ctx.fillRect(sx - 3.5, sz - 3.5, 7, 7);
     }
     for (const v of vehicles) {
       const vx = (v.chassisBody.position.x - px) * scale;
       const vz = (v.chassisBody.position.z - pz) * scale;
-      if (Math.abs(vx) > w * 0.6 || Math.abs(vz) > h * 0.6) continue;
+      if (Math.abs(vx) > clipR || Math.abs(vz) > clipR) continue;
       ctx.fillStyle = v.kind === 'motorcycle' ? '#fb7185' : '#e2e8f0';
       ctx.beginPath();
       ctx.arc(vx, vz, 3.2, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // 5. Mission / GPS Target Marker
+    // 6. Mission / GPS Target Marker (clamped to minimap edge)
     const marker = missionPoint || this.target;
     if (marker) {
       const mx = (marker.x - px) * scale;
@@ -233,7 +268,7 @@ export class MinimapAndNav {
 
     ctx.restore();
 
-    // 6. Player directional arrow at center
+    // 7. Player directional arrow at center
     ctx.save();
     ctx.translate(w * 0.5, h * 0.5);
     ctx.fillStyle = '#38bdf8';

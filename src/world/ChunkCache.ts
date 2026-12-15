@@ -1,6 +1,10 @@
 import type { OsmChunk } from '../types/world';
 
-const DB_NAME = 'rajkot3d_osm_cache_v2';
+// Bump the DB name whenever the chunk data format or source data changes.
+// v2 held pre-Overture chunks (OSM-only, almost no buildings), which caused
+// returning players to see mostly empty districts from stale IndexedDB cache.
+const DB_NAME = 'rajkot3d_osm_cache_v3_buildings';
+const LEGACY_DB_NAMES = ['rajkot3d_osm_cache_v2', 'rajkot3d_osm_cache_v1'];
 const STORE_NAME = 'chunks';
 
 export class ChunkCache {
@@ -13,6 +17,15 @@ export class ChunkCache {
     if (typeof indexedDB === 'undefined') {
       this.dbPromise = Promise.resolve(null);
       return this.dbPromise;
+    }
+
+    // Remove legacy caches that may contain outdated chunk geometry
+    for (const legacy of LEGACY_DB_NAMES) {
+      try {
+        indexedDB.deleteDatabase(legacy);
+      } catch {
+        // ignore
+      }
     }
 
     this.dbPromise = new Promise((resolve) => {

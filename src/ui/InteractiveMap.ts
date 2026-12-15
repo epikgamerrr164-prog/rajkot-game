@@ -1,7 +1,27 @@
 import type { MapLoader } from '../world/MapLoader';
-import type { PoiData } from '../types/world';
+import type { PoiData, RoadData } from '../types/world';
 import type { DrivableVehicle } from '../vehicles/VehicleManager';
 import type { NavTarget } from './MinimapAndNav';
+
+/** Road styling shared by the full-screen GPS map and the HUD minimap. */
+export function getRoadMapStyle(road: RoadData, scale: number, minWidth: number): {
+  color: string;
+  width: number;
+  major: boolean;
+} {
+  const hw = road.highway;
+  const isMajor = hw === 'trunk' || hw === 'primary' || hw === 'motorway' || hw === 'secondary';
+  const isTertiary = hw === 'tertiary';
+  const width = Math.max(minWidth, road.width * scale * 0.72);
+  let color: string;
+  if (road.bridge) color = '#f59e0b';
+  else if (hw === 'motorway' || hw === 'trunk') color = '#a9bad2';
+  else if (hw === 'primary') color = '#8ea2bd';
+  else if (hw === 'secondary') color = '#7388a4';
+  else if (isTertiary) color = '#5a6e88';
+  else color = '#44556d';
+  return { color, width, major: isMajor };
+}
 
 export class InteractiveMap {
   private readonly canvas: HTMLCanvasElement;
@@ -21,6 +41,11 @@ export class InteractiveMap {
   private lastY = 0;
   private hoveredPoi: PoiData | null = null;
   private hoverWorld: { x: number; z: number } | null = null;
+
+  // Static layer cache (grid, parks, buildings, roads) so hover / pan overlays stay fast
+  private staticCanvas: HTMLCanvasElement | null = null;
+  private staticKey = '';
+  private hoverRaf = 0;
 
   private playerX = 0;
   private playerZ = 0;
@@ -62,6 +87,8 @@ export class InteractiveMap {
     this.route = route;
     this.centerX = playerX;
     this.centerZ = playerZ;
+    this.hoverWorld = null;
+    this.hoveredPoi = null;
     this.resizeCanvas();
     this.render();
   }
@@ -101,6 +128,7 @@ export class InteractiveMap {
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;
       this.canvas.height = h;
+      this.staticKey = '';
     }
   }
 
@@ -118,6 +146,8 @@ export class InteractiveMap {
     let best: PoiData | null = null;
     let bestD = hitRadiusWorld;
     for (const p of this.mapLoader.getPois()) {
+      if (p.x < wx - hitRadiusWorld || p.x > wx + hitRadiusWorld) continue;
+      if (p.z < wz - hitRadiusWorld || p.z > wz + hitRadiusWorld) continue;
       const d = Math.hypot(p.x - wx, p.z - wz);
       if (d < bestD) {
         bestD = d;
@@ -125,6 +155,14 @@ export class InteractiveMap {
       }
     }
     return best;
+  }
+
+  private scheduleHoverRender(): void {
+    if (this.hoverRaf) return;
+    this.hoverRaf = requestAnimationFrame(() => {
+      this.hoverRaf = 0;
+      this.render();
+    });
   }
 
   private bindEvents(): void {
@@ -146,6 +184,9 @@ export class InteractiveMap {
         }
         this.centerX -= dx / this.zoom;
         this.centerZ -= dy / this.zoom;
+        // Clamp panning to the 10x10 km city plus a small margin
+        this.centerX = Math.max(-5400, Math.min(5400, this.centerX));
+        this.centerZ = Math.max(-5400, Math.min(5400, this.centerZ));
         this.lastX = e.clientX;
         this.lastY = e.clientY;
         this.render();
@@ -168,7 +209,7 @@ export class InteractiveMap {
               : `Click anywhere on map to set GPS waypoint`;
           this.canvas.style.cursor = 'crosshair';
         }
-        this.render();
+        this.scheduleHoverRender();
       }
     });
 
@@ -210,33 +251,36 @@ export class InteractiveMap {
     );
   }
 
-  public render(): void {
-    const w = this.canvas.width;
-    const h = this.canvas.height;
-    const ctx = this.ctx;
-    const s = this.zoom;
+  private buildStaticLayer(w: number, h: number, s: number): void {
+    if (!this.staticCanvas) this.staticCanvas = document.createElement('canvas');
+    const sc = this.staticCanvas;
+    if (sc.width !== w || sc.height !== h) {
+      sc.width = w;
+      sc.height = h;
+    }
+    const ctx = sc.getContext('2d')!;
+    const toScreenX = (wx: number) => w * 0.5 + (wx - this.centerX) * s;
+    const toScreenY = (wz: number) => h * 0.5 + (wz - this.centerZ) * s;
 
     ctx.clearRect(0, 0, w, h);
     ctx.fillStyle = '#0b1220';
     ctx.fillRect(0, 0, w, h);
 
-    const toScreenX = (wx: number) => w * 0.5 + (wx - this.centerX) * s;
-    const toScreenY = (wz: number) => h * 0.5 + (wz - this.centerZ) * s;
-
-    // 1. 1 km x 1 km Grid & Boundaries (2x2 km Starter vs 10x10 km Full)
     const manifest = this.mapLoader.getManifest();
     const minWX = this.centerX - (w * 0.5) / s;
     const maxWX = this.centerX + (w * 0.5) / s;
     const minWZ = this.centerZ - (h * 0.5) / s;
     const maxWZ = this.centerZ + (h * 0.5) / s;
 
+    // 1. 1 km x 1 km Grid & streamed-chunk shading
     if (manifest) {
       const cs = manifest.chunkSize;
       for (const ch of Object.values(manifest.chunks)) {
         const x0 = ch.cx * cs;
         const z0 = ch.cz * cs;
+        if (x0 > maxWX || x0 + cs < minWX || z0 > maxWZ || z0 + cs < minWZ) continue;
         const loaded = this.mapLoader.isLoadedKey(`c_${ch.cx}_${ch.cz}`);
-        ctx.fillStyle = loaded ? 'rgba(30, 41, 59, 0.28)' : 'rgba(15, 23, 42, 0.55)';
+        ctx.fillStyle = loaded ? 'rgba(30, 41, 59, 0.24)' : 'rgba(15, 23, 42, 0.5)';
         ctx.fillRect(toScreenX(x0), toScreenY(z0), cs * s, cs * s);
       }
     }
@@ -259,8 +303,9 @@ export class InteractiveMap {
       ctx.stroke();
     }
 
-    // 2. Parks & Water (O(1) spatial bounds)
-    for (const area of this.mapLoader.getAreasInBounds(minWX - 300, maxWX + 300, minWZ - 300, maxWZ + 300)) {
+    // 2. Parks & Water (O(1) spatial cells)
+    const pad = 250;
+    for (const area of this.mapLoader.getAreasInBounds(minWX - pad, maxWX + pad, minWZ - pad, maxWZ + pad)) {
       if (area.ring.length < 3) continue;
       ctx.beginPath();
       ctx.moveTo(toScreenX(area.ring[0][0]), toScreenY(area.ring[0][1]));
@@ -269,32 +314,88 @@ export class InteractiveMap {
       }
       ctx.closePath();
       ctx.fillStyle =
-        area.kind === 'water' ? 'rgba(56, 189, 248, 0.42)' : 'rgba(74, 222, 128, 0.25)';
+        area.kind === 'water'
+          ? 'rgba(56, 189, 248, 0.42)'
+          : area.kind === 'park' || area.kind === 'garden' || area.kind === 'playground'
+            ? 'rgba(74, 222, 128, 0.24)'
+            : 'rgba(100, 116, 139, 0.16)';
       ctx.fill();
     }
 
-    // 3. Roads & Flyovers (O(1) spatial bounds)
+    // 3. Real building blocks (all 98k OSM + Overture footprints, streamed-independent)
+    const bPad = 40;
+    if (s >= 0.1) {
+      const blocks = this.mapLoader.getBuildingsInBounds(
+        minWX - bPad,
+        maxWX + bPad,
+        minWZ - bPad,
+        maxWZ + bPad
+      );
+      if (blocks.length > 0) {
+        ctx.beginPath();
+        for (const [cx, cz, hx, hz] of blocks) {
+          const sx = toScreenX(cx - hx);
+          const sy = toScreenY(cz - hz);
+          const rw = Math.max(1, hx * 2 * s);
+          const rh = Math.max(1, hz * 2 * s);
+          ctx.rect(sx, sy, rw, rh);
+        }
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.22)';
+        ctx.fill();
+        if (s >= 0.55) {
+          ctx.strokeStyle = 'rgba(203, 213, 225, 0.22)';
+          ctx.lineWidth = 0.6;
+          ctx.stroke();
+        }
+      }
+    }
+
+    // 4. Roads & Flyovers – every OSM way (motorway → residential / service / living street)
+    const roads = this.mapLoader.getRoadsInBounds(minWX - 120, maxWX + 120, minWZ - 120, maxWZ + 120);
+    const local: RoadData[] = [];
+    const mid: RoadData[] = [];
+    const major: RoadData[] = [];
+    for (const r of roads) {
+      if (r.points.length < 2) continue;
+      const hw = r.highway;
+      if (hw === 'footway' || hw === 'path' || hw === 'cycleway' || hw === 'pedestrian') {
+        local.push(r);
+      } else if (hw === 'trunk' || hw === 'primary' || hw === 'motorway' || hw === 'secondary') {
+        major.push(r);
+      } else {
+        mid.push(r);
+      }
+    }
+
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    for (const road of this.mapLoader.getRoadsInBounds(minWX - 200, maxWX + 200, minWZ - 200, maxWZ + 200)) {
-      if (road.points.length < 2) continue;
-      const isMajor =
-        road.highway === 'trunk' || road.highway === 'primary' || road.highway === 'secondary';
-      if (!isMajor && s < 0.14) continue;
 
-      ctx.strokeStyle = road.bridge
-        ? '#f59e0b'
-        : isMajor
-          ? '#64748b'
-          : '#334155';
-      ctx.lineWidth = Math.max(1, road.width * s * 0.72);
-      ctx.beginPath();
-      ctx.moveTo(toScreenX(road.points[0][0]), toScreenY(road.points[0][1]));
-      for (let i = 1; i < road.points.length; i++) {
-        ctx.lineTo(toScreenX(road.points[i][0]), toScreenY(road.points[i][1]));
+    const strokeRoads = (list: RoadData[], minWidth: number, casing: boolean) => {
+      for (const road of list) {
+        const st = getRoadMapStyle(road, s, minWidth);
+        if (st.width < 0.6) continue;
+        ctx.beginPath();
+        ctx.moveTo(toScreenX(road.points[0][0]), toScreenY(road.points[0][1]));
+        for (let i = 1; i < road.points.length; i++) {
+          ctx.lineTo(toScreenX(road.points[i][0]), toScreenY(road.points[i][1]));
+        }
+        if (casing) {
+          ctx.strokeStyle = 'rgba(11, 18, 32, 0.9)';
+          ctx.lineWidth = st.width + 2.2;
+          ctx.stroke();
+        }
+        ctx.strokeStyle = st.color;
+        ctx.lineWidth = st.width;
+        ctx.stroke();
       }
-      ctx.stroke();
-    }
+    };
+
+    // Faint footpaths / service lanes first
+    ctx.globalAlpha = 0.55;
+    strokeRoads(local, 0.8, false);
+    ctx.globalAlpha = 1;
+    strokeRoads(mid, 1.0, false);
+    strokeRoads(major, 1.4, true);
 
     // Starter 2x2 km & Full 10x10 km borders
     ctx.save();
@@ -305,10 +406,30 @@ export class InteractiveMap {
     ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
     ctx.strokeRect(toScreenX(-5000), toScreenY(-5000), 10000 * s, 10000 * s);
     ctx.restore();
+  }
 
-    // 4. Landmark / POI Pins
+  public render(): void {
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+    const ctx = this.ctx;
+    const s = this.zoom;
+
+    const loadedCount = this.mapLoader.getLoadedChunks().length;
+    const key = `${w}x${h}|${this.centerX.toFixed(2)}|${this.centerZ.toFixed(2)}|${s.toFixed(5)}|${loadedCount}|${this.mapLoader.getMapRevision()}`;
+    if (key !== this.staticKey || !this.staticCanvas) {
+      this.staticKey = key;
+      this.buildStaticLayer(w, h, s);
+    }
+    ctx.clearRect(0, 0, w, h);
+    if (this.staticCanvas) ctx.drawImage(this.staticCanvas, 0, 0);
+
+    const toScreenX = (wx: number) => w * 0.5 + (wx - this.centerX) * s;
+    const toScreenY = (wz: number) => h * 0.5 + (wz - this.centerZ) * s;
+
+    // 5. Landmark / POI Pins
     const showLabels = s >= 0.18;
     ctx.font = '11px "Segoe UI", sans-serif';
+    ctx.textBaseline = 'alphabetic';
     for (const poi of this.mapLoader.getPois()) {
       const px = toScreenX(poi.x);
       const py = toScreenY(poi.z);
@@ -323,7 +444,7 @@ export class InteractiveMap {
         poi.name.includes('Airport') ||
         poi.name.includes('Bus');
 
-      if (!isImportant && s < 0.24) continue;
+      if (!isImportant && s < 0.24 && !isHovered) continue;
 
       ctx.fillStyle = isHovered ? '#38bdf8' : isImportant ? '#ffd166' : '#94a3b8';
       ctx.beginPath();
@@ -339,7 +460,7 @@ export class InteractiveMap {
       }
     }
 
-    // 4b. Rajkot Interactive Shops
+    // 5b. Rajkot Interactive Shops
     for (const sh of this.shops) {
       const sx = toScreenX(sh.x);
       const sy = toScreenY(sh.z);
@@ -356,10 +477,10 @@ export class InteractiveMap {
       }
     }
 
-    // 5. Active GPS Route
+    // 6. Active GPS Route
     if (this.activeDest && this.route.length >= 2) {
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 3.2;
+      ctx.strokeStyle = 'rgba(11, 18, 32, 0.85)';
+      ctx.lineWidth = 6;
       ctx.beginPath();
       ctx.moveTo(toScreenX(this.playerX), toScreenY(this.playerZ));
       for (const [rx, rz] of this.route) {
@@ -367,9 +488,13 @@ export class InteractiveMap {
       }
       ctx.lineTo(toScreenX(this.activeDest.x), toScreenY(this.activeDest.z));
       ctx.stroke();
+
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 3.2;
+      ctx.stroke();
     }
 
-    // 6. Active Destination Marker
+    // 7. Active Destination Marker
     if (this.activeDest) {
       const dx = toScreenX(this.activeDest.x);
       const dy = toScreenY(this.activeDest.z);
@@ -385,7 +510,7 @@ export class InteractiveMap {
       ctx.fillText(`★ ${this.activeDest.name}`, dx + 10, dy + 4);
     }
 
-    // 7. Parked Vehicles
+    // 8. Parked Vehicles
     for (const v of this.vehicles) {
       const vx = toScreenX(v.chassisBody.position.x);
       const vy = toScreenY(v.chassisBody.position.z);
@@ -393,7 +518,7 @@ export class InteractiveMap {
       ctx.fillRect(vx - 3, vy - 3, 6, 6);
     }
 
-    // 8. Player Position Marker
+    // 9. Player Position Marker
     const plx = toScreenX(this.playerX);
     const ply = toScreenY(this.playerZ);
     ctx.fillStyle = '#22c55e';
@@ -404,7 +529,7 @@ export class InteractiveMap {
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // 9. Hover reticle
+    // 10. Hover reticle
     if (this.hoverWorld && !this.isDragging) {
       const hx = toScreenX(this.hoverWorld.x);
       const hy = toScreenY(this.hoverWorld.z);

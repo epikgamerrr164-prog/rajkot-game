@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { MapLoader, RoadNode } from '../world/MapLoader';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import { COLLISION_GROUPS } from '../physics/PhysicsWorld';
@@ -67,6 +68,225 @@ const RECYCLE_DIST = 480; // Respawn far agents near player district
 const PED_FULL_DIST = 120;
 const PED_VISUAL_DIST = 210;
 
+// ---------------------------------------------------------------------------
+// Shared geometry assets for AI traffic & pedestrians.
+// Building each vehicle/pedestrian from cached merged geometries keeps the
+// draw-call count low (fewer sub-meshes per agent) and avoids re-allocating
+// hundreds of identical BufferGeometries at startup.
+// ---------------------------------------------------------------------------
+interface AiSharedAssets {
+  auto: {
+    body: THREE.BufferGeometry;
+    canopy: THREE.BufferGeometry;
+    windshield: THREE.BufferGeometry;
+    head: THREE.BufferGeometry;
+    tail: THREE.BufferGeometry;
+    wheels: THREE.BufferGeometry;
+  };
+  bus: {
+    body: THREE.BufferGeometry;
+    stripe: THREE.BufferGeometry;
+    glass: THREE.BufferGeometry;
+    head: THREE.BufferGeometry;
+    tail: THREE.BufferGeometry;
+  };
+  car: {
+    body: THREE.BufferGeometry;
+    glass: THREE.BufferGeometry;
+    head: THREE.BufferGeometry;
+    tail: THREE.BufferGeometry;
+  };
+  ped: {
+    torso: THREE.BufferGeometry;
+    head: THREE.BufferGeometry;
+    leg: THREE.BufferGeometry;
+    arm: THREE.BufferGeometry;
+  };
+}
+
+function mergeAll(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  return mergeGeometries(geos, false)!;
+}
+
+function boxAt(w: number, h: number, d: number, x: number, y: number, z: number): THREE.BufferGeometry {
+  const g = new THREE.BoxGeometry(w, h, d);
+  g.translate(x, y, z);
+  return g;
+}
+
+function withVertexColor(geo: THREE.BufferGeometry, hex: number): THREE.BufferGeometry {
+  const c = new THREE.Color(hex);
+  const count = geo.getAttribute('position').count;
+  const arr = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    arr[i * 3] = c.r;
+    arr[i * 3 + 1] = c.g;
+    arr[i * 3 + 2] = c.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+  return geo;
+}
+
+let aiAssetsCache: AiSharedAssets | null = null;
+function getAiAssets(): AiSharedAssets {
+  if (aiAssetsCache) return aiAssetsCache;
+
+  // --- Auto-rickshaw ---
+  const autoProfile = new THREE.Shape();
+  autoProfile.moveTo(-1.1, -0.05);
+  autoProfile.lineTo(1.12, -0.05);
+  autoProfile.lineTo(1.22, 0.42);
+  autoProfile.lineTo(0.86, 0.72);
+  autoProfile.lineTo(0.65, 0.72);
+  autoProfile.lineTo(0.65, 0.35);
+  autoProfile.lineTo(-1.12, 0.35);
+  autoProfile.closePath();
+  const autoBody = new THREE.ExtrudeGeometry(autoProfile, {
+    depth: 1.24,
+    bevelEnabled: true,
+    bevelThickness: 0.04,
+    bevelSize: 0.04,
+    bevelSegments: 2,
+  });
+  autoBody.translate(0, 0, -0.62);
+  autoBody.rotateY(-Math.PI / 2);
+
+  const canopyProfile = new THREE.Shape();
+  canopyProfile.moveTo(-1.14, 0.35);
+  canopyProfile.lineTo(0.7, 1.38);
+  canopyProfile.lineTo(-1.05, 1.38);
+  canopyProfile.closePath();
+  const autoCanopy = new THREE.ExtrudeGeometry(canopyProfile, {
+    depth: 1.22,
+    bevelEnabled: true,
+    bevelThickness: 0.04,
+    bevelSize: 0.03,
+    bevelSegments: 2,
+  });
+  autoCanopy.translate(0, 0, -0.61);
+  autoCanopy.rotateY(-Math.PI / 2);
+
+  const autoWindshield = new THREE.BoxGeometry(0.95, 0.48, 0.06);
+  autoWindshield.rotateX(-0.35);
+  autoWindshield.translate(0, 1.05, 0.78);
+  const autoHead = new THREE.SphereGeometry(0.11, 8, 6);
+  autoHead.translate(0, 0.42, 1.25);
+  const autoTail = mergeAll([
+    boxAt(0.16, 0.09, 0.05, -0.46, 0.32, -1.16),
+    boxAt(0.16, 0.09, 0.05, 0.46, 0.32, -1.16),
+  ]);
+  const wheelGeo = (wx: number, wy: number, wz: number) => {
+    const g = new THREE.CylinderGeometry(0.24, 0.24, 0.16, 12);
+    g.rotateZ(Math.PI / 2);
+    g.translate(wx, wy, wz);
+    return g;
+  };
+  const autoWheels = mergeAll([
+    wheelGeo(0, -0.15, 0.92),
+    wheelGeo(-0.64, -0.15, -0.82),
+    wheelGeo(0.64, -0.15, -0.82),
+  ]);
+
+  // --- City bus ---
+  const busShape = new THREE.Shape();
+  busShape.moveTo(-3.75, 0.0);
+  busShape.lineTo(3.75, 0.0);
+  busShape.lineTo(3.82, 1.95);
+  busShape.lineTo(3.62, 2.28);
+  busShape.lineTo(-3.65, 2.28);
+  busShape.lineTo(-3.8, 1.95);
+  busShape.closePath();
+  const busBody = new THREE.ExtrudeGeometry(busShape, {
+    depth: 2.24,
+    bevelEnabled: true,
+    bevelThickness: 0.06,
+    bevelSize: 0.05,
+    bevelSegments: 2,
+  });
+  busBody.translate(0, 0, -1.12);
+  busBody.rotateY(-Math.PI / 2);
+  const busStripe = boxAt(2.38, 0.38, 7.64, 0, 0.72, 0);
+  const busGlass = boxAt(2.39, 0.82, 7.2, 0, 1.48, 0);
+  const busHead = mergeAll([
+    boxAt(0.32, 0.18, 0.06, -0.85, 0.36, 3.84),
+    boxAt(0.32, 0.18, 0.06, 0.85, 0.36, 3.84),
+  ]);
+  const busTail = mergeAll([
+    boxAt(0.32, 0.18, 0.06, -0.85, 0.42, -3.84),
+    boxAt(0.32, 0.18, 0.06, 0.85, 0.42, -3.84),
+  ]);
+
+  // --- Hatchback / sedan car ---
+  const prof = new THREE.Shape();
+  prof.moveTo(-1.9, 0.0);
+  prof.lineTo(1.9, 0.0);
+  prof.lineTo(1.92, 0.38);
+  prof.lineTo(0.95, 0.5);
+  prof.lineTo(0.35, 0.92);
+  prof.lineTo(-0.82, 0.92);
+  prof.lineTo(-1.45, 0.52);
+  prof.lineTo(-1.92, 0.44);
+  prof.closePath();
+  const carBody = new THREE.ExtrudeGeometry(prof, {
+    depth: 1.56,
+    bevelEnabled: true,
+    bevelThickness: 0.07,
+    bevelSize: 0.05,
+    bevelSegments: 2,
+  });
+  carBody.translate(0, 0, -0.78);
+  carBody.rotateY(-Math.PI / 2);
+  const gp = new THREE.Shape();
+  gp.moveTo(0.92, 0.51);
+  gp.lineTo(0.38, 0.91);
+  gp.lineTo(-0.82, 0.91);
+  gp.lineTo(-1.42, 0.53);
+  gp.closePath();
+  const carGlass = new THREE.ExtrudeGeometry(gp, {
+    depth: 1.6,
+    bevelEnabled: true,
+    bevelThickness: 0.072,
+    bevelSize: 0.056,
+  });
+  carGlass.translate(0, 0, -0.8);
+  carGlass.rotateY(-Math.PI / 2);
+  const carHead = mergeAll([
+    boxAt(0.24, 0.11, 0.06, -0.58, 0.28, 1.94),
+    boxAt(0.24, 0.11, 0.06, 0.58, 0.28, 1.94),
+  ]);
+  const carTail = mergeAll([
+    boxAt(0.26, 0.11, 0.06, -0.58, 0.34, -1.94),
+    boxAt(0.26, 0.11, 0.06, 0.58, 0.34, -1.94),
+  ]);
+
+  // --- Pedestrian ---
+  const pedTorso = new THREE.CapsuleGeometry(0.2, 0.36, 4, 8);
+  const pedHeadSkin = new THREE.SphereGeometry(0.16, 10, 8);
+  pedHeadSkin.translate(0, 1.56, 0);
+  withVertexColor(pedHeadSkin, 0xcf8e60);
+  const pedHair = new THREE.SphereGeometry(0.168, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55);
+  pedHair.translate(0, 1.58, 0);
+  withVertexColor(pedHair, 0x18181b);
+  const pedHead = mergeAll([pedHeadSkin, pedHair]);
+  const pedLeg = new THREE.CapsuleGeometry(0.08, 0.48, 4, 6);
+  const pedArm = new THREE.CapsuleGeometry(0.055, 0.34, 4, 6);
+
+  aiAssetsCache = {
+    auto: {
+      body: autoBody,
+      canopy: autoCanopy,
+      windshield: autoWindshield,
+      head: autoHead,
+      tail: autoTail,
+      wheels: autoWheels,
+    },
+    bus: { body: busBody, stripe: busStripe, glass: busGlass, head: busHead, tail: busTail },
+    car: { body: carBody, glass: carGlass, head: carHead, tail: carTail },
+    ped: { torso: pedTorso, head: pedHead, leg: pedLeg, arm: pedArm },
+  };
+  return aiAssetsCache;
+}
+
 export class TrafficSystem {
   private readonly scene: THREE.Scene;
   private readonly physics: PhysicsWorld;
@@ -78,6 +298,18 @@ export class TrafficSystem {
   private readonly signals = new Map<string, TrafficSignal>();
   private readonly signalsList: TrafficSignal[] = [];
   private readonly signalRigs: PooledSignalRig[] = [];
+
+  // Shared traffic materials (cached instead of allocating per agent)
+  private readonly wheelMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.9 });
+  private readonly aiGlassMat = new THREE.MeshPhysicalMaterial({ color: 0x0f172a, roughness: 0.09, clearcoat: 0.95 });
+  private readonly autoYellowMat = new THREE.MeshPhysicalMaterial({ color: 0xfacc15, roughness: 0.32, clearcoat: 0.55 });
+  private readonly autoCanopyMat = new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.85 });
+  private readonly busBodyMat = new THREE.MeshPhysicalMaterial({ color: 0x1d4ed8, roughness: 0.32, clearcoat: 0.5 });
+  private readonly busStripeMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.4 });
+  private readonly carBodyMats = new Map<number, THREE.MeshPhysicalMaterial>();
+  private readonly pedHeadMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.8 });
+  private readonly pedPantsMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85 });
+  private readonly pedShirtMats = new Map<number, THREE.MeshStandardMaterial>();
 
   private nodesList: RoadNode[] = [];
   private initialized = false;
@@ -211,27 +443,49 @@ export class TrafficSystem {
   }
 
   private rebuildTrafficSignals(): void {
-    // Identify major 3+/4+ way intersections separated by >= 140m
+    // Identify major 3+/4+ way intersections separated by >= 140m.
+    // Uses a spatial hash so it scales to the whole-city graph (~10k+ junctions) in O(n).
+    const SPACING = 140;
+    const buckets = new Map<string, TrafficSignal[]>();
+    const cellKey = (x: number, z: number) => `${Math.floor(x / SPACING)},${Math.floor(z / SPACING)}`;
+    for (const sig of this.signalsList) {
+      const k = cellKey(sig.x, sig.z);
+      const arr = buckets.get(k);
+      if (arr) arr.push(sig);
+      else buckets.set(k, [sig]);
+    }
     for (const node of this.nodesList) {
       if (node.edges.length < 3 || this.signals.has(node.key)) continue;
+      const cx = Math.floor(node.x / SPACING);
+      const cz = Math.floor(node.z / SPACING);
       let tooClose = false;
-      for (const existing of this.signalsList) {
-        if (Math.hypot(existing.x - node.x, existing.z - node.z) < 140) {
-          tooClose = true;
-          break;
+      for (let ix = cx - 1; ix <= cx + 1 && !tooClose; ix++) {
+        for (let iz = cz - 1; iz <= cz + 1; iz++) {
+          const arr = buckets.get(`${ix},${iz}`);
+          if (!arr) continue;
+          for (const existing of arr) {
+            if (Math.hypot(existing.x - node.x, existing.z - node.z) < SPACING) {
+              tooClose = true;
+              break;
+            }
+          }
+          if (tooClose) break;
         }
       }
-      if (!tooClose) {
-        const sig: TrafficSignal = {
-          nodeKey: node.key,
-          x: node.x,
-          z: node.z,
-          cycleTime: Math.random() * 22,
-          cycleDuration: 22,
-        };
-        this.signals.set(node.key, sig);
-        this.signalsList.push(sig);
-      }
+      if (tooClose) continue;
+      const sig: TrafficSignal = {
+        nodeKey: node.key,
+        x: node.x,
+        z: node.z,
+        cycleTime: Math.random() * 22,
+        cycleDuration: 22,
+      };
+      this.signals.set(node.key, sig);
+      this.signalsList.push(sig);
+      const k = `${cx},${cz}`;
+      const arr = buckets.get(k);
+      if (arr) arr.push(sig);
+      else buckets.set(k, [sig]);
     }
   }
 
@@ -587,13 +841,19 @@ export class TrafficSystem {
   }
 
   private pickNodeNear(x: number, z: number, minR: number, maxR: number): RoadNode | null {
-    for (let attempt = 0; attempt < 24; attempt++) {
-      const n = this.pickRandomNode();
-      if (!n) continue;
-      const d = Math.hypot(n.x - x, n.z - z);
-      if (d >= minR && d <= maxR) return n;
+    const candidates = this.mapLoader.getGraphNodesInRadius(x, z, maxR);
+    if (candidates.length === 0) return null;
+    const minSq = minR * minR;
+    let count = 0;
+    let chosen: RoadNode | null = null;
+    for (const n of candidates) {
+      const dSq = (n.x - x) * (n.x - x) + (n.z - z) * (n.z - z);
+      if (dSq < minSq) continue;
+      count++;
+      // Reservoir sampling: uniform pick among valid nodes in one pass
+      if (Math.random() * count < 1) chosen = n;
     }
-    return null;
+    return chosen;
   }
 
   private createAiVehicleMesh(
@@ -606,6 +866,7 @@ export class TrafficSystem {
     halfExtents: CANNON.Vec3;
   } {
     const group = new THREE.Group();
+    const assets = getAiAssets();
     const headMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       emissive: new THREE.Color(0xfff1c2),
@@ -616,136 +877,47 @@ export class TrafficSystem {
       emissive: new THREE.Color(0xff2222),
       emissiveIntensity: 0.25,
     });
-    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.9 });
 
     if (kind === 'auto') {
-      const yellowMat = new THREE.MeshPhysicalMaterial({ color: 0xfacc15, roughness: 0.32, clearcoat: 0.55 });
-      const canopyMat = new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.85 });
-      const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x0f172a, roughness: 0.1, clearcoat: 0.9 });
-
-      const bodyProfile = new THREE.Shape();
-      bodyProfile.moveTo(-1.1, -0.05);
-      bodyProfile.lineTo(1.12, -0.05);
-      bodyProfile.lineTo(1.22, 0.42);
-      bodyProfile.lineTo(0.86, 0.72);
-      bodyProfile.lineTo(0.65, 0.72);
-      bodyProfile.lineTo(0.65, 0.35);
-      bodyProfile.lineTo(-1.12, 0.35);
-      bodyProfile.closePath();
-      const bodyGeo = new THREE.ExtrudeGeometry(bodyProfile, { depth: 1.24, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.04, bevelSegments: 2 });
-      bodyGeo.translate(0, 0, -0.62);
-      bodyGeo.rotateY(-Math.PI / 2);
-      const base = new THREE.Mesh(bodyGeo, yellowMat);
+      const base = new THREE.Mesh(assets.auto.body, this.autoYellowMat);
       base.castShadow = true;
-
-      const canopyProfile = new THREE.Shape();
-      canopyProfile.moveTo(-1.14, 0.35);
-      canopyProfile.lineTo(0.7, 1.38);
-      canopyProfile.lineTo(-1.05, 1.38);
-      canopyProfile.closePath();
-      const canopyGeo = new THREE.ExtrudeGeometry(canopyProfile, { depth: 1.22, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.03, bevelSegments: 2 });
-      canopyGeo.translate(0, 0, -0.61);
-      canopyGeo.rotateY(-Math.PI / 2);
-      const canopy = new THREE.Mesh(canopyGeo, canopyMat);
+      const canopy = new THREE.Mesh(assets.auto.canopy, this.autoCanopyMat);
       canopy.castShadow = true;
-
-      const windshield = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.48, 0.06), glassMat);
-      windshield.position.set(0, 1.05, 0.78);
-      windshield.rotation.x = -0.35;
-
-      const hl = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), headMat);
-      hl.position.set(0, 0.42, 1.25);
-      for (const sx of [-0.46, 0.46]) {
-        const tl = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.09, 0.05), tailMat);
-        tl.position.set(sx, 0.32, -1.16);
-        group.add(tl);
-      }
-      group.add(base, canopy, windshield, hl);
-
-      const wheelPositions: [number, number, number][] = [
-        [0, -0.15, 0.92],
-        [-0.64, -0.15, -0.82],
-        [0.64, -0.15, -0.82],
-      ];
-      for (const [wx, wy, wz] of wheelPositions) {
-        const w = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.16, 12), wheelMat);
-        w.rotation.z = Math.PI / 2;
-        w.position.set(wx, wy, wz);
-        group.add(w);
-      }
+      const windshield = new THREE.Mesh(assets.auto.windshield, this.aiGlassMat);
+      const hl = new THREE.Mesh(assets.auto.head, headMat);
+      const tl = new THREE.Mesh(assets.auto.tail, tailMat);
+      const wheels = new THREE.Mesh(assets.auto.wheels, this.wheelMat);
+      group.add(base, canopy, windshield, hl, tl, wheels);
       return { group, headMat, tailMat, halfExtents: new CANNON.Vec3(0.68, 0.65, 1.2) };
     }
 
     if (kind === 'bus') {
-      const busMat = new THREE.MeshPhysicalMaterial({ color: 0x1d4ed8, roughness: 0.32, clearcoat: 0.5 });
-      const stripeMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.4 });
-      const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x0f172a, roughness: 0.08, clearcoat: 1.0 });
-
-      const busShape = new THREE.Shape();
-      busShape.moveTo(-3.75, 0.0);
-      busShape.lineTo(3.75, 0.0);
-      busShape.lineTo(3.82, 1.95);
-      busShape.lineTo(3.62, 2.28);
-      busShape.lineTo(-3.65, 2.28);
-      busShape.lineTo(-3.8, 1.95);
-      busShape.closePath();
-      const busGeo = new THREE.ExtrudeGeometry(busShape, { depth: 2.24, bevelEnabled: true, bevelThickness: 0.06, bevelSize: 0.05, bevelSegments: 2 });
-      busGeo.translate(0, 0, -1.12);
-      busGeo.rotateY(-Math.PI / 2);
-
-      const body = new THREE.Mesh(busGeo, busMat);
+      const body = new THREE.Mesh(assets.bus.body, this.busBodyMat);
       body.castShadow = true;
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.38, 7.64), stripeMat);
-      stripe.position.y = 0.72;
-      const winBand = new THREE.Mesh(new THREE.BoxGeometry(2.39, 0.82, 7.2), glassMat);
-      winBand.position.y = 1.48;
-      group.add(body, stripe, winBand);
-      for (const sx of [-0.85, 0.85]) {
-        const hl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.06), headMat);
-        hl.position.set(sx, 0.36, 3.84);
-        const tl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.06), tailMat);
-        tl.position.set(sx, 0.42, -3.84);
-        group.add(hl, tl);
-      }
+      const stripe = new THREE.Mesh(assets.bus.stripe, this.busStripeMat);
+      const winBand = new THREE.Mesh(assets.bus.glass, this.aiGlassMat);
+      const hl = new THREE.Mesh(assets.bus.head, headMat);
+      const tl = new THREE.Mesh(assets.bus.tail, tailMat);
+      group.add(body, stripe, winBand, hl, tl);
       return { group, headMat, tailMat, halfExtents: new CANNON.Vec3(1.2, 1.15, 3.8) };
     }
 
-    const bodyMat = new THREE.MeshPhysicalMaterial({ color: carColor, roughness: 0.22, metalness: 0.4, clearcoat: 0.8 });
-    const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x0f172a, roughness: 0.08, clearcoat: 1.0 });
-    const prof = new THREE.Shape();
-    prof.moveTo(-1.9, 0.0);
-    prof.lineTo(1.9, 0.0);
-    prof.lineTo(1.92, 0.38);
-    prof.lineTo(0.95, 0.5);
-    prof.lineTo(0.35, 0.92);
-    prof.lineTo(-0.82, 0.92);
-    prof.lineTo(-1.45, 0.52);
-    prof.lineTo(-1.92, 0.44);
-    prof.closePath();
-    const carGeo = new THREE.ExtrudeGeometry(prof, { depth: 1.56, bevelEnabled: true, bevelThickness: 0.07, bevelSize: 0.05, bevelSegments: 2 });
-    carGeo.translate(0, 0, -0.78);
-    carGeo.rotateY(-Math.PI / 2);
-    const carMesh = new THREE.Mesh(carGeo, bodyMat);
-    carMesh.castShadow = true;
-
-    const gp = new THREE.Shape();
-    gp.moveTo(0.92, 0.51);
-    gp.lineTo(0.38, 0.91);
-    gp.lineTo(-0.82, 0.91);
-    gp.lineTo(-1.42, 0.53);
-    gp.closePath();
-    const gpGeo = new THREE.ExtrudeGeometry(gp, { depth: 1.6, bevelEnabled: true, bevelThickness: 0.072, bevelSize: 0.056 });
-    gpGeo.translate(0, 0, -0.8);
-    gpGeo.rotateY(-Math.PI / 2);
-    const top = new THREE.Mesh(gpGeo, glassMat);
-    group.add(carMesh, top);
-    for (const sx of [-0.58, 0.58]) {
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.11, 0.06), headMat);
-      hl.position.set(sx, 0.28, 1.94);
-      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.11, 0.06), tailMat);
-      tl.position.set(sx, 0.34, -1.94);
-      group.add(hl, tl);
+    let bodyMat = this.carBodyMats.get(carColor);
+    if (!bodyMat) {
+      bodyMat = new THREE.MeshPhysicalMaterial({
+        color: carColor,
+        roughness: 0.22,
+        metalness: 0.4,
+        clearcoat: 0.8,
+      });
+      this.carBodyMats.set(carColor, bodyMat);
     }
+    const carMesh = new THREE.Mesh(assets.car.body, bodyMat);
+    carMesh.castShadow = true;
+    const top = new THREE.Mesh(assets.car.glass, this.aiGlassMat);
+    const hl = new THREE.Mesh(assets.car.head, headMat);
+    const tl = new THREE.Mesh(assets.car.tail, tailMat);
+    group.add(carMesh, top, hl, tl);
     return { group, headMat, tailMat, halfExtents: new CANNON.Vec3(0.88, 0.62, 1.95) };
   }
 
@@ -757,39 +929,36 @@ export class TrafficSystem {
     rightArm: THREE.Object3D;
   } {
     const group = new THREE.Group();
-    const skin = new THREE.MeshStandardMaterial({ color: 0xcf8e60, roughness: 0.72 });
-    const shirt = new THREE.MeshStandardMaterial({ color: shirtHex, roughness: 0.75 });
-    const pants = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85 });
-    const hair = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.88 });
+    const assets = getAiAssets();
+    let shirt = this.pedShirtMats.get(shirtHex);
+    if (!shirt) {
+      shirt = new THREE.MeshStandardMaterial({ color: shirtHex, roughness: 0.75 });
+      this.pedShirtMats.set(shirtHex, shirt);
+    }
 
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 0.36, 4, 8), shirt);
+    const torso = new THREE.Mesh(assets.ped.torso, shirt);
     torso.scale.set(1.05, 1.0, 0.72);
     torso.position.y = 1.08;
     torso.castShadow = true;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), skin);
-    head.position.y = 1.56;
-    const hairCap = new THREE.Mesh(
-      new THREE.SphereGeometry(0.168, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55),
-      hair
-    );
-    hairCap.position.y = 1.58;
+    // Head + hair are baked into a single vertex-coloured geometry (1 draw call)
+    const head = new THREE.Mesh(assets.ped.head, this.pedHeadMat);
 
-    const makeLimb = (x: number, y: number, r: number, len: number, offY: number, mat: THREE.Material) => {
+    const makeLimb = (x: number, y: number, offY: number, geo: THREE.BufferGeometry, mat: THREE.Material) => {
       const pivot = new THREE.Group();
       pivot.position.set(x, y, 0);
-      const limb = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 4, 6), mat);
+      const limb = new THREE.Mesh(geo, mat);
       limb.position.y = offY;
       pivot.add(limb);
       group.add(pivot);
       return pivot;
     };
 
-    const leftLeg = makeLimb(-0.11, 0.76, 0.08, 0.48, -0.34, pants);
-    const rightLeg = makeLimb(0.11, 0.76, 0.08, 0.48, -0.34, pants);
-    const leftArm = makeLimb(-0.27, 1.24, 0.055, 0.34, -0.22, shirt);
-    const rightArm = makeLimb(0.27, 1.24, 0.055, 0.34, -0.22, shirt);
+    const leftLeg = makeLimb(-0.11, 0.76, -0.34, assets.ped.leg, this.pedPantsMat);
+    const rightLeg = makeLimb(0.11, 0.76, -0.34, assets.ped.leg, this.pedPantsMat);
+    const leftArm = makeLimb(-0.27, 1.24, -0.22, assets.ped.arm, shirt);
+    const rightArm = makeLimb(0.27, 1.24, -0.22, assets.ped.arm, shirt);
 
-    group.add(torso, head, hairCap);
+    group.add(torso, head);
     return { group, leftLeg, rightLeg, leftArm, rightArm };
   }
 }

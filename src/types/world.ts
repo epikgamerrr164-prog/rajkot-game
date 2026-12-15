@@ -69,6 +69,7 @@ export interface DistrictMeta {
 
 export interface GridManifest {
   attribution: string;
+  dataRevision?: number;
   origin: { lat: number; lon: number };
   chunkSize: number;
   starterBounds: { minCx: number; maxCx: number; minCz: number; maxCz: number };
@@ -81,6 +82,21 @@ export interface GridManifest {
       counts: { roads: number; buildings: number; areas: number; pois: number };
     }
   >;
+}
+
+/**
+ * Chunk-independent city map data (all 10x10 km roads, parks/water and simplified
+ * building blocks derived from the real OSM + Overture footprints).
+ * Used by the minimap, full-screen GPS map and A* router without waiting for
+ * 3D chunk streaming.
+ */
+export interface CityMapOverview {
+  version: number;
+  generatedFromRevision?: number;
+  roads: RoadData[];
+  areas: AreaData[];
+  /** [centerX, centerZ, halfX, halfZ] building blocks for map display */
+  buildings: [number, number, number, number][];
 }
 
 export type ChunkLOD = 0 | 1 | 2 | 3;

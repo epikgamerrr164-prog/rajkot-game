@@ -1,4 +1,11 @@
-import type { AreaData, GridManifest, OsmChunk, PoiData, RoadData } from '../types/world';
+import type {
+  AreaData,
+  CityMapOverview,
+  GridManifest,
+  OsmChunk,
+  PoiData,
+  RoadData,
+} from '../types/world';
 import { ChunkCache } from './ChunkCache';
 
 export interface RoadNode {
@@ -9,6 +16,8 @@ export interface RoadNode {
 }
 
 const SPATIAL_CELL = 500;
+const NODE_CELL = 50;
+const NODE_MERGE_TOLERANCE = 1.8;
 
 export class MapLoader {
   private manifest: GridManifest | null = null;
@@ -16,28 +25,94 @@ export class MapLoader {
   private readonly loaded = new Map<string, OsmChunk>();
   private readonly inflight = new Map<string, Promise<OsmChunk | null>>();
   private readonly roadGraph = new Map<string, RoadNode>();
+  private readonly nodeCells = new Map<string, RoadNode[]>();
+  private nextNodeId = 1;
 
-  // Spatial indices for O(1) road/area lookup across 10 km x 10 km
+  // Spatial indices for O(1) road/area/building lookup across the full 10 km x 10 km city.
+  // Populated from city-map-overview.json at init(), completely independent of 3D chunk streaming.
   private readonly roadCells = new Map<string, RoadData[]>();
   private readonly areaCells = new Map<string, AreaData[]>();
+  private readonly buildingCells = new Map<string, [number, number, number, number][]>();
   private readonly indexedChunkKeys = new Set<string>();
+  private overviewLoaded = false;
 
   private globalPois: PoiData[] = [];
   private readonly allRoads: RoadData[] = [];
   private readonly allAreas: AreaData[] = [];
+  private overviewBuildingCount = 0;
+  private graphEdgeCount = 0;
 
   public async init(): Promise<GridManifest> {
     if (this.manifest) return this.manifest;
-    const [mRes, pRes] = await Promise.all([
+    const [mRes, pRes, oRes] = await Promise.all([
       fetch('/data/rajkot-grid/manifest.json'),
       fetch('/data/rajkot-grid/pois.json'),
+      fetch('/data/rajkot-grid/city-map-overview.json').catch(() => null),
     ]);
     if (!mRes.ok) throw new Error(`Failed to load Rajkot grid manifest: HTTP ${mRes.status}`);
     this.manifest = (await mRes.json()) as GridManifest;
     if (pRes.ok) {
       this.globalPois = (await pRes.json()) as PoiData[];
     }
+
+    // Full-city overview: all roads, areas and building blocks available immediately
+    if (oRes && oRes.ok) {
+      try {
+        const overview = (await oRes.json()) as CityMapOverview;
+        this.indexOverview(overview);
+      } catch (err) {
+        console.warn('Could not parse city-map-overview.json, falling back to streamed chunk map data', err);
+      }
+    }
     return this.manifest;
+  }
+
+  private indexOverview(overview: CityMapOverview): void {
+    if (this.overviewLoaded) return;
+    this.overviewLoaded = true;
+
+    const areas = Array.isArray(overview.areas) ? overview.areas : [];
+    for (const area of areas) {
+      if (!area.ring || area.ring.length < 3) continue;
+      this.allAreas.push(area);
+      this.insertSpatial(this.areaCells, area, area.ring);
+    }
+
+    const roads = Array.isArray(overview.roads) ? overview.roads : [];
+    for (const rawRoad of roads) {
+      if (!rawRoad.points || rawRoad.points.length < 2) continue;
+      // Overview strips defaults for a few optional fields – restore them
+      const road: RoadData = {
+        ...rawRoad,
+        lanes: rawRoad.lanes ?? 2,
+        layer: rawRoad.layer ?? 0,
+      };
+      this.allRoads.push(road);
+      this.insertSpatial(this.roadCells, road, road.points);
+      this.addRoadToGraph(road);
+    }
+
+    const blocks = Array.isArray(overview.buildings) ? overview.buildings : [];
+    this.overviewBuildingCount = blocks.length;
+    for (const rect of blocks) {
+      if (!rect || rect.length < 4) continue;
+      const [cx, cz, hx, hz] = rect;
+      const cMinX = Math.floor((cx - hx) / SPATIAL_CELL);
+      const cMaxX = Math.floor((cx + hx) / SPATIAL_CELL);
+      const cMinZ = Math.floor((cz - hz) / SPATIAL_CELL);
+      const cMaxZ = Math.floor((cz + hz) / SPATIAL_CELL);
+      for (let ix = cMinX; ix <= cMaxX; ix++) {
+        for (let iz = cMinZ; iz <= cMaxZ; iz++) {
+          const k = `${ix},${iz}`;
+          let arr = this.buildingCells.get(k);
+          if (!arr) {
+            arr = [];
+            this.buildingCells.set(k, arr);
+          }
+          arr.push(rect);
+        }
+      }
+    }
   }
 
   public getManifest(): GridManifest | null {
@@ -57,6 +132,11 @@ export class MapLoader {
     return res.filter((c): c is OsmChunk => c !== null);
   }
 
+  private cacheKeyFor(key: string): string {
+    const rev = this.manifest?.dataRevision;
+    return rev ? `${key}@r${rev}` : key;
+  }
+
   public async loadChunk(cx: number, cz: number): Promise<OsmChunk | null> {
     const key = `c_${cx}_${cz}`;
     const existing = this.loaded.get(key);
@@ -71,15 +151,20 @@ export class MapLoader {
 
     const job = (async () => {
       try {
-        let chunk = await this.cache.get(key);
+        const cacheKey = this.cacheKeyFor(key);
+        let chunk = await this.cache.get(cacheKey);
         if (!chunk) {
           const res = await fetch(`/data/rajkot-grid/chunks/${key}.json`);
           if (!res.ok) return null;
           chunk = (await res.json()) as OsmChunk;
-          void this.cache.set(key, chunk);
+          void this.cache.set(cacheKey, chunk);
         }
         this.loaded.set(key, chunk);
-        this.indexChunk(chunk);
+        // Fallback path only: if the full-city overview was unavailable, index
+        // streamed chunk roads/areas as they arrive.
+        if (!this.overviewLoaded) {
+          this.indexChunk(chunk);
+        }
         return chunk;
       } finally {
         this.inflight.delete(key);
@@ -98,12 +183,25 @@ export class MapLoader {
     return Array.from(this.loaded.values());
   }
 
+  /** Drops a parsed chunk from RAM while keeping the persistent cache entry. */
+  public unloadChunk(key: string): void {
+    this.loaded.delete(key);
+  }
+
   public getPois(): PoiData[] {
     return this.globalPois;
   }
 
+  public getMapRevision(): string {
+    return `${this.manifest?.dataRevision ?? 0}:${this.overviewLoaded ? 'ov' : 'chunks'}:${this.loaded.size}`;
+  }
+
   public getRoads(): RoadData[] {
     return this.allRoads;
+  }
+
+  public getAreas(): AreaData[] {
+    return this.allAreas;
   }
 
   public getRoadsInBounds(minX: number, maxX: number, minZ: number, maxZ: number): RoadData[] {
@@ -152,12 +250,128 @@ export class MapLoader {
     return out;
   }
 
+  public getBuildingsInBounds(
+    minX: number,
+    maxX: number,
+    minZ: number,
+    maxZ: number
+  ): [number, number, number, number][] {
+    const cMinX = Math.floor(minX / SPATIAL_CELL);
+    const cMaxX = Math.floor(maxX / SPATIAL_CELL);
+    const cMinZ = Math.floor(minZ / SPATIAL_CELL);
+    const cMaxZ = Math.floor(maxZ / SPATIAL_CELL);
+    const seen = new Set<[number, number, number, number]>();
+    const out: [number, number, number, number][] = [];
+    for (let ix = cMinX; ix <= cMaxX; ix++) {
+      for (let iz = cMinZ; iz <= cMaxZ; iz++) {
+        const list = this.buildingCells.get(`${ix},${iz}`);
+        if (!list) continue;
+        for (const b of list) {
+          if (seen.has(b)) continue;
+          if (
+            b[0] + b[2] < minX ||
+            b[0] - b[2] > maxX ||
+            b[1] + b[3] < minZ ||
+            b[1] - b[3] > maxZ
+          ) {
+            continue;
+          }
+          seen.add(b);
+          out.push(b);
+        }
+      }
+    }
+    return out;
+  }
+
   public getGraph(): Map<string, RoadNode> {
     return this.roadGraph;
   }
 
-  private snapKey(x: number, z: number): string {
-    return `${Math.round(x / 2) * 2},${Math.round(z / 2) * 2}`;
+  public getMapDebugStats(): {
+    overviewLoaded: boolean;
+    totalRoads: number;
+    totalAreas: number;
+    totalBuildings: number;
+    graphNodes: number;
+    graphEdges: number;
+    loadedChunks: number;
+    pois: number;
+  } {
+    return {
+      overviewLoaded: this.overviewLoaded,
+      totalRoads: this.allRoads.length,
+      totalAreas: this.allAreas.length,
+      totalBuildings: this.overviewBuildingCount,
+      graphNodes: this.roadGraph.size,
+      graphEdges: this.graphEdgeCount,
+      loadedChunks: this.loaded.size,
+      pois: this.globalPois.length,
+    };
+  }
+
+  private nodeCellKey(cx: number, cz: number): string {
+    return `${cx},${cz}`;
+  }
+
+  private findNodeNear(x: number, z: number, tolerance = NODE_MERGE_TOLERANCE): RoadNode | null {
+    const cx = Math.floor(x / NODE_CELL);
+    const cz = Math.floor(z / NODE_CELL);
+    const tolSq = tolerance * tolerance;
+    let best: RoadNode | null = null;
+    let bestD = tolSq;
+    for (let ix = cx - 1; ix <= cx + 1; ix++) {
+      for (let iz = cz - 1; iz <= cz + 1; iz++) {
+        const list = this.nodeCells.get(this.nodeCellKey(ix, iz));
+        if (!list) continue;
+        for (const n of list) {
+          const d = (n.x - x) * (n.x - x) + (n.z - z) * (n.z - z);
+          if (d < bestD) {
+            bestD = d;
+            best = n;
+          }
+        }
+      }
+    }
+    return best;
+  }
+
+  private getOrCreateNode(x: number, z: number): RoadNode {
+    const existing = this.findNodeNear(x, z);
+    if (existing) return existing;
+    const key = `n${this.nextNodeId++}`;
+    const node: RoadNode = { key, x, z, edges: [] };
+    this.roadGraph.set(key, node);
+    const ck = this.nodeCellKey(Math.floor(x / NODE_CELL), Math.floor(z / NODE_CELL));
+    let list = this.nodeCells.get(ck);
+    if (!list) {
+      list = [];
+      this.nodeCells.set(ck, list);
+    }
+    list.push(node);
+    return node;
+  }
+
+  /** Graph nodes within `radius` meters, backed by the 50 m node spatial index. */
+  public getGraphNodesInRadius(x: number, z: number, radius: number): RoadNode[] {
+    const out: RoadNode[] = [];
+    const rSq = radius * radius;
+    const minCx = Math.floor((x - radius) / NODE_CELL);
+    const maxCx = Math.floor((x + radius) / NODE_CELL);
+    const minCz = Math.floor((z - radius) / NODE_CELL);
+    const maxCz = Math.floor((z + radius) / NODE_CELL);
+    for (let ix = minCx; ix <= maxCx; ix++) {
+      for (let iz = minCz; iz <= maxCz; iz++) {
+        const list = this.nodeCells.get(this.nodeCellKey(ix, iz));
+        if (!list) continue;
+        for (const n of list) {
+          if (n.edges.length === 0) continue;
+          const d = (n.x - x) * (n.x - x) + (n.z - z) * (n.z - z);
+          if (d <= rSq) out.push(n);
+        }
+      }
+    }
+    return out;
   }
 
   private insertSpatial<T>(map: Map<string, T[]>, item: T, pts: [number, number][]): void {
@@ -188,6 +402,41 @@ export class MapLoader {
     }
   }
 
+  private addRoadToGraph(road: RoadData): void {
+    if (road.points.length < 2) return;
+    if (
+      road.highway === 'footway' ||
+      road.highway === 'path' ||
+      road.highway === 'cycleway'
+    ) {
+      return;
+    }
+
+    for (let i = 0; i < road.points.length - 1; i++) {
+      const [x1, z1] = road.points[i];
+      const [x2, z2] = road.points[i + 1];
+      const dist = Math.hypot(x2 - x1, z2 - z1);
+      if (dist < 0.5) continue;
+
+      const n1 = this.getOrCreateNode(x1, z1);
+      const n2 = this.getOrCreateNode(x2, z2);
+      if (n1.key === n2.key) continue;
+
+      const edgeDist = Math.hypot(n2.x - n1.x, n2.z - n1.z);
+      if (edgeDist < 0.3) continue;
+
+      n1.edges.push({ to: n2.key, dist: edgeDist, roadName: road.name, width: road.width });
+      this.graphEdgeCount++;
+      if (!road.oneway) {
+        n2.edges.push({ to: n1.key, dist: edgeDist, roadName: road.name, width: road.width });
+        this.graphEdgeCount++;
+      } else {
+        n2.edges.push({ to: n1.key, dist: edgeDist * 2.4, roadName: road.name, width: road.width });
+        this.graphEdgeCount++;
+      }
+    }
+  }
+
   private indexChunk(chunk: OsmChunk): void {
     if (this.indexedChunkKeys.has(chunk.meta.district)) return;
     this.indexedChunkKeys.add(chunk.meta.district);
@@ -204,41 +453,7 @@ export class MapLoader {
       if (road.points.length >= 2) {
         this.insertSpatial(this.roadCells, road, road.points);
       }
-      if (
-        road.highway === 'footway' ||
-        road.highway === 'path' ||
-        road.highway === 'cycleway' ||
-        road.points.length < 2
-      ) {
-        continue;
-      }
-
-      for (let i = 0; i < road.points.length - 1; i++) {
-        const [x1, z1] = road.points[i];
-        const [x2, z2] = road.points[i + 1];
-        const dist = Math.hypot(x2 - x1, z2 - z1);
-        if (dist < 0.5) continue;
-
-        const k1 = this.snapKey(x1, z1);
-        const k2 = this.snapKey(x2, z2);
-        if (k1 === k2) continue;
-
-        if (!this.roadGraph.has(k1)) {
-          this.roadGraph.set(k1, { key: k1, x: x1, z: z1, edges: [] });
-        }
-        if (!this.roadGraph.has(k2)) {
-          this.roadGraph.set(k2, { key: k2, x: x2, z: z2, edges: [] });
-        }
-
-        const n1 = this.roadGraph.get(k1)!;
-        const n2 = this.roadGraph.get(k2)!;
-        n1.edges.push({ to: k2, dist, roadName: road.name, width: road.width });
-        if (!road.oneway) {
-          n2.edges.push({ to: k1, dist, roadName: road.name, width: road.width });
-        } else {
-          n2.edges.push({ to: k1, dist: dist * 2.4, roadName: road.name, width: road.width });
-        }
-      }
+      this.addRoadToGraph(road);
     }
   }
 
@@ -256,12 +471,12 @@ export class MapLoader {
     const cx = Math.floor(x / SPATIAL_CELL);
     const cz = Math.floor(z / SPATIAL_CELL);
 
-    // Search local 3x3 cells first; fallback to full list only if sparse outskirts
+    // Search 3x3 neighbourhood first; if no candidate was found, widen to whole list
     let candidates = this.getRoadsInBounds(
       (cx - 1) * SPATIAL_CELL,
-      (cx + 1) * SPATIAL_CELL + SPATIAL_CELL,
+      (cx + 2) * SPATIAL_CELL,
       (cz - 1) * SPATIAL_CELL,
-      (cz + 1) * SPATIAL_CELL + SPATIAL_CELL
+      (cz + 2) * SPATIAL_CELL
     );
     if (candidates.length === 0) candidates = this.allRoads;
 
@@ -308,6 +523,26 @@ export class MapLoader {
   }
 
   public findNearestGraphNode(x: number, z: number): RoadNode | null {
+    // Expanding search through the node spatial index first
+    let radius = 80;
+    while (radius <= 1000) {
+      const near = this.getGraphNodesInRadius(x, z, radius);
+      if (near.length > 0) {
+        let best = near[0];
+        let bestDist = (best.x - x) * (best.x - x) + (best.z - z) * (best.z - z);
+        for (let i = 1; i < near.length; i++) {
+          const n = near[i];
+          const d = (n.x - x) * (n.x - x) + (n.z - z) * (n.z - z);
+          if (d < bestDist) {
+            bestDist = d;
+            best = n;
+          }
+        }
+        return best;
+      }
+      radius *= 2;
+    }
+    // Fallback for edge cases (outside grid)
     let best: RoadNode | null = null;
     let bestDist = Infinity;
     for (const node of this.roadGraph.values()) {
@@ -321,7 +556,7 @@ export class MapLoader {
     return best;
   }
 
-  /** Fast Binary Min-Heap A* route solver across the real OSM road graph */
+  /** Fast Binary Min-Heap A* route solver across the full real OSM road graph (whole 10x10 km city) */
   public findRoute(
     startX: number,
     startZ: number,
@@ -370,8 +605,10 @@ export class MapLoader {
 
     dist.set(startNode.key, 0);
     let iters = 0;
+    // Whole-city routes can cross tens of thousands of graph nodes
+    const MAX_ITERS = 90000;
 
-    while (heap.length > 0 && iters++ < 25000) {
+    while (heap.length > 0 && iters++ < MAX_ITERS) {
       const cur = popHeap();
       if (visited.has(cur.key)) continue;
       visited.add(cur.key);
@@ -388,7 +625,7 @@ export class MapLoader {
           dist.set(edge.to, alt);
           prev.set(edge.to, cur.key);
           const toNode = this.roadGraph.get(edge.to)!;
-          const h = Math.hypot(goalNode.x - toNode.x, goalNode.z - toNode.z) * 0.92;
+          const h = Math.hypot(goalNode.x - toNode.x, goalNode.z - toNode.z) * 0.95;
           pushHeap({ key: edge.to, f: alt + h });
         }
       }
@@ -396,7 +633,9 @@ export class MapLoader {
 
     const path: [number, number][] = [];
     let walk: string | undefined = goalNode.key;
-    while (walk) {
+    const guard = new Set<string>();
+    while (walk && !guard.has(walk)) {
+      guard.add(walk);
       const n = this.roadGraph.get(walk);
       if (n) path.push([n.x, n.z]);
       if (walk === startNode.key) break;
