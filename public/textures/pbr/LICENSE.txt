@@ -1,0 +1,3 @@
+PBR Texture Assets from Poly Haven (https://polyhaven.com/textures)
+Assets: asphalt_02, pavement_02, plastered_wall_02, red_brick_03, aerial_grass_rock, bark_brown_02 (1k JPG)
+License: CC0 1.0 Universal (Public Domain Dedication)

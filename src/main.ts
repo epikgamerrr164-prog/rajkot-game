@@ -1,0 +1,783 @@
+import './style.css';
+import * as THREE from 'three';
+import { PhysicsWorld } from './physics/PhysicsWorld';
+import { MapLoader } from './world/MapLoader';
+import { CityBuilder } from './world/CityBuilder';
+import { ChunkStreamer } from './world/ChunkStreamer';
+import { PlayerController } from './player/PlayerController';
+import { VehicleManager } from './vehicles/VehicleManager';
+import { AtmosphereSystem } from './environment/AtmosphereSystem';
+import { TrafficSystem } from './simulation/TrafficSystem';
+import { MinimapAndNav } from './ui/MinimapAndNav';
+import { InteractiveMap } from './ui/InteractiveMap';
+import { MissionSystem } from './missions/MissionSystem';
+import { HUD } from './ui/HUD';
+import { SoundEngine } from './audio/SoundEngine';
+import { WeatherSystem } from './environment/WeatherSystem';
+import { ShopSystem } from './world/ShopSystem';
+import { SaveSystem, type RajkotSaveData } from './state/SaveSystem';
+import {
+  QUALITY_PRESETS,
+  loadSavedExtraOptions,
+  loadSavedQuality,
+  loadSavedSensitivity,
+  saveExtraOptions,
+  saveQuality,
+  saveSensitivity,
+  type GraphicsExtraOptions,
+  type GraphicsQuality,
+} from './graphics/GraphicsConfig';
+import { PostProcessingPipeline } from './graphics/PostProcessingPipeline';
+
+async function initGame(): Promise<void> {
+  const app = document.getElementById('app')!;
+
+  let activeQuality = loadSavedQuality();
+  let preset = QUALITY_PRESETS[activeQuality];
+  let extraOptions = loadSavedExtraOptions();
+  const initialSens = loadSavedSensitivity();
+
+  // 1. Renderer
+  const renderer = new THREE.WebGLRenderer({
+    antialias: true,
+    powerPreference: 'high-performance',
+  });
+  renderer.shadowMap.enabled = preset.shadowsEnabled;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.06;
+  app.appendChild(renderer.domElement);
+
+  // 2. Scene, Camera & Lighting
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xb6def7);
+  scene.fog = new THREE.FogExp2(0xb6def7, 0.00072);
+
+  const camera = new THREE.PerspectiveCamera(
+    60,
+    window.innerWidth / window.innerHeight,
+    0.25,
+    7500
+  );
+
+  const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x7c7264, 0.95);
+  scene.add(hemiLight);
+
+  const sunLight = new THREE.DirectionalLight(0xfff3d1, 2.4);
+  sunLight.castShadow = true;
+  sunLight.shadow.bias = -0.00045;
+  sunLight.shadow.normalBias = 0.03;
+  scene.add(sunLight);
+  scene.add(sunLight.target);
+
+  // 3. Core Systems
+  const physics = new PhysicsWorld();
+  const mapLoader = new MapLoader();
+  const cityBuilder = new CityBuilder(scene, physics);
+  const sound = new SoundEngine();
+  const atmosphere = new AtmosphereSystem(scene, renderer, sunLight, hemiLight);
+  const weather = new WeatherSystem(scene, sound);
+  const traffic = new TrafficSystem(scene, physics, mapLoader, sound);
+  const shops = new ShopSystem(scene);
+  const saveSystem = new SaveSystem();
+  const postPipeline = new PostProcessingPipeline(renderer, scene, camera);
+
+  let interactiveMap!: InteractiveMap;
+  let hud!: HUD;
+
+  const streamer = new ChunkStreamer(mapLoader, cityBuilder, () => {
+    traffic.refreshRoadNodes();
+    if (hud?.isMapOpen()) {
+      const p = getFocusPos();
+      interactiveMap.syncState(
+        p.x,
+        p.z,
+        vehicles.getVehicles(),
+        nav.getDestination(),
+        nav.getRoute()
+      );
+    }
+  });
+
+  // Boot with geographically accurate 2 km x 2 km Rajkot core (Race Course, Yagnik Rd, Kalawad Rd East)
+  await streamer.initStarter2x2();
+
+  // Spawn third-person player on Race Course Ring Road inside the 2x2 km core
+  const spawnRoad = mapLoader.findNearestRoadInfo(-30, -370, true);
+  const player = new PlayerController(
+    scene,
+    physics,
+    renderer.domElement,
+    sound,
+    spawnRoad.x,
+    spawnRoad.z
+  );
+  player.setSensitivity(initialSens);
+  player.snapBehind(spawnRoad.heading + Math.PI);
+
+  // Drivable cars, motorcycles & auto-rickshaws parked cleanly along Race Course Ring Road & Jubilee/Shastri
+  const vehicles = new VehicleManager(scene, physics, renderer.domElement, sound);
+  vehicles.setSensitivity(initialSens);
+
+  const fwdX = Math.sin(spawnRoad.heading);
+  const fwdZ = Math.cos(spawnRoad.heading);
+  const sideX = Math.cos(spawnRoad.heading);
+  const sideZ = -Math.sin(spawnRoad.heading);
+
+  const yagnikSpot = mapLoader.findNearestRoadInfo(240, 220, true);
+  const shastriSpot = mapLoader.findNearestRoadInfo(730, 120, true);
+
+  vehicles.spawnCar(
+    'car-hatch',
+    'Swift Hatchback',
+    spawnRoad.x + fwdX * 5.0 + sideX * 1.4,
+    spawnRoad.z + fwdZ * 5.0 + sideZ * 1.4,
+    spawnRoad.heading,
+    0xf8fafc
+  );
+  vehicles.spawnMotorcycle(
+    'bike-sport',
+    'Rajkot 350cc Street',
+    spawnRoad.x - fwdX * 5.5 + sideX * 1.2,
+    spawnRoad.z - fwdZ * 5.5 + sideZ * 1.2,
+    spawnRoad.heading,
+    0xdc2626
+  );
+  vehicles.spawnAutoRickshaw(
+    'auto-racecourse',
+    'Rajkot Auto-Rickshaw',
+    spawnRoad.x + fwdX * 11.5 - sideX * 1.4,
+    spawnRoad.z + fwdZ * 11.5 - sideZ * 1.4,
+    spawnRoad.heading
+  );
+  vehicles.spawnCar(
+    'car-cab',
+    'Rajkot Kaali-Peeli Cab',
+    yagnikSpot.x,
+    yagnikSpot.z,
+    yagnikSpot.heading,
+    0xfacc15,
+    true
+  );
+  vehicles.spawnMotorcycle(
+    'bike-commuter',
+    'City Commuter 150',
+    shastriSpot.x,
+    shastriSpot.z,
+    shastriSpot.heading,
+    0x0284c7
+  );
+  vehicles.spawnAutoRickshaw(
+    'auto-yagnik',
+    'Yagnik Rd Auto-Rickshaw',
+    yagnikSpot.x + 6,
+    yagnikSpot.z - 4,
+    yagnikSpot.heading
+  );
+
+  function applyGraphicsQuality(q: GraphicsQuality): void {
+    activeQuality = q;
+    preset = QUALITY_PRESETS[q];
+    saveQuality(q);
+
+    const maxAniso = Math.min(preset.anisotropy, renderer.capabilities.getMaxAnisotropy());
+    cityBuilder.setAnisotropy(maxAniso);
+
+    sunLight.castShadow = preset.shadowsEnabled;
+    if (
+      sunLight.shadow.mapSize.width !== preset.shadowMapSize ||
+      sunLight.shadow.mapSize.height !== preset.shadowMapSize
+    ) {
+      sunLight.shadow.mapSize.set(preset.shadowMapSize, preset.shadowMapSize);
+      if (sunLight.shadow.map) {
+        sunLight.shadow.map.dispose();
+        sunLight.shadow.map = null;
+      }
+    }
+    const r = preset.shadowRange;
+    sunLight.shadow.camera.left = -r;
+    sunLight.shadow.camera.right = r;
+    sunLight.shadow.camera.top = r;
+    sunLight.shadow.camera.bottom = -r;
+    sunLight.shadow.camera.near = 10;
+    sunLight.shadow.camera.far = r * 3.8;
+    sunLight.shadow.camera.updateProjectionMatrix();
+
+    atmosphere.setQualityOptions(preset.useClouds, preset.useEnvReflections, preset.fogDensityScale);
+    cityBuilder.setNightLampBudget(preset.nightLampCount);
+    traffic.setTargetCounts(preset.trafficCount, preset.pedestrianCount);
+    postPipeline.configure(preset, extraOptions);
+  }
+
+  applyGraphicsQuality(activeQuality);
+
+  // 4. HUD, Minimap, Interactive Map, GPS, Shops, Save/Load & Missions
+  let nav!: MinimapAndNav;
+  let missions!: MissionSystem;
+  let rupees = 500;
+  let pendingVehicleTune = false;
+  const inventory = new Set<string>();
+
+  shops.initNearRoads(mapLoader, spawnRoad.x, spawnRoad.z);
+
+  function syncWalletHud(): void {
+    hud.setWalletAndInventory(rupees, Array.from(inventory));
+  }
+
+  function buildSavePayload(): RajkotSaveData {
+    const pPos = player.getPosition();
+    const av = vehicles.getActiveVehicle();
+    return {
+      version: 1,
+      savedAt: new Date().toLocaleTimeString(),
+      rupees,
+      inventory: Array.from(inventory),
+      sprintBoost: player.isSprintBoosted(),
+      timeHours: atmosphere.timeHours,
+      weather: weather.current,
+      expanded10km: streamer.expandedMode,
+      activeVehicleId: av?.id ?? null,
+      playerPos: {
+        x: pPos.x,
+        y: pPos.y,
+        z: pPos.z,
+        yaw: player.getCameraYaw(),
+      },
+      vehiclePos: av
+        ? {
+            id: av.id,
+            x: av.chassisBody.position.x,
+            y: av.chassisBody.position.y,
+            z: av.chassisBody.position.z,
+            yaw: new THREE.Euler().setFromQuaternion(av.meshGroup.quaternion, 'YXZ').y,
+          }
+        : null,
+      completedMissions: Array.from(missions.state.completedIds),
+      navTarget: nav.getDestination(),
+    };
+  }
+
+  function saveProgress(silent = false): boolean {
+    const ok = saveSystem.save(buildSavePayload());
+    if (ok) {
+      hud.setSaveStatus(`Saved ${new Date().toLocaleTimeString()}`);
+      if (!silent) hud.showToast('Game Saved! (F9 to Load anytime)');
+    }
+    return ok;
+  }
+
+  async function loadProgress(data: RajkotSaveData, silent = false): Promise<void> {
+    rupees = data.rupees ?? 500;
+    inventory.clear();
+    for (const id of data.inventory ?? []) inventory.add(id);
+    player.setSprintBoost(Boolean(data.sprintBoost));
+    atmosphere.setTimeHours(data.timeHours ?? 9.5);
+    weather.setWeather(data.weather ?? 'clear');
+    missions.setCompletedIds(data.completedMissions ?? []);
+    if (data.expanded10km && !streamer.expandedMode) {
+      await enable10kmExpansion(data.playerPos.x, data.playerPos.z);
+    }
+    if (data.activeVehicleId && data.vehiclePos) {
+      const restoredV = vehicles.enterVehicleById(
+        data.vehiclePos.id,
+        data.vehiclePos.x,
+        data.vehiclePos.y,
+        data.vehiclePos.z,
+        data.vehiclePos.yaw
+      );
+      if (restoredV) {
+        player.setActive(false);
+      }
+    } else {
+      if (vehicles.getActiveVehicle()) {
+        vehicles.tryToggleVehicle(player.getPosition());
+      }
+      player.setActive(true);
+      player.restorePose(data.playerPos.x, data.playerPos.y, data.playerPos.z, data.playerPos.yaw);
+    }
+    if (data.navTarget) {
+      const p = getFocusPos();
+      nav.setDestination(data.navTarget, p.x, p.z);
+    }
+    syncWalletHud();
+    hud.updateMissions(missions.getMissions(), missions.state);
+    hud.setSaveStatus(`Loaded (${data.savedAt})`);
+    if (!silent) hud.showToast(`Loaded Save from ${data.savedAt}`);
+  }
+
+  function getFocusPos(): THREE.Vector3 {
+    const activeV = vehicles.getActiveVehicle();
+    if (activeV) return activeV.meshGroup.position;
+    return player.getPosition();
+  }
+
+  async function enable10kmExpansion(targetX?: number, targetZ?: number): Promise<void> {
+    const p = getFocusPos();
+    if (!streamer.expandedMode) {
+      streamer.enableFull10kmStreaming(p.x, p.z);
+      hud.setExpandButtonState('10×10 km Streaming ✓', true);
+      hud.showToast('10×10 km Rajkot Map Streaming Enabled (Cached Locally)');
+    }
+    if (targetX !== undefined && targetZ !== undefined) {
+      await streamer.preloadAreaRadius(targetX, targetZ, 1);
+    }
+  }
+
+  hud = new HUD(
+    app,
+    {
+      onStartMission: (id) => {
+        const start = () => {
+          const p = getFocusPos();
+          missions.startMission(id, p.x, p.z);
+          hud.updateMissions(missions.getMissions(), missions.state);
+        };
+        if (id === 'grand-rajkot' && !streamer.expandedMode) {
+          void enable10kmExpansion().then(start);
+        } else {
+          start();
+        }
+      },
+      onCancelMission: () => {
+        const p = getFocusPos();
+        missions.cancelMission(p.x, p.z);
+        hud.updateMissions(missions.getMissions(), missions.state);
+      },
+      onSelectNavTarget: (target) => {
+        void (async () => {
+          const p = getFocusPos();
+          if (Math.abs(target.x) > 1000 || Math.abs(target.z) > 1000) {
+            await enable10kmExpansion(target.x, target.z);
+          }
+          nav.setDestination({ name: target.name, x: target.x, z: target.z }, p.x, p.z);
+          interactiveMap.focusOn(target.x, target.z);
+          interactiveMap.syncState(
+            p.x,
+            p.z,
+            vehicles.getVehicles(),
+            nav.getDestination(),
+            nav.getRoute()
+          );
+          hud.showToast(`GPS Route set to ${target.name}`);
+        })();
+      },
+      onClearNav: () => {
+        const p = getFocusPos();
+        nav.setDestination(null, p.x, p.z);
+        interactiveMap.syncState(p.x, p.z, vehicles.getVehicles(), null, []);
+      },
+      onCycleTime: () => {
+        const label = atmosphere.cyclePreset();
+        hud.showToast(`Time set to ${label}`);
+      },
+      onCycleWeather: () => {
+        const res = weather.cycleWeather();
+        hud.showToast(`Weather: ${res.label}`);
+      },
+      onToggleExpandWorld: () => {
+        void enable10kmExpansion();
+      },
+      onChangeQuality: (q) => {
+        applyGraphicsQuality(q);
+        hud.showToast(`Graphics Quality: ${q}`);
+      },
+      onChangeExtraGraphics: (opts: GraphicsExtraOptions) => {
+        extraOptions = opts;
+        saveExtraOptions(opts);
+        postPipeline.configure(preset, extraOptions);
+        hud.showToast(
+          `PostFX: Adaptive ${opts.adaptiveRes ? 'ON' : 'OFF'} · Motion Blur ${
+            opts.motionBlur ? 'ON' : 'OFF'
+          } · DOF ${opts.depthOfField ? 'ON' : 'OFF'}`
+        );
+      },
+      onChangeSensitivity: (s) => {
+        saveSensitivity(s);
+        player.setSensitivity(s);
+        vehicles.setSensitivity(s);
+      },
+      onMapOpened: () => {
+        const p = getFocusPos();
+        interactiveMap.open(p.x, p.z, vehicles.getVehicles(), nav.getDestination(), nav.getRoute());
+      },
+      onToggleCamera: () => {
+        const mode = player.toggleCameraMode();
+        vehicles.setCameraMode(mode);
+        hud.showToast(`Camera: ${mode === 'first' ? 'First-Person' : 'Third-Person'}`);
+      },
+      onToggleMute: () => {
+        const muted = sound.toggleMute();
+        hud.showToast(muted ? 'Audio Muted' : 'Audio Enabled');
+      },
+      onBuyShopItem: (_shop, item) => {
+        if (rupees < item.price) {
+          hud.showToast(`Need ₹${item.price} — complete missions to earn Rupees!`);
+          return false;
+        }
+        rupees -= item.price;
+        inventory.add(item.id);
+        sound.playShopChime();
+        if (item.effect === 'sprint_boost') {
+          player.setSprintBoost(true);
+          hud.showToast(`Bought ${item.name}! Sprint Speed boosted +20%`);
+        } else if (item.effect === 'vehicle_tune') {
+          const tuned = vehicles.tuneActiveVehicle();
+          if (tuned) {
+            hud.showToast(`Tuned ${tuned}! +18% Engine Power & +20 km/h Top Speed`);
+          } else {
+            pendingVehicleTune = true;
+            hud.showToast(`Bought ${item.name}! Applied automatically when you enter a vehicle`);
+          }
+        } else {
+          hud.showToast(`Bought ${item.name} for ₹${item.price}`);
+        }
+        syncWalletHud();
+        return true;
+      },
+      onSaveGame: () => {
+        saveProgress(false);
+      },
+      onLoadGame: () => {
+        const saved = saveSystem.load();
+        if (!saved) {
+          hud.showToast('No saved game found yet (press F5 to Save)');
+          return;
+        }
+        void loadProgress(saved, false);
+      },
+      onClearSave: () => {
+        saveSystem.clear();
+        hud.setSaveStatus('Cleared');
+        hud.showToast('Saved progress cleared');
+      },
+    },
+    activeQuality,
+    initialSens,
+    extraOptions
+  );
+
+  nav = new MinimapAndNav(hud.getMinimapCanvas(), mapLoader, scene);
+  interactiveMap = new InteractiveMap(
+    hud.getInteractiveMapCanvas(),
+    hud.getMapHoverEl(),
+    mapLoader,
+    (target) => {
+      void (async () => {
+        const p = getFocusPos();
+        if (Math.abs(target.x) > 1000 || Math.abs(target.z) > 1000) {
+          await enable10kmExpansion(target.x, target.z);
+        }
+        nav.setDestination(target, p.x, p.z);
+        interactiveMap.syncState(
+          p.x,
+          p.z,
+          vehicles.getVehicles(),
+          nav.getDestination(),
+          nav.getRoute()
+        );
+        hud.showToast(`GPS Route set to ${target.name}`);
+      })();
+    }
+  );
+
+  document.getElementById('btn-map-center')!.addEventListener('click', () => {
+    const p = getFocusPos();
+    interactiveMap.focusOn(p.x, p.z, 0.34);
+  });
+  document.getElementById('btn-map-zoom-in')!.addEventListener('click', () => interactiveMap.zoomBy(1.3));
+  document.getElementById('btn-map-zoom-out')!.addEventListener('click', () => interactiveMap.zoomBy(0.75));
+
+  missions = new MissionSystem(
+    scene,
+    nav,
+    (msg) => hud.showToast(msg),
+    (amt) => {
+      rupees += amt;
+      sound.playShopChime();
+      syncWalletHud();
+    }
+  );
+  missions.initFromPois(mapLoader.getPois());
+  hud.setPois(mapLoader.getPois());
+  const shopList = shops.getShops();
+  const shopPins = shopList.map((s) => ({ name: s.name, x: s.x, z: s.z }));
+  nav.setShops(shopPins);
+  interactiveMap.setShops(shopPins);
+  hud.setShops(shopList);
+  syncWalletHud();
+  hud.updateMissions(missions.getMissions(), missions.state);
+
+  const existingSave = saveSystem.load();
+  if (existingSave) {
+    await loadProgress(existingSave, true);
+    hud.showToast(`Welcome back! Loaded save (${existingSave.savedAt}) · ₹${rupees}`);
+  } else {
+    hud.showToast('Living Rajkot Ready · Traffic Lights, Weather (O), Shops (B), Save (F5)');
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.target instanceof HTMLInputElement) return;
+    if (e.code === 'KeyF') {
+      const result = vehicles.tryToggleVehicle(player.getPosition());
+      if (result.action === 'entered' && result.vehicle) {
+        player.setActive(false);
+        if (pendingVehicleTune) {
+          pendingVehicleTune = false;
+          vehicles.tuneActiveVehicle();
+          hud.showToast(`Driving ${result.vehicle.label} (Turbo Tuned!)`);
+        } else {
+          hud.showToast(`Driving ${result.vehicle.label} (WASD + Space Brake · E Horn)`);
+        }
+      } else if (result.action === 'exited' && result.exitPos) {
+        player.setActive(true, result.exitPos.x, result.exitPos.y, result.exitPos.z);
+        if (result.vehicle) {
+          const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(result.vehicle.meshGroup.quaternion);
+          player.snapBehind(Math.atan2(-fwd.x, -fwd.z));
+        }
+      } else {
+        hud.showToast('Walk closer to a car, motorcycle, or auto and press F');
+      }
+    } else if (e.code === 'KeyE') {
+      if (!vehicles.honkActive()) {
+        sound.playHorn('car', 0.5);
+      }
+    } else if (e.code === 'KeyR') {
+      vehicles.flipActiveVehicle();
+    } else if (e.code === 'KeyT') {
+      const label = atmosphere.cyclePreset();
+      hud.showToast(`Time set to ${label}`);
+    } else if (e.code === 'KeyO') {
+      const res = weather.cycleWeather();
+      hud.showToast(`Weather: ${res.label}`);
+    } else if (e.code === 'KeyV') {
+      const mode = player.toggleCameraMode();
+      vehicles.setCameraMode(mode);
+      hud.showToast(`Camera: ${mode === 'first' ? 'First-Person' : 'Third-Person'}`);
+    } else if (e.code === 'KeyN') {
+      const muted = sound.toggleMute();
+      hud.showToast(muted ? 'Audio Muted' : 'Audio Enabled');
+    } else if (e.code === 'F5') {
+      e.preventDefault();
+      saveProgress(false);
+    } else if (e.code === 'F9') {
+      e.preventDefault();
+      const saved = saveSystem.load();
+      if (saved) void loadProgress(saved, false);
+      else hud.showToast('No saved game found');
+    }
+  });
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    postPipeline.setSize(window.innerWidth, window.innerHeight);
+    if (hud.isMapOpen()) {
+      interactiveMap.resizeCanvas();
+      interactiveMap.render();
+    }
+  });
+
+  // Expose debug handle for automated runtime verification
+  (window as unknown as Record<string, unknown>).__RAJKOT_GAME__ = {
+    getPlayerPos: () => player.getPosition(),
+    getCameraPos: () => camera.position.clone(),
+    getStance: () => player.getStance(),
+    isCrouched: () => player.isCrouched(),
+    getCameraMode: () => player.getCameraMode(),
+    toggleCameraMode: () => {
+      const m = player.toggleCameraMode();
+      vehicles.setCameraMode(m);
+      return m;
+    },
+    getVehiclesList: () =>
+      vehicles.getVehicles().map((v) => ({
+        id: v.id,
+        kind: v.kind,
+        x: v.meshGroup.position.x,
+        z: v.meshGroup.position.z,
+      })),
+    getActiveVehicle: () => vehicles.getActiveVehicle()?.id ?? null,
+    getActiveVehicleState: () => {
+      const av = vehicles.getActiveVehicle();
+      if (!av) return null;
+      const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(av.meshGroup.quaternion);
+      return {
+        id: av.id,
+        x: av.meshGroup.position.x,
+        z: av.meshGroup.position.z,
+        fx: fwd.x,
+        fz: fwd.z,
+        speedKmh: vehicles.getSpeedKmh(),
+      };
+    },
+    getQuality: () => activeQuality,
+    setQuality: (q: GraphicsQuality) => applyGraphicsQuality(q),
+    getRenderScale: () => postPipeline.getRenderScale(),
+    setExtraGraphicsOptions: (opts: Partial<GraphicsExtraOptions>) => {
+      extraOptions = { ...extraOptions, ...opts };
+      postPipeline.configure(preset, extraOptions);
+    },
+    getLoadedDistricts: () => mapLoader.getLoadedChunks().map((c) => c.meta.district),
+    getChunkStats: () => ({
+      built: streamer.getBuiltChunkCount(),
+      total: streamer.getTotalAvailableChunks(),
+      expanded: streamer.expandedMode,
+    }),
+    expandFullRajkot: () => enable10kmExpansion(),
+    getWeather: () => ({
+      current: weather.current,
+      label: weather.getLabel(),
+      rainIntensity: weather.rainIntensity,
+      wetness: weather.wetness,
+    }),
+    cycleWeather: () => weather.cycleWeather(),
+    setTimeHours: (h: number) => atmosphere.setTimeHours(h),
+    getTrafficSignalsNearby: (radius = 350) => {
+      const p = getFocusPos();
+      return traffic.getSignalsNear(p.x, p.z, radius);
+    },
+    getNearbyTrafficCount: () => traffic.getNearbyCount(),
+    getShops: () =>
+      shops.getShops().map((s) => ({
+        id: s.id,
+        name: s.name,
+        x: s.ringMesh.position.x,
+        z: s.ringMesh.position.z,
+      })),
+    getWallet: () => ({ rupees, items: Array.from(inventory), sprintBoosted: player.isSprintBoosted() }),
+    saveGame: () => saveProgress(false),
+    loadGame: async () => {
+      const d = saveSystem.load();
+      if (!d) return false;
+      await loadProgress(d, false);
+      return true;
+    },
+  };
+
+  let lastTime = performance.now();
+  let hudTimer = 0;
+  let autosaveTimer = 0;
+  let frameCount = 0;
+  let fpsTimer = 0;
+  let currentFps = 60;
+  let lastMissionSig = '';
+
+  function animate(now: number): void {
+    requestAnimationFrame(animate);
+    const dt = Math.min((now - lastTime) / 1000, 0.05);
+    lastTime = now;
+
+    physics.step(dt);
+    const focusPos = getFocusPos();
+    weather.update(dt, focusPos.x, focusPos.z, atmosphere.nightFactor);
+    const nightFactor = atmosphere.update(
+      dt,
+      focusPos.x,
+      focusPos.z,
+      weather.cloudCover,
+      weather.rainIntensity,
+      weather.lightningFlash
+    );
+    cityBuilder.setNightFactor(nightFactor, focusPos.x, focusPos.z);
+    cityBuilder.setWeatherWetness(weather.wetness);
+
+    player.update(dt, camera);
+    vehicles.update(dt, camera, nightFactor);
+    const activeV = vehicles.getActiveVehicle();
+    const curSpeedKmh = activeV ? vehicles.getSpeedKmh() : 0;
+    postPipeline.updateAdaptiveAndMotion(dt, curSpeedKmh, nightFactor);
+
+    traffic.update(dt, focusPos, nightFactor);
+    shops.update(dt);
+    missions.update(dt, focusPos.x, focusPos.z);
+    sound.updateAmbience(dt, weather.rainIntensity, nightFactor, traffic.getNearbyCount());
+
+    autosaveTimer += dt;
+    if (autosaveTimer >= 30) {
+      autosaveTimer = 0;
+      saveProgress(true);
+    }
+
+    // Auto-enable 10x10 km chunk streaming when player drives near the 2x2 km core boundary
+    if (!streamer.expandedMode && (Math.abs(focusPos.x) > 850 || Math.abs(focusPos.z) > 850)) {
+      void enable10kmExpansion();
+    }
+
+    // Stream nearby 1 km x 1 km chunks & update 3-tier LOD
+    streamer.update(dt, focusPos.x, focusPos.z, preset.districtViewDistance);
+
+    let headingRad = player.getCameraYaw();
+    if (activeV) {
+      const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(activeV.meshGroup.quaternion);
+      headingRad = Math.atan2(-fwd.x, -fwd.z);
+    }
+
+    const activeWp = missions.getActiveWaypoint();
+    nav.update(dt, focusPos.x, focusPos.z, headingRad, vehicles.getVehicles(), activeWp);
+    if (hud.isMapOpen()) {
+      interactiveMap.resizeCanvas();
+    }
+
+    frameCount++;
+    fpsTimer += dt;
+    if (fpsTimer >= 0.5) {
+      currentFps = Math.round(frameCount / fpsTimer);
+      frameCount = 0;
+      fpsTimer = 0;
+    }
+
+    hudTimer += dt;
+    if (hudTimer >= 0.16) {
+      hudTimer = 0;
+      const roadInfo = mapLoader.findNearestRoadInfo(focusPos.x, focusPos.z);
+      const tel = activeV ? vehicles.getTelemetry() : null;
+      const speedKmh = activeV
+        ? tel!.speedKmh
+        : Math.round(Math.hypot(player.body.velocity.x, player.body.velocity.z) * 3.6);
+
+      const dest = nav.getDestination();
+      const navDist = dest ? Math.hypot(dest.x - focusPos.x, dest.z - focusPos.z) : null;
+
+      const cx = Math.floor(focusPos.x / 1000);
+      const cz = Math.floor(focusPos.z / 1000);
+      const sectorLabel = `Sector (${cx}, ${cz}) · ${streamer.getBuiltChunkCount()}/${streamer.getTotalAvailableChunks()} km² streamed`;
+
+      hud.setNearbyShop(activeV ? null : shops.getNearbyShop(focusPos.x, focusPos.z));
+
+      hud.updateFrame({
+        street: roadInfo.name,
+        district: sectorLabel,
+        timeStr: atmosphere.getFormattedTime(),
+        weatherLabel: weather.getLabel(),
+        nightFactor,
+        fps: currentFps,
+        quality: activeQuality,
+        speedKmh,
+        vehicleLabel: activeV ? activeV.label : 'On Foot',
+        gearOrStance: activeV ? `Gear ${tel!.gearLabel}` : player.getStance(),
+        rpmNorm: activeV ? tel!.rpmNorm : Math.min(1, speedKmh / 45),
+        isBraking: activeV ? tel!.isBraking : false,
+        cameraMode: player.getCameraMode(),
+        muted: sound.isMuted(),
+        navDistMeters: navDist,
+        navName: dest?.name ?? null,
+      });
+
+      const missionSig = `${missions.state.active?.id ?? 'none'}-${missions.state.waypointIndex}-${
+        missions.state.active ? Math.ceil(missions.state.timeRemaining) : 0
+      }-${missions.state.completedIds.size}`;
+      if (missionSig !== lastMissionSig) {
+        lastMissionSig = missionSig;
+        hud.updateMissions(missions.getMissions(), missions.state);
+      }
+    }
+
+    postPipeline.render();
+  }
+
+  requestAnimationFrame(animate);
+}
+
+initGame().catch((err) => {
+  console.error('Failed to initialize Rajkot 3D Open World:', err);
+});
