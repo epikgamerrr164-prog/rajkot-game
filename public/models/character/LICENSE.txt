@@ -1,0 +1,7 @@
+Quaternius Universal Base Characters (Standard) and Universal Animation
+Library (Standard): CC0 1.0 Universal, public domain dedication.
+https://creativecommons.org/publicdomain/zero/1.0/legalcode
+
+The source assets may be copied, modified and redistributed, including
+commercially, without attribution. No warranty is provided. See
+ATTRIBUTION.md for sources and details of the local adaptation.

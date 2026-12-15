@@ -1,4 +1,6 @@
 import './style.css';
+import { loadOutfit, saveOutfit, normalizeOutfit, type OutfitColors } from './player/OutfitConfig';
+import { installWardrobe } from './ui/Wardrobe';
 import * as THREE from 'three';
 import { PhysicsWorld } from './physics/PhysicsWorld';
 import { MapLoader } from './world/MapLoader';
@@ -110,7 +112,8 @@ async function initGame(): Promise<void> {
     renderer.domElement,
     sound,
     spawnRoad.x,
-    spawnRoad.z
+    spawnRoad.z,
+    loadOutfit()
   );
   player.setSensitivity(initialSens);
   player.snapBehind(spawnRoad.heading + Math.PI);
@@ -288,6 +291,7 @@ async function initGame(): Promise<void> {
       );
       if (restoredV) {
         player.setActive(false);
+        player.enterVehicleSeat(restoredV, true);
       }
     } else {
       if (vehicles.getActiveVehicle()) {
@@ -457,6 +461,13 @@ async function initGame(): Promise<void> {
     extraOptions
   );
 
+  function setOutfit(change: Partial<OutfitColors>) {
+    const outfit = normalizeOutfit({ ...player.getOutfit(), ...change });
+    player.applyOutfit(outfit);
+    return saveOutfit(outfit);
+  }
+  installWardrobe(() => player.getOutfit()!, setOutfit);
+
   nav = new MinimapAndNav(hud.getMinimapCanvas(), mapLoader, scene);
   interactiveMap = new InteractiveMap(
     hud.getInteractiveMapCanvas(),
@@ -518,10 +529,11 @@ async function initGame(): Promise<void> {
 
   window.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLInputElement) return;
-    if (e.code === 'KeyF') {
+    if (e.code === 'KeyF' && !e.repeat) {
       const result = vehicles.tryToggleVehicle(player.getPosition());
       if (result.action === 'entered' && result.vehicle) {
         player.setActive(false);
+        player.enterVehicleSeat(result.vehicle);
         if (pendingVehicleTune) {
           pendingVehicleTune = false;
           vehicles.tuneActiveVehicle();
@@ -530,11 +542,9 @@ async function initGame(): Promise<void> {
           hud.showToast(`Driving ${result.vehicle.label} (WASD + Space Brake · E Horn)`);
         }
       } else if (result.action === 'exited' && result.exitPos) {
-        player.setActive(true, result.exitPos.x, result.exitPos.y, result.exitPos.z);
-        if (result.vehicle) {
-          const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(result.vehicle.meshGroup.quaternion);
-          player.snapBehind(Math.atan2(-fwd.x, -fwd.z));
-        }
+        const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(result.vehicle!.meshGroup.quaternion);
+        const { x, y, z } = result.exitPos;
+        player.exitVehicleTo(x, y, z, Math.atan2(-fwd.x, -fwd.z));
       } else {
         hud.showToast('Walk closer to a car, motorcycle, or auto and press F');
       }
@@ -720,6 +730,9 @@ async function initGame(): Promise<void> {
       mapLoader.getRoadsInBounds(minX, maxX, minZ, maxZ).length,
     getBuildingsInBounds: (minX: number, maxX: number, minZ: number, maxZ: number) =>
       mapLoader.getBuildingsInBounds(minX, maxX, minZ, maxZ).length,
+    getCharacterState: () => player.getCharacterDebugInfo(),
+    getOutfit: () => player.getOutfit(),
+    setOutfit,
     getPlayerPos: () => player.getPosition(),
     getCameraPos: () => camera.position.clone(),
     getStance: () => player.getStance(),
@@ -870,6 +883,7 @@ async function initGame(): Promise<void> {
 
     player.update(dt, camera);
     vehicles.update(dt, camera, nightFactor);
+    player.updateInVehicle(dt);
     const activeV = vehicles.getActiveVehicle();
     const curSpeedKmh = activeV ? vehicles.getSpeedKmh() : 0;
     postPipeline.updateAdaptiveAndMotion(dt, curSpeedKmh, nightFactor);

@@ -57,6 +57,7 @@ canvas {
 }
 
 .hud-top-right {
+  max-width: max(310px, calc(100vw - 370px));
   position: absolute;
   top: 14px;
   right: 14px;
@@ -65,6 +66,38 @@ canvas {
   flex-direction: column;
   gap: 6px;
 }
+
+#wardrobe {
+  pointer-events: auto;
+  position: absolute;
+  top: 50%;
+  right: 20px;
+  transform: translateY(-50%);
+  width: min(330px, 94vw);
+  max-height: 90vh;
+  overflow: auto;
+  background: rgba(12, 18, 28, 0.96);
+  font-size: 13px;
+  color: #e2e8f0;
+}
+#wardrobe header, #wardrobe label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+#wardrobe h3 { color: #ffd166; }
+#wardrobe small { display: block; color: #86efac; margin-top: 12px; }
+#wardrobe [data-slot] { margin-top: 12px; }
+#wardrobe input { width: 38px; height: 23px; border: none; background: transparent; cursor: pointer; }
+#wardrobe [data-slot] button {
+  width: 22px;
+  height: 22px;
+  margin: 6px 7px 0 0;
+  border: 1px solid #ffffff52;
+  border-radius: 50%;
+  cursor: pointer;
+}
+#wardrobe [aria-pressed=true] { outline: 2px solid #ffd166; outline-offset: 2px; }
 
 .hud-bottom-left {
   position: absolute;

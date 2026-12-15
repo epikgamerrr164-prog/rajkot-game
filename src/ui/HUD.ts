@@ -113,7 +113,7 @@ export class HUD {
         </div>
         <div class="hud-card" id="hud-controls-card">
           <div class="hud-controls">
-            <b>Click View</b> Look (<b>ESC</b> Release) · <b>WASD</b> Move/Drive · <b>Shift</b> Sprint · <b>Ctrl/X</b> Crouch · <b>Space</b> Jump/Brake<br/>
+            <b>Click View</b> Look (<b>ESC</b> Release) · <b>WASD</b> Move/Drive · <b>Alt</b> Walk · <b>Shift</b> Sprint · <b>Ctrl/X</b> Crouch · <b>Space</b> Jump/Brake<br/>
             <b>F</b> Vehicle · <b>E</b> Horn · <b>B</b> Shop · <b>V</b> Cam · <b>O</b> Weather · <b>M</b> Map · <b>F5/F9</b> Save/Load · <b>N</b> Mute · <b>H</b> Help
           </div>
           <div class="osm-credit" style="margin-top:4px;">Map Data © OpenStreetMap contributors (ODbL 1.0)</div>

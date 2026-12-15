@@ -41,7 +41,9 @@ export class PhysicsWorld {
 
     this.world.addContactMaterial(
       new CANNON.ContactMaterial(this.playerMaterial, this.groundMaterial, {
-        friction: 0.05,
+        // PlayerController supplies acceleration and braking. Cannon's static
+        // friction otherwise cancels small velocity steps on every substep.
+        friction: 0,
         restitution: 0.0,
       })
     );

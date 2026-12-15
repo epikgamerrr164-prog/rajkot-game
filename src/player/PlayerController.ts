@@ -3,9 +3,31 @@ import * as CANNON from 'cannon-es';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import { COLLISION_GROUPS } from '../physics/PhysicsWorld';
 import type { SoundEngine } from '../audio/SoundEngine';
+import { CharacterRig, type CharacterDebugInfo, type FootstepKind } from './CharacterRig';
+import { DEFAULT_OUTFIT, type OutfitColors } from './OutfitConfig';
 
 export type CameraMode = 'third' | 'first';
 export type PlayerStance = 'Standing' | 'Sprinting' | 'Crouching' | 'Airborne';
+
+/** Minimal vehicle contract needed to seat the character (keeps modules decoupled). */
+export interface VehicleSeatTarget {
+  seatMount: THREE.Object3D;
+}
+
+export interface PlayerDebugState extends CharacterDebugInfo {
+  speed: number;
+  grounded: boolean;
+  crouching: boolean;
+  charYaw: number;
+  cameraYaw: number;
+  cameraMode: CameraMode;
+  camDistance: number;
+  inVehicle: boolean;
+  meshParent: string | null;
+  meshVisible: boolean;
+  meshWorldPos: [number, number, number];
+  bodyPos: [number, number, number];
+}
 
 export class PlayerController {
   public readonly mesh: THREE.Group;
@@ -15,33 +37,22 @@ export class PlayerController {
   private readonly physics: PhysicsWorld;
   private readonly domElement: HTMLElement;
   private readonly sound: SoundEngine;
+  private readonly scene: THREE.Scene;
+  private readonly rig: CharacterRig;
 
-  // Articulated multi-joint human rig
-  private readonly hipsGroup: THREE.Group;
-  private readonly torsoGroup: THREE.Group;
-  private readonly headGroup: THREE.Group;
-  private readonly leftUpperArm: THREE.Group;
-  private readonly leftForearm: THREE.Group;
-  private readonly rightUpperArm: THREE.Group;
-  private readonly rightForearm: THREE.Group;
-  private readonly leftThigh: THREE.Group;
-  private readonly leftShin: THREE.Group;
-  private readonly rightThigh: THREE.Group;
-  private readonly rightShin: THREE.Group;
-  private readonly upperSphereShape: CANNON.Sphere;
+  private readonly blob: THREE.Mesh;
+  private readonly blobMat: THREE.MeshBasicMaterial;
 
   private readonly keys = new Set<string>();
   private yaw = 0;
   private pitch = 0.24;
-  private camDistance = 6.2;
-  private currentCamDist = 6.2;
+  private camDistance = 5.8;
+  private currentCamDist = 5.8;
   private sensitivity = 1.0;
   private cameraMode: CameraMode = 'third';
 
   private charYaw = 0;
-  private walkCycle = 0;
-  private prevSinSign = 1;
-  private idleTime = 0;
+  private turnRate = 0;
 
   private isGrounded = false;
   private wasGrounded = true;
@@ -50,16 +61,50 @@ export class PlayerController {
   private lastGroundTime = 0;
   private jumpBufferTime = -1000;
   private jumpCooldown = 0;
+  private airDuration = 0;
+  private fallSpeed = 0;
+  private lastGroundY = 0;
   private isDragging = false;
 
+  private inVehicle = false;
+  private seatMount: THREE.Object3D | null = null;
+  private readonly transitionPos = new THREE.Vector3();
+  private readonly transitionQuat = new THREE.Quaternion();
+  private readonly neutralRotation = new THREE.Quaternion();
+  private transfer = 0;
+  private readonly floorNormal = new CANNON.Vec3(0, 1, 0);
+
+  // Camera smoothing / transition state
   private readonly camPosSmoothed = new THREE.Vector3();
   private readonly camTargetSmoothed = new THREE.Vector3();
   private camInitialized = false;
+  private readonly lastCameraPos = new THREE.Vector3();
+  private readonly lastCameraQuat = new THREE.Quaternion();
+  private fpBlend = 1;
+  private readonly fpFromPos = new THREE.Vector3();
+  private readonly fpFromQuat = new THREE.Quaternion();
+  private readonly _eyePos = new THREE.Vector3();
+  private readonly _lookTarget = new THREE.Vector3();
+  private readonly _fpQuat = new THREE.Quaternion();
+  private readonly _lookMat = new THREE.Matrix4();
+  private readonly _desiredPos = new THREE.Vector3();
+  private readonly _desiredTarget = new THREE.Vector3();
 
-  private readonly walkSpeed = 5.6;
-  private readonly sprintSpeed = 11.8;
-  private readonly crouchSpeed = 3.1;
+  // Reusable physics probes
+  private readonly groundRay = new CANNON.RaycastResult();
+  private readonly wallRay = new CANNON.RaycastResult();
+  private readonly camRay = new CANNON.RaycastResult();
+
+  // Movement tuning
+  private readonly walkSpeed = 1.35;
+  private readonly runSpeed = 5.6;
+  private readonly sprintSpeed = 8.6;
+  private readonly crouchSpeed = 0.94;
   private readonly jumpVelocity = 8.4;
+  private readonly groundAccel = 26;
+  private readonly groundDecel = 30;
+  private readonly airAccel = 7.5;
+  private readonly maxTurnRate = 13;
   private sprintMultiplier = 1.0;
 
   public setSprintBoost(boosted: boolean): void {
@@ -76,13 +121,15 @@ export class PlayerController {
     domElement: HTMLElement,
     sound: SoundEngine,
     spawnX: number,
-    spawnZ: number
+    spawnZ: number,
+    initialOutfit: OutfitColors = DEFAULT_OUTFIT
   ) {
     this.physics = physics;
     this.domElement = domElement;
     this.sound = sound;
+    this.scene = scene;
 
-    // 1. Physics dual-sphere collider (adjusts upper sphere when crouching)
+    // 1. Physics dual-sphere collider (upper sphere lowers when crouching)
     this.body = new CANNON.Body({
       mass: 72,
       material: physics.playerMaterial,
@@ -92,175 +139,80 @@ export class PlayerController {
       collisionFilterMask: -1,
     });
     this.body.addShape(new CANNON.Sphere(0.42), new CANNON.Vec3(0, 0.42, 0));
-    this.upperSphereShape = new CANNON.Sphere(0.38);
-    this.body.addShape(this.upperSphereShape, new CANNON.Vec3(0, 1.24, 0));
+    this.body.addShape(new CANNON.Sphere(0.38), new CANNON.Vec3(0, 1.24, 0));
     this.body.position.set(spawnX, 0.15, spawnZ);
     this.body.allowSleep = false;
     physics.world.addBody(this.body);
 
-    // 2. Detailed Articulated Human Character Rig
+    // 2. Rigged, animated GLB character (no primitive placeholder rig is ever created)
     this.mesh = new THREE.Group();
-    const skinMat = new THREE.MeshStandardMaterial({ color: 0xc98a5b, roughness: 0.65 });
-    const jacketMat = new THREE.MeshStandardMaterial({ color: 0x0f4c81, roughness: 0.58, metalness: 0.08 });
-    const shirtMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.72 });
-    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.84 });
-    const shoeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.5 });
-    const soleMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.9 });
-    const hairMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.86 });
-    const packMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.72 });
-
-    // Ground contact shadow
-    const blobGeo = new THREE.CircleGeometry(0.46, 18);
-    blobGeo.rotateX(-Math.PI / 2);
-    const blob = new THREE.Mesh(
-      blobGeo,
-      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3, depthWrite: false })
-    );
-    blob.position.y = 0.04;
-    this.mesh.add(blob);
-
-    // Pelvis / Hips root (drops smoothly during crouch)
-    this.hipsGroup = new THREE.Group();
-    this.hipsGroup.position.y = 0.86;
-    this.mesh.add(this.hipsGroup);
-
-    const pelvis = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.12, 4, 10), pantsMat);
-    pelvis.rotation.z = Math.PI / 2;
-    pelvis.scale.set(1, 1.1, 0.78);
-    pelvis.castShadow = true;
-    this.hipsGroup.add(pelvis);
-
-    // Torso & Chest
-    this.torsoGroup = new THREE.Group();
-    this.torsoGroup.position.y = 0.06;
-    this.hipsGroup.add(this.torsoGroup);
-
-    const waist = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.165, 0.24, 12), jacketMat);
-    waist.scale.set(1.15, 1, 0.72);
-    waist.position.y = 0.14;
-    waist.castShadow = true;
-
-    const chest = new THREE.Mesh(new THREE.CapsuleGeometry(0.21, 0.18, 6, 12), jacketMat);
-    chest.scale.set(1.18, 1.0, 0.72);
-    chest.position.y = 0.34;
-    chest.castShadow = true;
-
-    const innerShirt = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.36, 0.26), shirtMat);
-    innerShirt.position.set(0, 0.32, 0.06);
-
-    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.03, 6, 12), jacketMat);
-    collar.rotation.x = Math.PI / 2;
-    collar.position.set(0, 0.52, 0);
-
-    const pack = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.2, 4, 8), packMat);
-    pack.scale.set(1.15, 1.0, 0.55);
-    pack.position.set(0, 0.32, -0.2);
-    pack.castShadow = true;
-
-    // Neck & Sculpted Head
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.075, 0.12, 8), skinMat);
-    neck.position.y = 0.56;
-
-    this.headGroup = new THREE.Group();
-    this.headGroup.position.y = 0.69;
-
-    const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.155, 16, 12), skinMat);
-    cranium.scale.set(0.92, 1.08, 0.98);
-    cranium.castShadow = true;
-
-    const jaw = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.08, 0.1, 10), skinMat);
-    jaw.position.set(0, -0.07, 0.03);
-
-    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.06, 6), skinMat);
-    nose.rotation.x = Math.PI * 0.42;
-    nose.position.set(0, -0.01, 0.155);
-
-    const hair = new THREE.Mesh(
-      new THREE.SphereGeometry(0.162, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.58),
-      hairMat
-    );
-    hair.scale.set(0.94, 1.06, 1.0);
-    hair.position.set(0, 0.02, -0.01);
-
-    const shades = new THREE.Mesh(new THREE.CapsuleGeometry(0.024, 0.16, 4, 6), hairMat);
-    shades.rotation.z = Math.PI / 2;
-    shades.position.set(0, 0.02, 0.145);
-
-    this.headGroup.add(cranium, jaw, nose, hair, shades);
-    this.torsoGroup.add(waist, chest, innerShirt, collar, pack, neck, this.headGroup);
-
-    // Articulated 2-segment Arms (Shoulder -> UpperArm -> Elbow -> Forearm -> Hand)
-    const buildArm = (side: -1 | 1) => {
-      const shoulder = new THREE.Group();
-      shoulder.position.set(side * 0.28, 0.46, 0);
-
-      const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.062, 0.2, 4, 8), jacketMat);
-      upper.position.y = -0.13;
-      upper.castShadow = true;
-
-      const elbow = new THREE.Group();
-      elbow.position.y = -0.26;
-
-      const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.18, 4, 8), skinMat);
-      forearm.position.y = -0.12;
-      forearm.castShadow = true;
-
-      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), skinMat);
-      hand.scale.set(0.85, 1.1, 0.7);
-      hand.position.y = -0.26;
-
-      elbow.add(forearm, hand);
-      shoulder.add(upper, elbow);
-      this.torsoGroup.add(shoulder);
-      return { shoulder, elbow };
-    };
-
-    const lArm = buildArm(-1);
-    const rArm = buildArm(1);
-    this.leftUpperArm = lArm.shoulder;
-    this.leftForearm = lArm.elbow;
-    this.rightUpperArm = rArm.shoulder;
-    this.rightForearm = rArm.elbow;
-
-    // Articulated 2-segment Legs (Hip -> Thigh -> Knee -> Shin -> Sneaker)
-    const buildLeg = (side: -1 | 1) => {
-      const hip = new THREE.Group();
-      hip.position.set(side * 0.12, -0.02, 0);
-
-      const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.084, 0.28, 4, 10), pantsMat);
-      thigh.position.y = -0.19;
-      thigh.castShadow = true;
-
-      const knee = new THREE.Group();
-      knee.position.y = -0.4;
-
-      const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.28, 4, 10), pantsMat);
-      shin.position.y = -0.19;
-      shin.castShadow = true;
-
-      const shoe = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.13, 4, 8), shoeMat);
-      shoe.rotation.x = Math.PI / 2;
-      shoe.position.set(0, -0.4, 0.055);
-      shoe.castShadow = true;
-
-      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.03, 0.25), soleMat);
-      sole.position.set(0, -0.445, 0.055);
-
-      knee.add(shin, shoe, sole);
-      hip.add(thigh, knee);
-      this.hipsGroup.add(hip);
-      return { hip, knee };
-    };
-
-    const lLeg = buildLeg(-1);
-    const rLeg = buildLeg(1);
-    this.leftThigh = lLeg.hip;
-    this.leftShin = lLeg.knee;
-    this.rightThigh = rLeg.hip;
-    this.rightShin = rLeg.knee;
-
+    this.mesh.name = 'PlayerCharacter';
     scene.add(this.mesh);
+    this.rig = new CharacterRig(this.mesh, initialOutfit, (kind) => this.handleFootstep(kind));
+    void this.rig.load().catch((err) => {
+      console.error('Failed to load player character GLB:', err);
+    });
+
+    // 3. Soft contact blob shadow (separate from the mesh so it stays on the ground while jumping)
+    const blobGeo = new THREE.PlaneGeometry(1.5, 1.5);
+    blobGeo.rotateX(-Math.PI / 2);
+    const shadow = document.createElement('canvas');
+    shadow.width = shadow.height = 64;
+    const ctx = shadow.getContext('2d')!;
+    const gradient = ctx.createRadialGradient(32, 32, 5, 32, 32, 32);
+    gradient.addColorStop(0, '#000');
+    gradient.addColorStop(1, 'transparent');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 64, 64);
+    this.blobMat = new THREE.MeshBasicMaterial({
+      map: new THREE.CanvasTexture(shadow),
+      color: 0x000000,
+      transparent: true,
+      opacity: 0.26,
+      depthWrite: false,
+    });
+    this.blob = new THREE.Mesh(blobGeo, this.blobMat);
+    this.blob.name = 'PlayerBlobShadow';
+    this.blob.renderOrder = 1;
+    this.blob.visible = false;
+    scene.add(this.blob);
+    this.updateMeshVisibility();
+
     this.bindInputs();
+  }
+
+  public isCharacterLoaded(): boolean {
+    return this.rig.isLoaded();
+  }
+
+  public getCharacterDebugInfo(): PlayerDebugState {
+    const rigInfo = this.rig.getDebugInfo();
+    this.mesh.updateWorldMatrix(true, false);
+    const mw = new THREE.Vector3().setFromMatrixPosition(this.mesh.matrixWorld);
+    const speed = Math.hypot(this.body.velocity.x, this.body.velocity.z);
+    return {
+      ...rigInfo,
+      speed: Number(speed.toFixed(2)),
+      grounded: this.isGrounded,
+      crouching: this.isCrouching,
+      charYaw: Number(this.charYaw.toFixed(3)),
+      cameraYaw: Number(this.yaw.toFixed(3)),
+      cameraMode: this.cameraMode,
+      camDistance: Number(this.camDistance.toFixed(2)),
+      inVehicle: this.inVehicle,
+      meshParent: this.mesh.parent ? this.mesh.parent.name || this.mesh.parent.type : null,
+      meshVisible: this.mesh.visible,
+      meshWorldPos: [Number(mw.x.toFixed(3)), Number(mw.y.toFixed(3)), Number(mw.z.toFixed(3))],
+      bodyPos: [Number(this.body.position.x.toFixed(3)), Number(this.body.position.y.toFixed(3)), Number(this.body.position.z.toFixed(3))],
+    };
+  }
+
+  public applyOutfit(colors: OutfitColors): void {
+    this.rig.applyOutfit(colors);
+  }
+
+  public getOutfit(): OutfitColors | null {
+    return this.rig.getDebugInfo().outfit;
   }
 
   public setSensitivity(sens: number): void {
@@ -277,8 +229,23 @@ export class PlayerController {
 
   public toggleCameraMode(): CameraMode {
     this.cameraMode = this.cameraMode === 'third' ? 'first' : 'third';
-    this.camInitialized = false;
-    this.headGroup.visible = this.cameraMode === 'third';
+    if (this.cameraMode === 'first') {
+      // Blend from the current camera pose to the eye position.
+      this.fpBlend = 0;
+      this.fpFromPos.copy(this.lastCameraPos);
+      this.fpFromQuat.copy(this.lastCameraQuat);
+    } else {
+      // Ease the orbit camera out from the eye position.
+      this.camPosSmoothed.copy(this.lastCameraPos);
+      this.camTargetSmoothed.set(
+        this.body.position.x,
+        this.body.position.y + 1.5,
+        this.body.position.z
+      );
+      this.camInitialized = true;
+      this.currentCamDist = Math.min(this.currentCamDist, 2.6);
+    }
+    this.updateMeshVisibility();
     return this.cameraMode;
   }
 
@@ -299,18 +266,43 @@ export class PlayerController {
   }
 
   public setActive(enabled: boolean, x?: number, y?: number, z?: number): void {
+    this.transfer = 0;
+    const wasInVehicle = this.inVehicle;
     this.active = enabled;
-    this.mesh.visible = enabled;
-    this.headGroup.visible = enabled && this.cameraMode === 'third';
     if (enabled) {
+      if (this.inVehicle) {
+        // Detach from the vehicle seat back into the world.
+        if (this.mesh.parent !== this.scene) this.scene.add(this.mesh);
+        this.mesh.position.set(
+          x ?? this.body.position.x,
+          Math.max(0.15, y ?? this.body.position.y),
+          z ?? this.body.position.z
+        );
+        this.mesh.quaternion.identity();
+        this.inVehicle = false;
+        this.seatMount = null;
+        this.camInitialized = false;
+      }
       this.body.collisionResponse = true;
       this.body.type = CANNON.Body.DYNAMIC;
       this.body.mass = 72;
       this.body.updateMassProperties();
       if (x !== undefined && y !== undefined && z !== undefined) {
-        this.body.position.set(x, Math.max(0.15, y), z);
+        this.body.position.set(x, Math.max(0.01, y), z);
       }
       this.body.velocity.set(0, 0, 0);
+      this.body.angularVelocity.set(0, 0, 0);
+      this.body.wakeUp();
+      this.isGrounded = false;
+      this.wasGrounded = true;
+      this.airDuration = 0;
+      this.fallSpeed = 0;
+      this.lastGroundY = Math.max(0, this.body.position.y);
+      this.turnRate = 0;
+      if (wasInVehicle) {
+        // Play the seated stand-up recovery, then blend into normal locomotion.
+        this.rig.exitSeat();
+      }
       this.camInitialized = false;
     } else {
       this.body.type = CANNON.Body.KINEMATIC;
@@ -318,19 +310,87 @@ export class PlayerController {
       this.body.position.set(0, -120, 0);
       this.body.velocity.set(0, 0, 0);
     }
+    this.updateMeshVisibility();
+  }
+
+  /** Attach the character to a vehicle seat mount and play the seat-in transition. */
+  public enterVehicleSeat(vehicle: VehicleSeatTarget, instant = false): void {
+    const mount = vehicle.seatMount;
+    if (!mount) return;
+    this.inVehicle = true;
+    this.seatMount = mount;
+    mount.attach(this.mesh);
+    this.transitionPos.copy(this.mesh.position);
+    this.transitionQuat.copy(this.mesh.quaternion);
+    this.transfer = instant ? 0 : 1;
+    this.isCrouching = false;
+    this.mesh.position.set(0, 0, 0);
+    this.mesh.quaternion.identity();
+    this.updateMeshVisibility();
+    this.rig.enterSeat(instant);
+  }
+
+  /** Advance the seated character animation while a vehicle is being driven. */
+  public updateInVehicle(dt: number): void {
+    if (!this.inVehicle) return;
+    if (this.transfer > 0) {
+      this.transfer = Math.max(0, this.transfer - dt / 0.52);
+      const t = THREE.MathUtils.smoothstep(this.transfer, 0, 1);
+      this.mesh.position.copy(this.transitionPos).multiplyScalar(t);
+      this.mesh.quaternion.slerpQuaternions(this.neutralRotation, this.transitionQuat, t);
+    }
+    this.rig.updateSeat(dt);
+  }
+
+  /** Exit a vehicle at the given world position, facing along the camera yaw. */
+  public exitVehicleTo(x: number, y: number, z: number, cameraYaw: number): void {
+    this.mesh.getWorldPosition(this.transitionPos);
+    this.mesh.getWorldQuaternion(this.transitionQuat);
+    this.setActive(true, x, y, z);
+    this.transfer = 1;
+    this.yaw = cameraYaw;
+    this.charYaw = cameraYaw + Math.PI;
+    this.mesh.rotation.set(0, this.charYaw, 0);
+    this.camInitialized = false;
+  }
+
+  public getSeatMount(): THREE.Object3D | null {
+    return this.seatMount;
+  }
+
+  private updateMeshVisibility(): void {
+    const third = this.cameraMode === 'third';
+    if (this.inVehicle) {
+      this.mesh.visible = third;
+      this.blob.visible = false;
+      return;
+    }
+    this.mesh.visible = this.active && third;
+    this.blob.visible = this.active && third;
   }
 
   public update(dt: number, camera: THREE.PerspectiveCamera): void {
     if (!this.active) return;
 
     this.jumpCooldown = Math.max(0, this.jumpCooldown - dt);
-    this.idleTime += dt;
     this.wasGrounded = this.isGrounded;
     this.checkGround();
 
-    // Play landing footstep thud when returning to ground
+    // Landing detection (after a jump / fall)
     if (!this.wasGrounded && this.isGrounded) {
-      this.sound.playFootstep(1.25, this.isCrouching);
+      const horiz = Math.hypot(this.body.velocity.x, this.body.velocity.z);
+      if (this.airDuration > 0.16 || this.fallSpeed > 3.0) {
+        this.sound.playFootstep(this.isCrouching ? 0.8 : 1.25, this.isCrouching);
+        this.rig.notifyLand(this.fallSpeed, horiz);
+      }
+      this.airDuration = 0;
+      this.fallSpeed = 0;
+    }
+    if (!this.isGrounded) {
+      this.airDuration += dt;
+      if (this.body.velocity.y < 0) {
+        this.fallSpeed = Math.max(this.fallSpeed, -this.body.velocity.y);
+      }
     }
 
     // Smooth crouch blend & dynamic collider height
@@ -351,7 +411,7 @@ export class PlayerController {
       ? this.crouchSpeed
       : isSprinting
         ? this.sprintSpeed * this.sprintMultiplier
-        : this.walkSpeed;
+        : this.keys.has('AltLeft') ? this.walkSpeed : this.runSpeed;
 
     const forwardX = -Math.sin(this.yaw);
     const forwardZ = -Math.cos(this.yaw);
@@ -361,12 +421,14 @@ export class PlayerController {
     let dirX = forwardX * moveF + rightX * moveR;
     let dirZ = forwardZ * moveF + rightZ * moveR;
     const len = Math.hypot(dirX, dirZ);
+    let yawDelta = 0;
 
     if (len > 0.01) {
       dirX /= len;
       dirZ /= len;
 
       const wall = this.probeWall(dirX, dirZ);
+      if (!wall && this.isGrounded) this.stepUp(dirX, dirZ);
       let desiredVx = dirX * targetSpeed;
       let desiredVz = dirZ * targetSpeed;
       if (wall) {
@@ -377,28 +439,39 @@ export class PlayerController {
         }
       }
 
-      const accel = this.isGrounded ? 22 : 9;
-      const blend = 1 - Math.exp(-accel * dt);
-      this.body.velocity.x += (desiredVx - this.body.velocity.x) * blend;
-      this.body.velocity.z += (desiredVz - this.body.velocity.z) * blend;
+      const accel = this.isGrounded ? this.groundAccel : this.airAccel;
+      this.accelerateToward(desiredVx, desiredVz, accel, dt);
+      if (this.isGrounded && this.floorNormal.y < 0.999) {
+        const n = this.floorNormal;
+        const v = this.body.velocity;
+        v.y = -(n.x * v.x + n.z * v.z) / n.y;
+      }
 
       if (this.cameraMode === 'third') {
         const targetYaw = Math.atan2(dirX, dirZ);
         let diff = targetYaw - this.charYaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        this.charYaw += diff * (1 - Math.exp(-15 * dt));
+        yawDelta = diff * (1 - Math.exp(-13 * dt));
+        const maxStep = this.maxTurnRate * dt;
+        if (yawDelta > maxStep) yawDelta = maxStep;
+        else if (yawDelta < -maxStep) yawDelta = -maxStep;
+        this.charYaw += yawDelta;
       }
     } else if (this.isGrounded) {
-      const stopBlend = 1 - Math.exp(-20 * dt);
-      this.body.velocity.x *= 1 - stopBlend;
-      this.body.velocity.z *= 1 - stopBlend;
+      this.decelerateTowardZero(this.groundDecel, dt);
+    } else {
+      // Preserve most air momentum when there is no steering input.
+      this.decelerateTowardZero(0.8, dt);
     }
 
     if (this.cameraMode === 'first') {
       // Face camera heading in 1st person
       this.charYaw = this.yaw + Math.PI;
+      yawDelta = 0;
     }
+    const rawTurnRate = dt > 0.0001 ? yawDelta / dt : 0;
+    this.turnRate += (rawTurnRate - this.turnRate) * (1 - Math.exp(-18 * dt));
 
     // Jump (automatically uncrouches if clear overhead)
     const now = performance.now();
@@ -410,106 +483,144 @@ export class PlayerController {
       this.isGrounded = false;
       this.jumpCooldown = 0.25;
       this.jumpBufferTime = -1000;
+      this.fallSpeed = 0;
+      this.airDuration = 0;
       this.sound.playJump();
+      this.rig.notifyJump();
     }
 
     if (!this.isGrounded && this.body.velocity.y < 0) {
       this.body.velocity.y -= 8.5 * dt;
     }
 
-    // Sync mesh & animate multi-joint rig
-    this.mesh.position.set(this.body.position.x, this.body.position.y, this.body.position.z);
-    this.mesh.rotation.y = this.charYaw;
-
-    const horizSpeed = Math.hypot(this.body.velocity.x, this.body.velocity.z);
-    const animBlend = 1 - Math.exp(-14 * dt);
-
-    const baseHipsY = THREE.MathUtils.lerp(0.86, 0.52, this.crouchBlend);
-    this.hipsGroup.position.y = baseHipsY;
-
-    if (!this.isGrounded) {
-      this.leftUpperArm.rotation.x += (-0.6 - this.leftUpperArm.rotation.x) * animBlend;
-      this.rightUpperArm.rotation.x += (0.45 - this.rightUpperArm.rotation.x) * animBlend;
-      this.leftForearm.rotation.x += (-0.4 - this.leftForearm.rotation.x) * animBlend;
-      this.rightForearm.rotation.x += (-0.5 - this.rightForearm.rotation.x) * animBlend;
-      this.leftThigh.rotation.x += (-0.55 - this.leftThigh.rotation.x) * animBlend;
-      this.leftShin.rotation.x += (0.95 - this.leftShin.rotation.x) * animBlend;
-      this.rightThigh.rotation.x += (0.25 - this.rightThigh.rotation.x) * animBlend;
-      this.rightShin.rotation.x += (0.45 - this.rightShin.rotation.x) * animBlend;
-      this.torsoGroup.rotation.x += (0.12 - this.torsoGroup.rotation.x) * animBlend;
-    } else if (horizSpeed > 0.35) {
-      this.walkCycle += dt * horizSpeed * 1.48;
-      const s = Math.sin(this.walkCycle);
-      const sign = s >= 0 ? 1 : -1;
-      if (sign !== this.prevSinSign) {
-        this.prevSinSign = sign;
-        this.sound.playFootstep(isSprinting ? 1.15 : 0.85, this.isCrouching);
-      }
-
-      const amp = Math.min(0.88, horizSpeed / 8.5);
-      const thighBias = -0.68 * this.crouchBlend;
-      const kneeBase = THREE.MathUtils.lerp(0.18, 1.38, this.crouchBlend);
-
-      const swing = s * amp;
-      this.leftThigh.rotation.x = thighBias - swing;
-      this.rightThigh.rotation.x = thighBias + swing;
-
-      // Knees bend naturally on backswing
-      this.leftShin.rotation.x = kneeBase + Math.max(0, swing) * 0.85;
-      this.rightShin.rotation.x = kneeBase + Math.max(0, -swing) * 0.85;
-
-      this.leftUpperArm.rotation.x = swing * 0.85;
-      this.rightUpperArm.rotation.x = -swing * 0.85;
-      this.leftForearm.rotation.x = -0.35 - Math.max(0, -swing) * 0.55;
-      this.rightForearm.rotation.x = -0.35 - Math.max(0, swing) * 0.55;
-
-      // Subtle vertical stride bob
-      this.hipsGroup.position.y = baseHipsY + Math.abs(Math.cos(this.walkCycle)) * 0.045;
-      const targetLean = (isSprinting && horizSpeed > 7 ? 0.16 : 0.04) + this.crouchBlend * 0.28;
-      this.torsoGroup.rotation.x += (targetLean - this.torsoGroup.rotation.x) * animBlend;
-    } else {
-      const thighIdle = -0.78 * this.crouchBlend;
-      const kneeIdle = 1.48 * this.crouchBlend;
-      this.leftThigh.rotation.x += (thighIdle - this.leftThigh.rotation.x) * animBlend;
-      this.rightThigh.rotation.x += (thighIdle - this.rightThigh.rotation.x) * animBlend;
-      this.leftShin.rotation.x += (kneeIdle - this.leftShin.rotation.x) * animBlend;
-      this.rightShin.rotation.x += (kneeIdle - this.rightShin.rotation.x) * animBlend;
-
-      this.leftUpperArm.rotation.x *= 1 - animBlend;
-      this.rightUpperArm.rotation.x *= 1 - animBlend;
-      this.leftForearm.rotation.x += (-0.15 - this.leftForearm.rotation.x) * animBlend;
-      this.rightForearm.rotation.x += (-0.15 - this.rightForearm.rotation.x) * animBlend;
-      this.torsoGroup.rotation.x +=
-        (this.crouchBlend * 0.26 - this.torsoGroup.rotation.x) * animBlend;
-      this.hipsGroup.position.y = baseHipsY + Math.sin(this.idleTime * 2.1) * 0.012;
+    // Sync character mesh with physics body
+    const px = this.body.position.x;
+    const py = this.body.position.y;
+    const pz = this.body.position.z;
+    // The road surface is rendered 4 cm above Cannon's infinite plane.
+    const roadOffset = Math.abs(this.lastGroundY) < 0.005 ? 0.04 : 0;
+    this.mesh.position.set(px, py + roadOffset, pz);
+    this.mesh.rotation.set(0, this.charYaw, 0);
+    if (this.transfer > 0) {
+      this.transfer = Math.max(0, this.transfer - dt / 0.45);
+      const t = THREE.MathUtils.smoothstep(this.transfer, 0, 1);
+      this.mesh.position.lerp(this.transitionPos, t);
+      this.mesh.quaternion.slerp(this.transitionQuat, t);
     }
+
+    if (this.isGrounded) this.lastGroundY = this.groundRay.hitPointWorld.y;
+
+    // Ground blob shadow follows the ground below the player (not the airborne body)
+    const airHeight = Math.max(0, py - this.lastGroundY);
+    this.blob.position.set(px, this.lastGroundY + roadOffset + 0.02, pz);
+    const blobScale = 1 + Math.min(airHeight, 3) * 0.22;
+    this.blob.scale.set(blobScale, 1, blobScale);
+    this.blobMat.opacity = THREE.MathUtils.clamp(0.54 - airHeight * 0.22, 0.07, 0.54);
+
+    // Drive skeletal animation state machine
+    const horizSpeed = Math.hypot(this.body.velocity.x, this.body.velocity.z);
+    this.rig.update(
+      dt,
+      {
+        speed: horizSpeed,
+        grounded: this.isGrounded,
+        crouching: this.isCrouching,
+        turnRate: this.turnRate,
+      },
+      camera
+    );
 
     // Dynamic FOV when sprinting
     const targetFov = isSprinting && horizSpeed > 7.5 ? 65 : 60;
     if (Math.abs(camera.fov - targetFov) > 0.05) {
       camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-8 * dt));
       camera.updateProjectionMatrix();
+    } else if (camera.fov !== targetFov) {
+      camera.fov = targetFov;
+      camera.updateProjectionMatrix();
     }
 
     if (this.cameraMode === 'first') {
-      const eyeY = this.body.position.y + THREE.MathUtils.lerp(1.62, 1.06, this.crouchBlend);
-      const lookX = this.body.position.x - Math.sin(this.yaw) * Math.cos(this.pitch) * 10;
-      const lookY = eyeY - Math.sin(this.pitch) * 10;
-      const lookZ = this.body.position.z - Math.cos(this.yaw) * Math.cos(this.pitch) * 10;
-      camera.position.set(this.body.position.x, eyeY, this.body.position.z);
-      camera.lookAt(lookX, lookY, lookZ);
+      this.updateFirstPersonCamera(camera, dt, px, py, pz);
     } else {
-      const shoulderX = Math.cos(this.yaw) * 0.46;
-      const shoulderZ = -Math.sin(this.yaw) * 0.46;
-      const pivotY = this.body.position.y + THREE.MathUtils.lerp(1.56, 1.04, this.crouchBlend);
-      this.updateOrbitCamera(
-        camera,
-        dt,
-        this.body.position.x + shoulderX,
-        pivotY,
-        this.body.position.z + shoulderZ
-      );
+      const shoulder = 0.46 * (1 - 0.25 * this.crouchBlend);
+      const shoulderX = Math.cos(this.yaw) * shoulder;
+      const shoulderZ = -Math.sin(this.yaw) * shoulder;
+      const pivotY = py + THREE.MathUtils.lerp(1.56, 1.04, this.crouchBlend);
+      this.updateOrbitCamera(camera, dt, px + shoulderX, pivotY, pz + shoulderZ);
     }
+
+    this.lastCameraPos.copy(camera.position);
+    this.lastCameraQuat.copy(camera.quaternion);
+  }
+
+  private updateFirstPersonCamera(
+    camera: THREE.PerspectiveCamera,
+    dt: number,
+    px: number,
+    py: number,
+    pz: number
+  ): void {
+    const eyeY = py + THREE.MathUtils.lerp(1.62, 1.08, this.crouchBlend);
+    this._eyePos.set(px, eyeY, pz);
+    const cp = Math.cos(this.pitch);
+    const sp = Math.sin(this.pitch);
+    this._lookTarget.set(
+      px - Math.sin(this.yaw) * cp * 10,
+      eyeY - sp * 10,
+      pz - Math.cos(this.yaw) * cp * 10
+    );
+    this._lookMat.lookAt(this._eyePos, this._lookTarget, camera.up);
+    this._fpQuat.setFromRotationMatrix(this._lookMat);
+
+    if (this.fpBlend < 1) {
+      this.fpBlend = Math.min(1, this.fpBlend + dt / 0.22);
+      const k = this.fpBlend * this.fpBlend * (3 - 2 * this.fpBlend);
+      camera.position.lerpVectors(this.fpFromPos, this._eyePos, k);
+      camera.quaternion.copy(this.fpFromQuat).slerp(this._fpQuat, k);
+    } else {
+      camera.position.copy(this._eyePos);
+      camera.quaternion.copy(this._fpQuat);
+    }
+  }
+
+  private accelerateToward(desiredVx: number, desiredVz: number, accel: number, dt: number): void {
+    const vx = this.body.velocity.x;
+    const vz = this.body.velocity.z;
+    const dvx = desiredVx - vx;
+    const dvz = desiredVz - vz;
+    const dist = Math.hypot(dvx, dvz);
+    const maxStep = accel * dt;
+    if (dist <= maxStep || dist < 1e-5) {
+      this.body.velocity.x = desiredVx;
+      this.body.velocity.z = desiredVz;
+      return;
+    }
+    const k = maxStep / dist;
+    this.body.velocity.x = vx + dvx * k;
+    this.body.velocity.z = vz + dvz * k;
+  }
+
+  private decelerateTowardZero(decel: number, dt: number): void {
+    const vx = this.body.velocity.x;
+    const vz = this.body.velocity.z;
+    const sp = Math.hypot(vx, vz);
+    if (sp < 1e-4) {
+      this.body.velocity.x = 0;
+      this.body.velocity.z = 0;
+      return;
+    }
+    const newSp = Math.max(0, sp - decel * dt);
+    const k = newSp / sp;
+    this.body.velocity.x = vx * k;
+    this.body.velocity.z = vz * k;
+  }
+
+  private handleFootstep(kind: FootstepKind): void {
+    if (!this.active) return;
+    const intensity =
+      kind === 'sprint' ? 1.2 : kind === 'jog' ? 1.0 : kind === 'walk' ? 0.82 : 0.62;
+    this.sound.playFootstep(intensity, kind === 'crouch' || this.isCrouching);
   }
 
   public updateOrbitCamera(
@@ -536,29 +647,34 @@ export class PlayerController {
       desiredDist
     );
 
-    const pullRate = safeDist < this.currentCamDist ? 24 : 9;
-    this.currentCamDist += (safeDist - this.currentCamDist) * (1 - Math.exp(-pullRate * dt));
+    this.currentCamDist = Math.min(safeDist, THREE.MathUtils.damp(this.currentCamDist, safeDist, 9, dt));
 
     const finalHoriz = Math.cos(this.pitch) * this.currentCamDist;
     const finalX = targetX + Math.sin(this.yaw) * finalHoriz;
     const finalY = Math.max(0.55, targetY + Math.sin(this.pitch) * this.currentCamDist);
     const finalZ = targetZ + Math.cos(this.yaw) * finalHoriz;
 
-    const desiredPos = new THREE.Vector3(finalX, finalY, finalZ);
-    const desiredTarget = new THREE.Vector3(targetX, targetY, targetZ);
+    this._desiredPos.set(finalX, finalY, finalZ);
+    this._desiredTarget.set(targetX, targetY, targetZ);
 
     if (!this.camInitialized) {
-      this.camPosSmoothed.copy(desiredPos);
-      this.camTargetSmoothed.copy(desiredTarget);
+      this.camPosSmoothed.copy(this._desiredPos);
+      this.camTargetSmoothed.copy(this._desiredTarget);
       this.camInitialized = true;
     } else {
-      const posBlend = 1 - Math.exp(-16 * dt);
-      const tgtBlend = 1 - Math.exp(-22 * dt);
-      this.camPosSmoothed.lerp(desiredPos, posBlend);
-      this.camTargetSmoothed.lerp(desiredTarget, tgtBlend);
+      const posBlend = 1 - Math.exp(-14 * dt);
+      const tgtBlend = 1 - Math.exp(-20 * dt);
+      this.camPosSmoothed.lerp(this._desiredPos, posBlend);
+      this.camTargetSmoothed.lerp(this._desiredTarget, tgtBlend);
     }
 
-    camera.position.copy(this.camPosSmoothed);
+    // Smoothing can cut a corner even if the requested orbit ray was clear.
+    const p = this.body.position;
+    const c = this.camPosSmoothed;
+    const d = Math.hypot(c.x - p.x, c.y - targetY, c.z - p.z);
+    const safe = this.resolveCameraCollision(p.x, targetY, p.z, c.x, c.y, c.z, d);
+    if (safe < d) c.lerp(this._desiredTarget.set(p.x, targetY, p.z), 1 - safe / d);
+    camera.position.copy(c);
     camera.lookAt(this.camTargetSmoothed);
   }
 
@@ -573,7 +689,7 @@ export class PlayerController {
   ): number {
     const from = new CANNON.Vec3(ox, oy, oz);
     const to = new CANNON.Vec3(cx, cy, cz);
-    const res = new CANNON.RaycastResult();
+    this.camRay.reset();
     this.physics.world.raycastClosest(
       from,
       to,
@@ -582,10 +698,10 @@ export class PlayerController {
           COLLISION_GROUPS.BUILDING | COLLISION_GROUPS.BRIDGE | COLLISION_GROUPS.GROUND,
         skipBackfaces: true,
       },
-      res
+      this.camRay
     );
-    if (res.hasHit) {
-      return Math.max(1.15, res.distance - 0.42);
+    if (this.camRay.hasHit) {
+      return Math.max(0.05, this.camRay.distance - 0.42);
     }
     return desiredDist;
   }
@@ -600,22 +716,33 @@ export class PlayerController {
 
   public snapBehind(yawRad: number): void {
     this.yaw = yawRad;
+    this.charYaw = yawRad + Math.PI;
+    if (this.mesh) this.mesh.rotation.y = this.charYaw;
   }
 
   public restorePose(x: number, y: number, z: number, yaw: number): void {
     this.body.position.set(x, y, z);
     this.body.velocity.set(0, 0, 0);
+    this.body.angularVelocity.set(0, 0, 0);
     this.yaw = yaw;
+    this.charYaw = yaw + Math.PI;
+    this.mesh.position.set(x, y, z);
+    this.mesh.rotation.set(0, this.charYaw, 0);
     this.camInitialized = false;
+    this.lastGroundY = Math.max(0, y);
+    this.isGrounded = false;
+    this.wasGrounded = true;
+    this.airDuration = 0;
+    this.fallSpeed = 0;
   }
 
   private probeWall(dirX: number, dirZ: number): { nx: number; nz: number } | null {
     const pos = this.body.position;
-    const heights = this.isCrouching ? [0.42, 0.78] : [0.45, 1.08];
+    const heights = this.isCrouching ? [0.35, 0.7] : [0.42, 0.9, 1.32];
     for (const h of heights) {
       const from = new CANNON.Vec3(pos.x, pos.y + h, pos.z);
       const to = new CANNON.Vec3(pos.x + dirX * 0.62, pos.y + h, pos.z + dirZ * 0.62);
-      const res = new CANNON.RaycastResult();
+      this.wallRay.reset();
       this.physics.world.raycastClosest(
         from,
         to,
@@ -623,13 +750,34 @@ export class PlayerController {
           collisionFilterMask: COLLISION_GROUPS.BUILDING | COLLISION_GROUPS.BRIDGE,
           skipBackfaces: true,
         },
-        res
+        this.wallRay
       );
-      if (res.hasHit && Math.abs(res.hitNormalWorld.y) < 0.55) {
-        return { nx: res.hitNormalWorld.x, nz: res.hitNormalWorld.z };
+      if (this.wallRay.hasHit && Math.abs(this.wallRay.hitNormalWorld.y) < 0.55) {
+        return { nx: this.wallRay.hitNormalWorld.x, nz: this.wallRay.hitNormalWorld.z };
       }
     }
     return null;
+  }
+
+  private stepUp(dx: number, dz: number): void {
+    const p = this.body.position;
+    const x = p.x + dx * 0.44;
+    const z = p.z + dz * 0.44;
+    const mask = COLLISION_GROUPS.BUILDING | COLLISION_GROUPS.BRIDGE;
+    const hit = this.wallRay;
+    hit.reset();
+    this.physics.world.raycastClosest(new CANNON.Vec3(x, p.y + 0.31, z),
+      new CANNON.Vec3(x, p.y + 0.025, z), { collisionFilterMask: mask }, hit);
+    if (!hit.hasHit || hit.hitNormalWorld.y < 0.995) return;
+    const top = hit.hitPointWorld.y;
+    hit.reset();
+    this.physics.world.raycastClosest(new CANNON.Vec3(x, top + 0.02, z),
+      new CANNON.Vec3(x, top + this.body.shapeOffsets[1].y + 0.38, z),
+      { collisionFilterMask: mask }, hit);
+    if (!hit.hasHit) {
+      p.y = top;
+      this.body.aabbNeedsUpdate = true;
+    }
   }
 
   private checkGround(): void {
@@ -642,11 +790,10 @@ export class PlayerController {
       [0, -0.24],
     ];
     let hitGround = false;
-    const res = new CANNON.RaycastResult();
     for (const [ox, oz] of offsets) {
       const from = new CANNON.Vec3(pos.x + ox, pos.y + 0.4, pos.z + oz);
       const to = new CANNON.Vec3(pos.x + ox, pos.y - 0.16, pos.z + oz);
-      res.reset();
+      this.groundRay.reset();
       this.physics.world.raycastClosest(
         from,
         to,
@@ -658,14 +805,15 @@ export class PlayerController {
             COLLISION_GROUPS.VEHICLE,
           skipBackfaces: true,
         },
-        res
+        this.groundRay
       );
-      if (res.hasHit) {
+      if (this.groundRay.hasHit && this.groundRay.hitNormalWorld.y >= 0.67) {
+        this.floorNormal.copy(this.groundRay.hitNormalWorld);
         hitGround = true;
         break;
       }
     }
-    this.isGrounded = hitGround && this.body.velocity.y <= 1.5;
+    this.isGrounded = hitGround && this.body.velocity.dot(this.floorNormal) <= 1.5;
     if (this.isGrounded) {
       this.lastGroundTime = performance.now();
     }
@@ -675,7 +823,8 @@ export class PlayerController {
     window.addEventListener('keydown', (e) => {
       if (
         e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
       ) {
         return;
       }
@@ -693,7 +842,7 @@ export class PlayerController {
         this.jumpBufferTime = performance.now();
       }
       if (e.code === 'ControlLeft' || e.code === 'KeyX') {
-        if (!e.repeat) this.isCrouching = !this.isCrouching;
+        if (this.active && !e.repeat) this.isCrouching = !this.isCrouching;
       }
       if (e.code === 'KeyC') {
         this.yaw = this.charYaw + Math.PI;
@@ -702,6 +851,11 @@ export class PlayerController {
 
     window.addEventListener('keyup', (e) => {
       this.keys.delete(e.code);
+    });
+
+    window.addEventListener('blur', () => {
+      this.keys.clear();
+      this.isDragging = false;
     });
 
     this.domElement.addEventListener('click', () => {
@@ -728,7 +882,7 @@ export class PlayerController {
     window.addEventListener(
       'wheel',
       (e) => {
-        if (this.cameraMode === 'third') {
+        if (this.cameraMode === 'third' && this.active) {
           this.camDistance = Math.max(3.0, Math.min(15.0, this.camDistance + e.deltaY * 0.006));
         }
       },
