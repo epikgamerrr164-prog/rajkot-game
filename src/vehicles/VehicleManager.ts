@@ -3,7 +3,7 @@ import * as CANNON from 'cannon-es';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import { COLLISION_GROUPS } from '../physics/PhysicsWorld';
 import type { VehicleKind } from '../types/world';
-import type { SoundEngine } from '../audio/SoundEngine';
+import type { SoundEngine, EngineAudioProfile } from '../audio/SoundEngine';
 import type { CameraMode } from '../player/PlayerController';
 import { Transmission } from './Transmission';
 import type { VehicleAssets, VehicleAssetInstance } from './VehicleAssets';
@@ -14,6 +14,33 @@ export interface VehicleTelemetry {
   gearLabel: string;
   isBraking: boolean;
   isReversing: boolean;
+}
+
+export interface FleetVehicleSpec {
+  id: string;
+  label: string;
+  assetKey: string;
+  kind: VehicleKind;
+  audioProfile: EngineAudioProfile;
+  x: number;
+  z: number;
+  yaw?: number;
+  mass: number;
+  halfExtents: [number, number, number];
+  chassisOffsetY?: number;
+  wheelRadius: number;
+  suspensionStiffness: number;
+  suspensionRestLength: number;
+  maxSuspensionTravel: number;
+  gripFront: number;
+  gripRear: number;
+  maxSteer: number;
+  engineForce: number;
+  brakeForce: number;
+  topSpeedKmh: number;
+  chaseDistance?: number;
+  isEmergency?: boolean;
+  wheels: [number, number, number][];
 }
 
 export interface DrivableVehicle {
@@ -40,6 +67,13 @@ export interface DrivableVehicle {
   steerState: number;
   throttleState: number;
   asset?: VehicleAssetInstance;
+  assetKey?: string;
+  audioProfile?: EngineAudioProfile;
+  isEmergency?: boolean;
+  sirenOn?: boolean;
+  sirenLight?: THREE.PointLight;
+  chaseDistance?: number;
+  hideDriver?: boolean;
   indicator?: number;
   indicatorMats?: [THREE.MeshStandardMaterial, THREE.MeshStandardMaterial];
 }
@@ -77,6 +111,10 @@ export class VehicleManager {
   private elapsed = 0;
   private previousSpeed = 0;
   private cameraSurge = 0;
+  // Single shared headlamp SpotLight & emergency siren PointLight (avoids compiling/evaluating 19 lights per pixel)
+  private readonly activeHeadSpot: THREE.SpotLight;
+  private readonly activeHeadTarget: THREE.Object3D;
+  private readonly activeSirenLight: THREE.PointLight;
 
   constructor(
     scene: THREE.Scene,
@@ -88,6 +126,12 @@ export class VehicleManager {
     this.physics = physics;
     this.domElement = domElement;
     this.sound = sound;
+
+    this.activeHeadSpot = new THREE.SpotLight(0xfff1cc, 0, 62, Math.PI / 4.2, 0.45, 1.2);
+    this.activeHeadTarget = new THREE.Object3D();
+    this.activeHeadSpot.target = this.activeHeadTarget;
+    this.activeSirenLight = new THREE.PointLight(0xff2222, 0, 18, 1.6);
+    this.scene.add(this.activeHeadSpot, this.activeHeadTarget, this.activeSirenLight);
 
     window.addEventListener('keydown', (e) => {
       if (
@@ -102,6 +146,10 @@ export class VehicleManager {
         if (direction !== undefined) {
           e.preventDefault();
           this.activeVehicle.indicator = this.activeVehicle.indicator === direction ? 0 : direction;
+        }
+        if (e.code === 'KeyU' && this.activeVehicle.isEmergency) {
+          e.preventDefault();
+          this.activeVehicle.sirenOn = !this.activeVehicle.sirenOn;
         }
       }
     });
@@ -192,18 +240,104 @@ export class VehicleManager {
     return this.vehicles;
   }
 
-  public async loadHatchback(assets: VehicleAssets): Promise<void> {
-    // The first car is the acceptance vehicle. Fleet expansion is deliberately
-    // gated on an artist-supplied, licensed model and driving review.
-    const v = this.vehicles.find(car => car.id === 'car-hatch');
-    if (!v || v.asset) return;
-    const asset = await assets.createHatchback();
-    if (!asset) return;
+  public spawnFleetVehicle(spec: FleetVehicleSpec): DrivableVehicle {
+    const [hx, hy, hz] = spec.halfExtents;
+    const chassisBody = new CANNON.Body({
+      mass: spec.mass,
+      material: this.physics.chassisMaterial,
+      linearDamping: 0.03,
+      angularDamping: spec.kind === 'motorcycle' ? 0.35 : 0.25,
+      collisionFilterGroup: COLLISION_GROUPS.VEHICLE,
+      collisionFilterMask: -1,
+    });
+    chassisBody.addShape(new CANNON.Box(new CANNON.Vec3(hx, hy, hz)), new CANNON.Vec3(0, spec.chassisOffsetY ?? hy * 0.65, 0));
+    chassisBody.position.set(spec.x, hy + spec.wheelRadius + 0.14, spec.z);
+    chassisBody.quaternion.setFromEuler(0, spec.yaw ?? 0, 0);
+    chassisBody.allowSleep = false;
+
+    const vehicle = new CANNON.RaycastVehicle({
+      chassisBody,
+      indexRightAxis: 0,
+      indexUpAxis: 1,
+      indexForwardAxis: 2,
+    });
+    for (const [i, [wx, wy, wz]] of spec.wheels.entries()) {
+      const isFront = spec.kind === 'car' ? i < 2 : i === 0;
+      vehicle.addWheel({
+        radius: spec.wheelRadius,
+        directionLocal: new CANNON.Vec3(0, -1, 0),
+        suspensionStiffness: spec.suspensionStiffness,
+        suspensionRestLength: spec.suspensionRestLength,
+        frictionSlip: isFront ? spec.gripFront : spec.gripRear,
+        dampingRelaxation: 3.4,
+        dampingCompression: 4.6,
+        maxSuspensionForce: Math.max(90000, spec.mass * 95),
+        rollInfluence: spec.kind === 'motorcycle' ? 0.01 : 0.04,
+        axleLocal: new CANNON.Vec3(-1, 0, 0),
+        chassisConnectionPointLocal: new CANNON.Vec3(wx, wy, wz),
+        maxSuspensionTravel: spec.maxSuspensionTravel,
+        customSlidingRotationalSpeed: -30,
+        useCustomSlidingRotationalSpeed: true,
+      });
+    }
+    vehicle.addToWorld(this.physics.world);
+
+    const meshGroup = new THREE.Group();
+    const bodyMesh = new THREE.Group();
+    meshGroup.add(bodyMesh);
+    this.scene.add(meshGroup);
+    chassisBody.addEventListener('collide', (ev: { contact: CANNON.ContactEquation }) => {
+      const impact = Math.abs(ev.contact.getImpactVelocityAlongNormal());
+      if (this.activeVehicle?.chassisBody === chassisBody) this.sound.playCollision(impact);
+    });
+
+    const wheelMeshes = spec.wheels.map(() => {
+      const pivot = new THREE.Group();
+      this.scene.add(pivot);
+      return pivot;
+    });
+
+    const dummyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x000000, emissiveIntensity: 0 });
+    const record: DrivableVehicle = {
+      id: spec.id,
+      label: spec.label,
+      kind: spec.kind,
+      assetKey: spec.assetKey,
+      audioProfile: spec.audioProfile,
+      isEmergency: Boolean(spec.isEmergency),
+      sirenOn: false,
+      chaseDistance: spec.chaseDistance,
+      chassisBody,
+      vehicle,
+      meshGroup,
+      bodyMesh,
+      wheelMeshes,
+      headLightMat: dummyMat,
+      tailLightMat: dummyMat,
+      reverseLightMat: dummyMat,
+      seatMount: this.createSeatMount(bodyMesh, new THREE.Vector3(0, 0.45, 0)),
+      cockpitEyeLocal: new THREE.Vector3(0, hy + 0.5, hz * 0.25),
+      maxSteer: spec.maxSteer,
+      engineForce: spec.engineForce,
+      brakeForce: spec.brakeForce,
+      topSpeedKmh: spec.topSpeedKmh,
+      steerState: 0,
+      throttleState: 0,
+    };
+    this.vehicles.push(record);
+    return record;
+  }
+
+  private attachAsset(v: DrivableVehicle, asset: VehicleAssetInstance): void {
     for (const child of v.bodyMesh.children) {
-      if (child !== v.seatMount && child !== v.headSpot && child !== v.headSpot?.target) child.visible = false;
+      if (child !== v.seatMount && child !== v.headSpot && child !== v.headSpot?.target && child !== v.sirenLight) {
+        child.visible = false;
+      }
     }
     v.bodyMesh.add(asset.root);
+    const wheelCount = Math.max(1, v.vehicle.wheelInfos.length);
     asset.wheels.forEach((wheel, i) => {
+      if (i >= v.vehicle.wheelInfos.length) return;
       this.scene.remove(v.wheelMeshes[i]);
       asset.root.remove(wheel);
       const pivot = new THREE.Group();
@@ -211,12 +345,53 @@ export class VehicleManager {
       pivot.add(wheel);
       this.scene.add(pivot);
       v.wheelMeshes[i] = pivot;
+      const wp = asset.wheelPositions[i];
+      const info = v.vehicle.wheelInfos[i];
+      if (wp && info) {
+        info.radius = asset.wheelRadii[i] ?? info.radius;
+        const restSag = Math.min(info.suspensionRestLength * 0.72, 19.6 / (info.suspensionStiffness * wheelCount));
+        info.chassisConnectionPointLocal.set(wp.x, wp.y + (info.suspensionRestLength - restSag), wp.z);
+      }
     });
+    v.hideDriver = !asset.openCabin;
     v.seatMount.position.copy(asset.seat).sub(new THREE.Vector3(0.003, 0.539, -0.31));
     v.cockpitEyeLocal.copy(asset.eye);
-    v.steeringWheel = asset.steering;
+    if (asset.steering) v.steeringWheel = asset.steering;
     v.asset = asset;
-    v.label = 'Rajkot Compact';
+    if (v.headSpot) {
+      const box = new THREE.Box3().setFromObject(asset.root);
+      v.headSpot.position.set(0, Math.max(0.1, box.min.y + 0.75), box.max.z - 0.12);
+      if (v.headSpot.target) v.headSpot.target.position.set(0, box.min.y + 0.15, box.max.z + 24);
+    }
+  }
+
+  public async loadHatchback(assets: VehicleAssets): Promise<void> {
+    await this.loadFleetAssets(assets);
+  }
+
+  public async loadFleetAssets(assets: VehicleAssets): Promise<void> {
+    const legacyKeyMap: Record<string, string> = {
+      'car-hatch': 'hatchback',
+      'car-cab': 'sedan_classic',
+      'bike-sport': 'bike_naked',
+      'bike-commuter': 'bike_cruiser',
+      'auto-racecourse': 'autorickshaw',
+      'auto-yagnik': 'autorickshaw',
+    };
+    await Promise.all(
+      this.vehicles.map(async (v) => {
+        if (v.asset) return;
+        const key = v.assetKey ?? legacyKeyMap[v.id];
+        if (!key) return;
+        const asset = await assets.createVehicle(key);
+        if (!asset) return;
+        this.attachAsset(v, asset);
+        if (v.id === 'car-hatch') v.label = 'Rajkot Compact (Hatch)';
+        else if (v.id === 'car-cab') v.label = 'Classic Rajkot Sedan';
+        else if (v.id === 'bike-sport') v.label = 'Street Naked 390';
+        else if (v.id === 'bike-commuter') v.label = 'Classic Cruiser 350';
+      })
+    );
   }
 
   public getActiveVehicle(): DrivableVehicle | null {
@@ -523,12 +698,7 @@ export class VehicleManager {
       bodyMesh.add(cabSign);
     }
 
-    const headSpot = new THREE.SpotLight(0xfff1cc, 0, 65, Math.PI / 4.4, 0.42, 1.2);
-    headSpot.position.set(0, 0.5, 2.06);
-    const spotTarget = new THREE.Object3D();
-    spotTarget.position.set(0, -0.55, 22);
-    bodyMesh.add(headSpot, spotTarget);
-    headSpot.target = spotTarget;
+    const headSpot: THREE.SpotLight | undefined = undefined;
 
     // ---- Interior: seats, dashboard & steering wheel (visible through windows and in first-person) ----
     const addBox = (
@@ -745,12 +915,7 @@ export class VehicleManager {
     const tl = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.06), tailLightMat);
     tl.position.set(0, 0.38, -0.82);
 
-    const headSpot = new THREE.SpotLight(0xfff1cc, 0, 56, Math.PI / 4.8, 0.45, 1.2);
-    headSpot.position.set(0, 0.62, 0.8);
-    const spotTarget = new THREE.Object3D();
-    spotTarget.position.set(0, -0.45, 18);
-    bodyMesh.add(headSpot, spotTarget);
-    headSpot.target = spotTarget;
+    const headSpot: THREE.SpotLight | undefined = undefined;
 
     bodyMesh.add(frame, tank, seat, exhaustL, exhaustR, fork, handlebar, hl, tl);
     this.scene.add(meshGroup);
@@ -909,12 +1074,7 @@ export class VehicleManager {
       bodyMesh.add(tl, rl);
     }
 
-    const headSpot = new THREE.SpotLight(0xfff1cc, 0, 52, Math.PI / 4.4, 0.45, 1.2);
-    headSpot.position.set(0, 0.5, 1.22);
-    const spotTarget = new THREE.Object3D();
-    spotTarget.position.set(0, -0.5, 18);
-    bodyMesh.add(headSpot, spotTarget);
-    headSpot.target = spotTarget;
+    const headSpot: THREE.SpotLight | undefined = undefined;
 
     bodyMesh.add(lowerBody, canopy, windshield, handlebar, passengerBench, hl);
     this.scene.add(meshGroup);
@@ -1020,7 +1180,7 @@ export class VehicleManager {
     this.activeVehicle = v;
     this.camOrbitYaw = 0;
     this.camPitch = v.kind === 'motorcycle' ? 0.22 : 0.25;
-    this.camDistance = v.kind === 'motorcycle' ? 5.4 : 7.6;
+    this.camDistance = v.chaseDistance ?? (v.kind === 'motorcycle' ? 5.4 : 7.6);
     this.camInitialized = false;
   }
 
@@ -1041,7 +1201,7 @@ export class VehicleManager {
 
   public honkActive(): boolean {
     if (!this.activeVehicle) return false;
-    this.sound.playHorn(this.activeVehicle.kind, 1.0);
+    this.sound.playHorn(this.activeVehicle.audioProfile ?? this.activeVehicle.kind, 1.0);
     return true;
   }
 
@@ -1180,14 +1340,18 @@ export class VehicleManager {
       this.lastThrottle = 0;
     }
 
-    this.sound.updateEngine(active?.kind ?? null, this.getSpeedKmh(), rawThrottle,
+    this.sound.updateEngine(active ? (active.audioProfile ?? active.kind) : null, this.getSpeedKmh(), rawThrottle,
       active ? this.gearboxes.get(active)?.rpm : undefined);
+    if (active?.isEmergency && active.sirenOn) {
+      this.sound.playSirenPulse(active.assetKey === 'ambulance');
+    }
 
     // Sync all vehicles (motorcycle stabilization runs in physics preStep)
     for (const v of this.vehicles) {
       const distance = camera.position.distanceTo(v.meshGroup.position);
+      const sirenActive = Boolean(v.isEmergency && v.sirenOn);
       v.asset?.update(distance, nightFactor, v === active && this.lastBraking,
-        v === active && this.lastReversing, v.indicator ?? 0, this.elapsed);
+        v === active && this.lastReversing, v.indicator ?? 0, this.elapsed, sirenActive);
       v.indicatorMats?.forEach((mat, i) => {
         mat.emissiveIntensity = Math.floor(this.elapsed / 0.42) % 2 === 0 &&
           (v.indicator === 2 || v.indicator === (i === 0 ? -1 : 1)) ? 3 : 0;
@@ -1197,9 +1361,6 @@ export class VehicleManager {
         v.reverseLightMat.emissiveIntensity = 0;
       }
       v.headLightMat.emissiveIntensity = 0.25 + nightFactor * 2.4;
-      if (v.headSpot) {
-        v.headSpot.intensity = v === active ? nightFactor * 54 : 0;
-      }
 
       v.meshGroup.position.set(
         v.chassisBody.position.x,
@@ -1224,6 +1385,26 @@ export class VehicleManager {
           t.quaternion.w
         );
       }
+    }
+
+    // Position the single shared headlamp SpotLight & siren PointLight on the active vehicle
+    if (active) {
+      const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(active.meshGroup.quaternion);
+      const frontDist = active.kind === 'motorcycle' ? 1.0 : active.assetKey === 'bus' ? 3.5 : active.assetKey === 'truck' ? 3.0 : 2.0;
+      this.activeHeadSpot.position.copy(active.meshGroup.position).addScaledVector(fwd, frontDist).add(new THREE.Vector3(0, 0.45, 0));
+      this.activeHeadTarget.position.copy(active.meshGroup.position).addScaledVector(fwd, frontDist + 24.0).add(new THREE.Vector3(0, -0.35, 0));
+      this.activeHeadSpot.intensity = nightFactor * 58;
+      if (active.isEmergency && active.sirenOn) {
+        const redPhase = (this.elapsed % 0.48) < 0.22;
+        this.activeSirenLight.position.copy(active.meshGroup.position).add(new THREE.Vector3(0, 2.35, 0));
+        this.activeSirenLight.color.setHex(redPhase ? 0xff2222 : 0x2277ff);
+        this.activeSirenLight.intensity = 18;
+      } else {
+        this.activeSirenLight.intensity = 0;
+      }
+    } else {
+      this.activeHeadSpot.intensity = 0;
+      this.activeSirenLight.intensity = 0;
     }
 
     // Camera update (1st-person cockpit or 3rd-person chase with anti-clipping)
@@ -1370,8 +1551,9 @@ export class VehicleManager {
     desiredUp.normalize();
 
     const correction = localUp.cross(desiredUp);
-    v.chassisBody.torque.x += correction.x * 4800 - v.chassisBody.angularVelocity.x * 260;
-    v.chassisBody.torque.z += correction.z * 4800 - v.chassisBody.angularVelocity.z * 260;
+    const scale = THREE.MathUtils.clamp(v.chassisBody.mass / 190, 0.55, 1.5);
+    v.chassisBody.torque.x += (correction.x * 4800 - v.chassisBody.angularVelocity.x * 260) * scale;
+    v.chassisBody.torque.z += (correction.z * 4800 - v.chassisBody.angularVelocity.z * 260) * scale;
   }
 
   private createWheelMesh(radius: number, width: number): THREE.Object3D {

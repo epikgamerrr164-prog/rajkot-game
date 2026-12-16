@@ -4,31 +4,64 @@ import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
-export const WHEEL_NAMES = ['Wheel_FL', 'Wheel_FR', 'Wheel_RL', 'Wheel_RR'] as const;
-const LIGHT_NAMES = ['Headlamp', 'BrakeLamp', 'ReverseLamp', 'Indicator_L', 'Indicator_R'] as const;
-type LightName = typeof LIGHT_NAMES[number];
+export const WHEEL_NAMES_4 = ['Wheel_FL', 'Wheel_FR', 'Wheel_RL', 'Wheel_RR'] as const;
+export const WHEEL_NAMES_3 = ['Wheel_F', 'Wheel_RL', 'Wheel_RR'] as const;
+export const WHEEL_NAMES_2 = ['Wheel_F', 'Wheel_R'] as const;
+export const WHEEL_NAMES = WHEEL_NAMES_4;
+
+const BASE_LIGHT_NAMES = ['Headlamp', 'BrakeLamp', 'ReverseLamp', 'Indicator_L', 'Indicator_R'] as const;
+const ALL_LIGHT_NAMES = [...BASE_LIGHT_NAMES, 'Siren_Red', 'Siren_Blue'] as const;
+export type LightName = typeof ALL_LIGHT_NAMES[number];
+
 export interface VehicleAssetInstance {
+  key: string;
   root: THREE.Group;
   wheels: THREE.Object3D[];
+  wheelPositions: THREE.Vector3[];
+  wheelRadii: number[];
+  groundOffsetY: number;
+  openCabin: boolean;
+  emergency: boolean;
   lights: Record<LightName, THREE.MeshStandardMaterial[]>;
   seat: THREE.Vector3;
   eye: THREE.Vector3;
   steering?: THREE.Object3D;
-  update(distance: number, night: number, braking: boolean, reversing: boolean, indicator: number, time: number): void;
+  update(
+    distance: number,
+    night: number,
+    braking: boolean,
+    reversing: boolean,
+    indicator: number,
+    time: number,
+    sirenOn?: boolean
+  ): void;
 }
-interface AssetEntry {
+
+export interface AssetEntry {
   url: string;
   author: string;
   source: string;
   license: string;
+  wheels?: 2 | 3 | 4;
+  openCabin?: boolean;
+  emergency?: boolean;
+  class?: 'hatch' | 'suv' | 'sedan' | 'bike' | 'scooter' | 'auto' | 'bus' | 'truck' | 'van';
 }
-interface Manifest { hatchback: AssetEntry | null; trafficEnabled: boolean }
 
-/** A failed/missing asset never replaces an existing gameplay vehicle. */
+interface Manifest {
+  hatchback?: AssetEntry | null;
+  vehicles?: Record<string, AssetEntry>;
+  trafficEnabled: boolean;
+}
+
+/** A failed/missing asset never breaks or removes an existing gameplay vehicle. */
 export class VehicleAssets {
   private readonly loader: GLTFLoader;
   private readonly manifest: Promise<Manifest>;
-  private template?: Promise<THREE.Group | null>;
+  private readonly templates = new Map<string, Promise<THREE.Group | null>>();
+  private readonly metaCache = new Map<string, { entry: AssetEntry; groundOffsetY: number; wheelNames: readonly string[] }>();
+  public readonly loadedKeys = new Set<string>();
+  public readonly failedKeys = new Set<string>();
   status = 'Loading manifest';
   trafficEnabled = false;
 
@@ -39,20 +72,36 @@ export class VehicleAssets {
     this.manifest = fetch('/models/vehicles/manifest.json').then(async response => {
       if (!response.ok) throw new Error(`Vehicle manifest HTTP ${response.status}`);
       const data = await response.json() as Manifest;
-      if (!data || typeof data !== 'object' || !('hatchback' in data)) throw new Error('Invalid vehicle manifest');
+      if (!data || typeof data !== 'object') throw new Error('Invalid vehicle manifest');
       this.trafficEnabled = data.trafficEnabled === true;
       return data;
     });
   }
 
-  async createHatchback(): Promise<VehicleAssetInstance | null> {
-    this.template ??= this.loadTemplate();
-    const template = await this.template;
-    if (!template) return null;
+  public async getRegisteredKeys(): Promise<string[]> {
+    const m = await this.manifest;
+    const keys = new Set<string>();
+    if (m.hatchback) keys.add('hatchback');
+    if (m.vehicles) for (const k of Object.keys(m.vehicles)) keys.add(k);
+    return Array.from(keys);
+  }
+
+  public async createHatchback(): Promise<VehicleAssetInstance | null> {
+    return this.createVehicle('hatchback');
+  }
+
+  public async createVehicle(key: string): Promise<VehicleAssetInstance | null> {
+    if (!this.templates.has(key)) {
+      this.templates.set(key, this.loadTemplate(key));
+    }
+    const template = await this.templates.get(key)!;
+    const meta = this.metaCache.get(key);
+    if (!template || !meta) return null;
+
     const root = template.clone(true);
-    // Only emissive materials are unique. Body geometry, paint, glass and textures
-    // remain shared across parked/drivable/pooled traffic instances.
-    const lights = Object.fromEntries(LIGHT_NAMES.map(n => [n, []])) as unknown as VehicleAssetInstance['lights'];
+    // Only emissive lamp/siren materials are unique per instance. Body geometry,
+    // clearcoat paint, glass, and 1K PBR textures remain shared across all instances.
+    const lights = Object.fromEntries(ALL_LIGHT_NAMES.map(n => [n, []])) as unknown as VehicleAssetInstance['lights'];
     const unique = new Map<THREE.Material, THREE.Material>();
     const meshes: THREE.Mesh[] = [];
     root.traverse(obj => {
@@ -60,7 +109,7 @@ export class VehicleAssets {
       meshes.push(obj);
       const source = Array.isArray(obj.material) ? obj.material : [obj.material];
       const materials = source.map(mat => {
-        if (!(mat instanceof THREE.MeshStandardMaterial) || !LIGHT_NAMES.includes(mat.name as LightName)) return mat;
+        if (!(mat instanceof THREE.MeshStandardMaterial) || !ALL_LIGHT_NAMES.includes(mat.name as LightName)) return mat;
         if (!unique.has(mat)) {
           const copy = mat.clone();
           unique.set(mat, copy);
@@ -70,45 +119,73 @@ export class VehicleAssets {
       });
       obj.material = Array.isArray(obj.material) ? materials : materials[0];
     });
+
     const near = root.getObjectByName('Body_LOD0')!;
     const far = root.getObjectByName('Body_LOD1')!;
-    const wheels = WHEEL_NAMES.map(name => root.getObjectByName(name)!);
+    const wheels = meta.wheelNames.map(name => root.getObjectByName(name)!);
+    const wheelPositions = wheels.map(w => w.position.clone());
+    const minR = meta.entry.class === 'auto' ? 0.23 : meta.entry.class === 'bus' || meta.entry.class === 'truck' ? 0.46 : 0.16;
+    const wheelRadii = wheels.map(w => {
+      const box = new THREE.Box3().setFromObject(w);
+      return THREE.MathUtils.clamp((box.max.y - box.min.y) * 0.5, minR, 0.72);
+    });
+
     return {
-      root, wheels, lights,
+      key,
+      root,
+      wheels,
+      wheelPositions,
+      wheelRadii,
+      groundOffsetY: meta.groundOffsetY,
+      openCabin: Boolean(meta.entry.openCabin),
+      emergency: Boolean(meta.entry.emergency),
+      lights,
       seat: root.getObjectByName('Seat_Driver')!.position.clone(),
       eye: root.getObjectByName('Camera_Driver')!.position.clone(),
       steering: root.getObjectByName('SteeringWheel'),
-      update(distance, night, braking, reversing, indicator, time) {
-        near.visible = distance < 55;
-        far.visible = !near.visible;
-        for (const mesh of meshes) mesh.castShadow = distance < 35;
+      update(distance, night, braking, reversing, indicator, time, sirenOn = false) {
+        const showNear = distance < 38;
+        near.visible = showNear;
+        far.visible = !showNear;
+        const shadows = distance < 26;
+        for (const mesh of meshes) mesh.castShadow = shadows;
         const blink = Math.floor(time / 0.42) % 2 === 0;
-        for (const name of LIGHT_NAMES) {
-          const intensity = name === 'Headlamp' ? 0.25 + night * 2.4
-            : name === 'BrakeLamp' ? (braking ? 3.2 : 0.2 + night * 0.8)
-            : name === 'ReverseLamp' ? (reversing ? 2.4 : 0)
-            : blink && (indicator === 2 || indicator === (name === 'Indicator_L' ? -1 : 1)) ? 3 : 0;
+        const strobePhase = time % 0.48;
+        for (const name of ALL_LIGHT_NAMES) {
+          let intensity = 0;
+          if (name === 'Headlamp') intensity = 0.25 + night * 2.6;
+          else if (name === 'BrakeLamp') intensity = braking ? 3.4 : 0.2 + night * 0.85;
+          else if (name === 'ReverseLamp') intensity = reversing ? 2.4 : 0;
+          else if (name === 'Indicator_L') intensity = blink && (indicator === 2 || indicator === -1) ? 3.2 : 0;
+          else if (name === 'Indicator_R') intensity = blink && (indicator === 2 || indicator === 1) ? 3.2 : 0;
+          else if (name === 'Siren_Red') intensity = sirenOn && strobePhase < 0.22 ? 5.8 : 0.18;
+          else if (name === 'Siren_Blue') intensity = sirenOn && strobePhase >= 0.24 && strobePhase < 0.46 ? 5.8 : 0.18;
           for (const mat of lights[name]) mat.emissiveIntensity = intensity;
         }
       },
     };
   }
 
-  private async loadTemplate(): Promise<THREE.Group | null> {
+  private async loadTemplate(key: string): Promise<THREE.Group | null> {
     try {
-      const { hatchback } = await this.manifest;
-      if (!hatchback) {
-        this.status = 'Awaiting licensed hatchback — see public/models/vehicles/IMPORT.md';
+      const m = await this.manifest;
+      const entry = m.vehicles?.[key] ?? (key === 'hatchback' ? m.hatchback ?? null : null);
+      if (!entry) {
+        this.failedKeys.add(key);
         return null;
       }
-      if (!hatchback.url.startsWith('/models/vehicles/') || !hatchback.author || !hatchback.source || !hatchback.license) {
-        throw new Error('Local asset URL and provenance fields are required');
+      if (!entry.url.startsWith('/models/vehicles/') || !entry.author || !entry.source || !entry.license) {
+        throw new Error(`${key}: local asset URL and provenance fields are required`);
       }
-      const { scene } = await this.loader.loadAsync(hatchback.url);
-      for (const name of ['Body_LOD0', 'Body_LOD1', ...WHEEL_NAMES, 'Seat_Driver', 'Camera_Driver']) {
+      const wheelCount = entry.wheels ?? 4;
+      const wheelNames = wheelCount === 2 ? WHEEL_NAMES_2 : wheelCount === 3 ? WHEEL_NAMES_3 : WHEEL_NAMES_4;
+
+      const { scene } = await this.loader.loadAsync(entry.url);
+      for (const name of ['Body_LOD0', 'Body_LOD1', ...wheelNames, 'Seat_Driver', 'Camera_Driver']) {
         const node = scene.getObjectByName(name);
-        if (!node || node.parent !== scene) throw new Error(`${name} must be a direct scene child`);
+        if (!node || node.parent !== scene) throw new Error(`${key}: ${name} must be a direct scene child`);
       }
+
       const materialNames = new Set<string>();
       scene.traverse(obj => {
         if (!(obj instanceof THREE.Mesh)) return;
@@ -118,26 +195,35 @@ export class VehicleAssets {
           materialNames.add(mat.name);
         }
       });
-      for (const name of LIGHT_NAMES) if (!materialNames.has(name)) throw new Error(`Missing ${name} material`);
-      // First-stage hatchback collider and suspension contract. Reject mismatches
-      // before attaching anything, instead of silently scaling the whole car.
-      for (const [i, name] of WHEEL_NAMES.entries()) {
+      for (const name of BASE_LIGHT_NAMES) {
+        if (!materialNames.has(name)) throw new Error(`${key}: missing ${name} material`);
+      }
+
+      for (const name of wheelNames) {
         const node = scene.getObjectByName(name)!;
-        const expected = new THREE.Vector3(i % 2 ? 0.86 : -0.86, -0.34, i < 2 ? 1.34 : -1.34);
-        if (node.position.distanceTo(expected) > 0.04) throw new Error(`${name}: incorrect wheel pivot`);
-        if (node.scale.distanceTo(new THREE.Vector3(1, 1, 1)) > 0.001 || node.quaternion.angleTo(new THREE.Quaternion()) > 0.001) {
-          throw new Error(`${name}: apply scale/rotation before export`);
+        if (node.scale.distanceTo(new THREE.Vector3(1, 1, 1)) > 0.002 || node.quaternion.angleTo(new THREE.Quaternion()) > 0.002) {
+          throw new Error(`${key}: ${name} must have applied scale/rotation`);
         }
       }
-      const size = new THREE.Box3().setFromObject(scene.getObjectByName('Body_LOD0')!).getSize(new THREE.Vector3());
-      if (size.x < 1.4 || size.x > 2.1 || size.z < 3.4 || size.z > 4.4 || size.y > 1.9) {
-        throw new Error('Hatchback dimensions do not fit the tested collider');
+
+      const fullBox = new THREE.Box3().setFromObject(scene);
+      const size = fullBox.getSize(new THREE.Vector3());
+      const cls = entry.class ?? 'hatch';
+      const minLen = cls === 'bike' || cls === 'scooter' ? 1.5 : cls === 'auto' ? 2.2 : 3.2;
+      const maxLen = cls === 'bus' ? 10.5 : cls === 'truck' ? 8.5 : cls === 'van' ? 6.2 : 5.4;
+      if (size.z < minLen || size.z > maxLen || size.x > 3.0 || size.y > 4.0) {
+        throw new Error(`${key}: dimensions (${size.x.toFixed(2)}x${size.y.toFixed(2)}x${size.z.toFixed(2)}) out of bounds`);
       }
-      this.status = `Loaded: ${hatchback.url}`;
+
+      const groundOffsetY = Math.max(0.25, -fullBox.min.y);
+      this.metaCache.set(key, { entry, groundOffsetY, wheelNames });
+      this.loadedKeys.add(key);
+      this.status = `Loaded: ${this.loadedKeys.size} models (${Array.from(this.loadedKeys).join(', ')})`;
       return scene;
     } catch (error) {
-      this.status = `Vehicle asset rejected: ${String(error)}`;
-      console.error(this.status);
+      this.failedKeys.add(key);
+      console.error(`Vehicle asset rejected (${key}):`, error);
+      if (this.loadedKeys.size === 0) this.status = `Vehicle asset rejected: ${String(error)}`;
       return null;
     }
   }

@@ -1,4 +1,142 @@
 {
-  "hatchback": null,
-  "trafficEnabled": false
+  "trafficEnabled": true,
+  "hatchback": {
+    "url": "/models/vehicles/hatchback.glb",
+    "author": "Mint / mint.gg (CC0 AI-generated)",
+    "source": "https://mint.gg/free-3d-models/blue-hatchback-car",
+    "license": "CC0-1.0",
+    "wheels": 4,
+    "openCabin": false,
+    "class": "hatch"
+  },
+  "vehicles": {
+    "hatchback": {
+      "url": "/models/vehicles/hatchback.glb",
+      "author": "Mint / mint.gg (CC0 AI-generated)",
+      "source": "https://mint.gg/free-3d-models/blue-hatchback-car",
+      "license": "CC0-1.0",
+      "wheels": 4,
+      "openCabin": false,
+      "class": "hatch"
+    },
+    "hatchback_sport": {
+      "url": "/models/vehicles/hatchback_sport.glb",
+      "author": "Mint / mint.gg (CC0 AI-generated)",
+      "source": "https://mint.gg/free-3d-models/red-hot-hatchback",
+      "license": "CC0-1.0",
+      "wheels": 4,
+      "openCabin": false,
+      "class": "hatch"
+    },
+    "suv_scorpio": {
+      "url": "/models/vehicles/suv_scorpio.glb",
+      "author": "Mint / mint.gg (CC0 AI-generated)",
+      "source": "https://mint.gg/free-3d-models/black-suv",
+      "license": "CC0-1.0",
+      "wheels": 4,
+      "openCabin": false,
+      "class": "suv"
+    },
+    "suv_4x4": {
+      "url": "/models/vehicles/suv_4x4.glb",
+      "author": "Mint / mint.gg (CC0 AI-generated)",
+      "source": "https://mint.gg/free-3d-models/short-wheelbase-4x4",
+      "license": "CC0-1.0",
+      "wheels": 4,
+      "openCabin": false,
+      "class": "suv"
+    },
+    "suv_fortuner": {
+      "url": "/models/vehicles/suv_fortuner.glb",
+      "author": "Mint / mint.gg (CC0 AI-generated)",
+      "source": "https://mint.gg/free-3d-models/white-luxury-suv",
+      "license": "CC0-1.0",
+      "wheels": 4,
+      "openCabin": false,
+      "class": "suv"
+    },
+    "sedan_classic": {
+      "url": "/models/vehicles/sedan_classic.glb",
+      "author": "Mint / mint.gg (CC0 AI-generated)",
+      "source": "https://mint.gg/free-3d-models/classic-indian-sedan-car",
+      "license": "CC0-1.0",
+      "wheels": 4,
+      "openCabin": false,
+      "class": "sedan"
+    },
+    "police": {
+      "url": "/models/vehicles/police.glb",
+      "author": "Mint / mint.gg (CC0 AI-generated)",
+      "source": "https://mint.gg/free-3d-models/indian-police-car",
+      "license": "CC0-1.0",
+      "wheels": 4,
+      "openCabin": false,
+      "emergency": true,
+      "class": "suv"
+    },
+    "ambulance": {
+      "url": "/models/vehicles/ambulance.glb",
+      "author": "Mint / mint.gg (CC0 AI-generated)",
+      "source": "https://mint.gg/free-3d-models/white-ambulance",
+      "license": "CC0-1.0",
+      "wheels": 4,
+      "openCabin": false,
+      "emergency": true,
+      "class": "van"
+    },
+    "bus": {
+      "url": "/models/vehicles/bus.glb",
+      "author": "Mint / mint.gg (CC0 AI-generated)",
+      "source": "https://mint.gg/free-3d-models/indian-state-transport-bus",
+      "license": "CC0-1.0",
+      "wheels": 4,
+      "openCabin": false,
+      "class": "bus"
+    },
+    "truck": {
+      "url": "/models/vehicles/truck.glb",
+      "author": "Mint / mint.gg (CC0 AI-generated)",
+      "source": "https://mint.gg/free-3d-models/indian-decorated-truck",
+      "license": "CC0-1.0",
+      "wheels": 4,
+      "openCabin": false,
+      "class": "truck"
+    },
+    "scooter": {
+      "url": "/models/vehicles/scooter.glb",
+      "author": "Mint / mint.gg (CC0 AI-generated)",
+      "source": "https://mint.gg/free-3d-models/modern-commuter-scooter",
+      "license": "CC0-1.0",
+      "wheels": 2,
+      "openCabin": true,
+      "class": "scooter"
+    },
+    "bike_cruiser": {
+      "url": "/models/vehicles/bike_cruiser.glb",
+      "author": "Mint / mint.gg (CC0 AI-generated)",
+      "source": "https://mint.gg/free-3d-models/black-cruiser-motorcycle",
+      "license": "CC0-1.0",
+      "wheels": 2,
+      "openCabin": true,
+      "class": "bike"
+    },
+    "bike_naked": {
+      "url": "/models/vehicles/bike_naked.glb",
+      "author": "Mint / mint.gg (CC0 AI-generated)",
+      "source": "https://mint.gg/free-3d-models/naked-street-motorcycle",
+      "license": "CC0-1.0",
+      "wheels": 2,
+      "openCabin": true,
+      "class": "bike"
+    },
+    "autorickshaw": {
+      "url": "/models/vehicles/autorickshaw.glb",
+      "author": "Mint / mint.gg (CC0 AI-generated)",
+      "source": "https://mint.gg/free-3d-models/indian-auto-rickshaw",
+      "license": "CC0-1.0",
+      "wheels": 3,
+      "openCabin": true,
+      "class": "auto"
+    }
+  }
 }

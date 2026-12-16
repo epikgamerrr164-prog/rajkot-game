@@ -12,6 +12,7 @@ export type PlayerStance = 'Standing' | 'Sprinting' | 'Crouching' | 'Airborne';
 /** Minimal vehicle contract needed to seat the character (keeps modules decoupled). */
 export interface VehicleSeatTarget {
   seatMount: THREE.Object3D;
+  hideDriver?: boolean;
 }
 
 export interface PlayerDebugState extends CharacterDebugInfo {
@@ -67,6 +68,7 @@ export class PlayerController {
   private isDragging = false;
 
   private inVehicle = false;
+  private hideDriverInVehicle = false;
   private seatMount: THREE.Object3D | null = null;
   private readonly transitionPos = new THREE.Vector3();
   private readonly transitionQuat = new THREE.Quaternion();
@@ -280,6 +282,7 @@ export class PlayerController {
         );
         this.mesh.quaternion.identity();
         this.inVehicle = false;
+        this.hideDriverInVehicle = false;
         this.seatMount = null;
         this.camInitialized = false;
       }
@@ -318,6 +321,7 @@ export class PlayerController {
     const mount = vehicle.seatMount;
     if (!mount) return;
     this.inVehicle = true;
+    this.hideDriverInVehicle = Boolean(vehicle.hideDriver);
     this.seatMount = mount;
     mount.attach(this.mesh);
     this.transitionPos.copy(this.mesh.position);
@@ -361,7 +365,7 @@ export class PlayerController {
   private updateMeshVisibility(): void {
     const third = this.cameraMode === 'third';
     if (this.inVehicle) {
-      this.mesh.visible = third;
+      this.mesh.visible = third && !this.hideDriverInVehicle;
       this.blob.visible = false;
       return;
     }

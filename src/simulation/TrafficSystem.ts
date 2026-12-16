@@ -8,6 +8,13 @@ import type { SoundEngine } from '../audio/SoundEngine';
 import type { VehicleAssets, VehicleAssetInstance } from '../vehicles/VehicleAssets';
 
 type TrafficKind = 'auto' | 'car' | 'bus';
+
+interface ParkedVehicle {
+  mesh: THREE.Group;
+  asset: VehicleAssetInstance;
+  x: number;
+  z: number;
+}
 type LightPhase = 'green' | 'amber' | 'red';
 
 interface AiVehicle {
@@ -296,7 +303,9 @@ export class TrafficSystem {
   private readonly sound?: SoundEngine;
 
   private readonly traffic: AiVehicle[] = [];
+  private readonly parked: ParkedVehicle[] = [];
   private readonly pedestrians: Pedestrian[] = [];
+  private elapsed = 0;
   private readonly signals = new Map<string, TrafficSignal>();
   private readonly signalsList: TrafficSignal[] = [];
   private readonly signalRigs: PooledSignalRig[] = [];
@@ -411,15 +420,75 @@ export class TrafficSystem {
   }
 
   public async loadHatchbackTraffic(assets: VehicleAssets): Promise<void> {
+    await this.loadFleetTraffic(assets);
+  }
+
+  public async loadFleetTraffic(assets: VehicleAssets): Promise<void> {
     if (!assets.trafficEnabled) return;
-    for (const car of this.traffic) {
-      if (car.kind !== 'car' || car.asset) continue;
-      const asset = await assets.createHatchback();
-      if (!asset) return;
-      for (const child of car.mesh.children) child.visible = false;
-      asset.root.position.y = 0.30;
-      car.mesh.add(asset.root);
-      car.asset = asset;
+    const carPool = ['hatchback', 'hatchback_sport', 'suv_scorpio', 'suv_4x4', 'suv_fortuner', 'sedan_classic', 'police', 'ambulance'];
+    const busPool = ['bus', 'truck'];
+    let carIdx = 0;
+    let busIdx = 0;
+    await Promise.all(
+      this.traffic.map(async (v) => {
+        if (v.asset) return;
+        const key =
+          v.kind === 'auto'
+            ? 'autorickshaw'
+            : v.kind === 'bus'
+              ? busPool[busIdx++ % busPool.length]
+              : carPool[carIdx++ % carPool.length];
+        const asset = await assets.createVehicle(key);
+        if (!asset) return;
+        for (const child of v.mesh.children) child.visible = false;
+        asset.root.position.y = asset.groundOffsetY;
+        v.mesh.add(asset.root);
+        v.asset = asset;
+        if (key === 'truck') v.maxSpeed = 9.2;
+        else if (key === 'bus') v.maxSpeed = 8.4;
+        else if (key === 'police' || key === 'ambulance') v.maxSpeed = 14.0;
+        else if (key === 'autorickshaw') v.maxSpeed = 9.6;
+      })
+    );
+
+    // Spawn a lightweight pool of parked roadside vehicles using shared GLB clones
+    if (this.parked.length === 0 && this.nodesList.length > 20) {
+      const parkedKeys = ['hatchback', 'scooter', 'bike_cruiser', 'bike_naked', 'hatchback_sport', 'suv_scorpio', 'sedan_classic', 'autorickshaw'];
+      let placed = 0;
+      const usedSpots: [number, number][] = [];
+      for (let attempt = 0; attempt < 220 && placed < 18; attempt++) {
+        const node = this.pickNodeNear(-30, -370, 22, 260);
+        if (!node || node.edges.length === 0) continue;
+        const edge = node.edges[0];
+        const next = this.mapLoader.getGraph().get(edge.to);
+        if (!next) continue;
+        const dx = next.x - node.x;
+        const dz = next.z - node.z;
+        const len = Math.hypot(dx, dz);
+        if (len < 24 || edge.width < 9.5) continue;
+        const t = 0.25 + Math.random() * 0.5;
+        const fx = dx / len;
+        const fz = dz / len;
+        const side = placed % 2 === 0 ? 1 : -1;
+        // Park tight along the outer shoulder so moving left-hand traffic stays clear
+        const curbOffset = side * (edge.width * 0.5 - 1.15);
+        const px = node.x + dx * t + fz * curbOffset;
+        const pz = node.z + dz * t - fx * curbOffset;
+        if (usedSpots.some(([ux, uz]) => Math.hypot(ux - px, uz - pz) < 16)) continue;
+        usedSpots.push([px, pz]);
+
+        const key = parkedKeys[placed % parkedKeys.length];
+        const asset = await assets.createVehicle(key);
+        if (!asset) continue;
+        const group = new THREE.Group();
+        asset.root.position.y = asset.groundOffsetY;
+        group.add(asset.root);
+        group.position.set(px, 0, pz);
+        group.rotation.y = Math.atan2(fx, fz) + (side < 0 ? Math.PI : 0);
+        this.scene.add(group);
+        this.parked.push({ mesh: group, asset, x: px, z: pz });
+        placed++;
+      }
     }
   }
 
@@ -594,6 +663,7 @@ export class TrafficSystem {
 
   public update(dt: number, playerPos: THREE.Vector3, nightFactor: number): void {
     if (!this.initialized || this.nodesList.length === 0) return;
+    this.elapsed += dt;
 
     // 0. Advance & position pooled nearby 3D Traffic Signal Poles (closest 12 within 220m)
     const nearbySignals: Array<{ sig: TrafficSignal; d: number }> = [];
@@ -753,14 +823,16 @@ export class TrafficSystem {
 
       v.mesh.visible = distPlayer < VISUAL_DIST;
       if (v.mesh.visible) {
-        v.mesh.position.set(v.x, 0.45, v.z);
+        v.mesh.position.set(v.x, v.asset ? 0 : 0.45, v.z);
         v.mesh.rotation.y = v.yaw;
         v.headMat.emissiveIntensity = 0.2 + nightFactor * 2.2;
         if (v.asset) {
-          v.asset.update(distPlayer, nightFactor, v.tailMat.emissiveIntensity > 1, false, 0, 0);
+          v.asset.update(distPlayer, nightFactor, v.tailMat.emissiveIntensity > 1, false, 0, this.elapsed, v.asset.emergency);
+          const steerCount = v.asset.wheels.length === 4 ? 2 : 1;
           for (const [i, wheel] of v.asset.wheels.entries()) {
-            wheel.rotation.x += v.speed * dt / 0.36;
-            if (i < 2) wheel.rotation.y = THREE.MathUtils.clamp(yawDiff, -0.45, 0.45);
+            const rad = v.asset.wheelRadii[i] ?? 0.34;
+            wheel.rotation.x += (v.speed * dt) / rad;
+            if (i < steerCount) wheel.rotation.y = THREE.MathUtils.clamp(yawDiff, -0.45, 0.45);
           }
         }
       }
@@ -856,6 +928,15 @@ export class TrafficSystem {
             p.progress = 0;
           }
         }
+      }
+    }
+
+    // 3. Distance LOD / shadow culling on parked roadside vehicles
+    for (const pk of this.parked) {
+      const d = Math.hypot(pk.x - playerPos.x, pk.z - playerPos.z);
+      pk.mesh.visible = d < 220;
+      if (pk.mesh.visible) {
+        pk.asset.update(d, nightFactor * 0.2, false, false, 0, this.elapsed, false);
       }
     }
   }

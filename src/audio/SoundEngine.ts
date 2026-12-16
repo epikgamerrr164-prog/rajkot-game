@@ -1,5 +1,7 @@
 import type { VehicleKind } from '../types/world';
 
+export type EngineAudioProfile = 'car' | 'sport' | 'suv' | 'scooter' | 'motorcycle' | 'autorickshaw' | 'bus' | 'truck';
+
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -18,6 +20,8 @@ export class SoundEngine {
   private chirpCooldown = 3.5;
   private hornCooldown = 0;
   private lastSkid = -1;
+  private lastSiren = -1;
+  private sirenToggle = false;
 
   private muted = false;
   private unlocked = false;
@@ -210,7 +214,7 @@ export class SoundEngine {
   }
 
   public updateEngine(
-    activeKind: VehicleKind | null,
+    activeKind: EngineAudioProfile | VehicleKind | null,
     speedKmh: number,
     throttle: number,
     gearboxRpm?: number
@@ -225,7 +229,7 @@ export class SoundEngine {
     }
 
     // Simulate multi-gear RPM sawtooth curve from speed + throttle load
-    const gearSpan = activeKind === 'car' ? 32 : 26;
+    const gearSpan = activeKind === 'bus' || activeKind === 'truck' ? 18 : activeKind === 'car' || activeKind === 'sport' || activeKind === 'suv' ? 32 : 26;
     const gearSpeed = (speedKmh % gearSpan) / gearSpan;
     const rpmNorm = gearboxRpm ?? Math.min(
       1,
@@ -236,42 +240,72 @@ export class SoundEngine {
     let harmonicRatio = 2.0;
     let filterCutoff = 260;
     let gainVal = 0.14;
+    let range = 82;
 
-    if (activeKind === 'motorcycle') {
-      baseFreq = 64;
-      harmonicRatio = 1.5;
-      filterCutoff = 420;
-      gainVal = 0.16;
+    if (activeKind === 'sport') {
+      baseFreq = 58; harmonicRatio = 2.0; filterCutoff = 380; gainVal = 0.16; range = 110;
+    } else if (activeKind === 'suv') {
+      baseFreq = 38; harmonicRatio = 1.5; filterCutoff = 240; gainVal = 0.17; range = 66;
+    } else if (activeKind === 'scooter') {
+      baseFreq = 82; harmonicRatio = 2.0; filterCutoff = 460; gainVal = 0.12; range = 92;
+    } else if (activeKind === 'motorcycle') {
+      baseFreq = 64; harmonicRatio = 1.5; filterCutoff = 420; gainVal = 0.16; range = 118;
     } else if (activeKind === 'autorickshaw') {
       // Characteristic tuk-tuk 2-stroke putt-putt frequency
-      baseFreq = 38;
-      harmonicRatio = 2.5;
-      filterCutoff = 340;
-      gainVal = 0.17;
+      baseFreq = 38; harmonicRatio = 2.5; filterCutoff = 340; gainVal = 0.17; range = 76;
+    } else if (activeKind === 'bus') {
+      // Heavy Indian diesel bus rumble
+      baseFreq = 30; harmonicRatio = 1.5; filterCutoff = 210; gainVal = 0.19; range = 48;
+    } else if (activeKind === 'truck') {
+      // Deep commercial diesel turbo rumble
+      baseFreq = 27; harmonicRatio = 1.33; filterCutoff = 195; gainVal = 0.20; range = 44;
     }
 
-    const freq = baseFreq + rpmNorm * (activeKind === 'motorcycle' ? 115 : 82);
+    const freq = baseFreq + rpmNorm * range;
     this.engineOsc1.frequency.setTargetAtTime(freq, now, 0.05);
     this.engineOsc2.frequency.setTargetAtTime(freq * harmonicRatio, now, 0.05);
     this.engineFilter.frequency.setTargetAtTime(filterCutoff + rpmNorm * 680, now, 0.06);
     this.engineGain.gain.setTargetAtTime(gainVal + Math.abs(throttle) * 0.05, now, 0.06);
   }
 
-  public playHorn(kind: VehicleKind | 'ai_bus' = 'car', volumeScale = 1.0): void {
+  public playSirenPulse(isAmbulance = false): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state === 'suspended') return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastSiren < 0.42) return;
+    this.lastSiren = now;
+    this.sirenToggle = !this.sirenToggle;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'bandpass';
+    const f = isAmbulance ? (this.sirenToggle ? 690 : 520) : (this.sirenToggle ? 880 : 620);
+    osc.frequency.setValueAtTime(f, now);
+    lp.frequency.value = f * 1.4;
+    lp.Q.value = 1.8;
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.055, now + 0.03);
+    g.gain.setValueAtTime(0.05, now + 0.34);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.40);
+    osc.connect(lp); lp.connect(g); g.connect(this.masterGain);
+    osc.start(now); osc.stop(now + 0.41);
+  }
+
+  public playHorn(kind: EngineAudioProfile | VehicleKind | 'ai_bus' = 'car', volumeScale = 1.0): void {
     if (!this.ctx || !this.masterGain || this.muted || this.ctx.state === 'suspended') return;
     if (this.hornCooldown > 0 && volumeScale >= 0.8) return;
     if (volumeScale >= 0.8) this.hornCooldown = 0.25;
 
     const now = this.ctx.currentTime;
     const freqs =
-      kind === 'motorcycle'
-        ? [590]
+      kind === 'motorcycle' || kind === 'scooter'
+        ? [kind === 'scooter' ? 660 : 590]
         : kind === 'autorickshaw'
           ? [470, 560]
-          : kind === 'ai_bus'
-            ? [220, 277]
+          : kind === 'ai_bus' || kind === 'bus' || kind === 'truck'
+            ? (kind === 'truck' ? [185, 232] : [220, 277])
             : [415, 523];
-    const dur = kind === 'motorcycle' ? 0.16 : 0.28;
+    const dur = kind === 'motorcycle' || kind === 'scooter' ? 0.16 : kind === 'bus' || kind === 'truck' ? 0.36 : 0.28;
     const vol = (kind === 'motorcycle' ? 0.14 : 0.12) * Math.max(0.05, Math.min(1, volumeScale));
 
     for (const f of freqs) {
@@ -324,7 +358,7 @@ export class SoundEngine {
     src.start(now); src.stop(now + 0.14);
   }
 
-  public playDistantHorn(kind: VehicleKind | 'ai_bus', distanceMeters: number): void {
+  public playDistantHorn(kind: EngineAudioProfile | VehicleKind | 'ai_bus', distanceMeters: number): void {
     const atten = Math.max(0, 1 - distanceMeters / 95);
     if (atten <= 0.06) return;
     this.playHorn(kind, atten * 0.45);
