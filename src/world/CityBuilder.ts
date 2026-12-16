@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import { RoadClearance } from './RoadClearance';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type * as CANNON from 'cannon-es';
-import type { AreaData, BuildingData, ChunkLOD, OsmChunk, RoadData } from '../types/world';
+import type { AreaData, BuildingData, ChunkLOD, OsmChunk } from '../types/world';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import { COLLISION_GROUPS } from '../physics/PhysicsWorld';
 import { createCityTextures, type CityTextureSet } from '../graphics/ProceduralTextures';
 import { LandmarkBuilder } from './LandmarkBuilder';
+import { InfrastructureBuilder, type InfraLampPlacement } from './InfrastructureBuilder';
 import { REPLACED_LANDMARK_BUILDING_IDS } from './LandmarkCatalog';
 
 export interface LampPlacement {
@@ -61,6 +62,7 @@ export class CityBuilder {
   private readonly allLampPositions: THREE.Vector3[] = [];
   private nightLampBudget = 8;
   private readonly landmarkBuilder: LandmarkBuilder;
+  private readonly infraBuilder: InfrastructureBuilder;
 
   private applyAntiTiling(mat: THREE.MeshStandardMaterial, freq: number, strength: number): void {
     mat.onBeforeCompile = (shader) => {
@@ -268,6 +270,7 @@ export class CityBuilder {
     this.buildBaseGround();
     this.buildDistantSkyline();
     this.landmarkBuilder = new LandmarkBuilder(this.physics, this.waterMaterial);
+    this.infraBuilder = new InfrastructureBuilder(this.physics);
   }
 
   public setAnisotropy(level: number): void {
@@ -429,8 +432,8 @@ export class CityBuilder {
     const wireSegments: [THREE.Vector3, THREE.Vector3][] = [];
 
     this.buildAreas(chunk.areas, group, detailGroup);
-    this.buildRoadsAndBridges(
-      chunk.roads,
+    const roadClearance = this.buildRoadsAndBridges(
+      chunk,
       group,
       minorGroup,
       detailGroup,
@@ -441,6 +444,7 @@ export class CityBuilder {
     );
     const renderedBldgs = this.buildBuildings(
       chunk.buildings,
+      roadClearance,
       buildingsGroup,
       farGroup,
       detailGroup,
@@ -829,7 +833,7 @@ export class CityBuilder {
   }
 
   private buildRoadsAndBridges(
-    roads: RoadData[],
+    chunk: OsmChunk,
     parent: THREE.Group,
     minorGroup: THREE.Group,
     detailGroup: THREE.Group,
@@ -837,7 +841,8 @@ export class CityBuilder {
     lampPlacements: LampPlacement[],
     utilityPlacements: LampPlacement[],
     wireSegments: [THREE.Vector3, THREE.Vector3][]
-  ): void {
+  ): RoadClearance {
+    const roads = chunk.roads;
     const buckets: THREE.BufferGeometry[][] = [[], [], [], [], []];
     const clearance = new RoadClearance(roads);
     const swPos: number[] = [];
@@ -846,7 +851,9 @@ export class CityBuilder {
     const swIdx: number[] = [];
     let swVert = 0;
     const railGeos: THREE.BufferGeometry[] = [];
-    const pillarPositions: { x: number; z: number; height: number }[] = [];
+    const steelGuardGeos: THREE.BufferGeometry[] = [];
+    const expJointGeos: THREE.BufferGeometry[] = [];
+    const pillarPositions: { x: number; z: number; height: number; yaw: number; spanW: number }[] = [];
     const avenueTreePositions: THREE.Vector3[] = [];
     const stallPlacements: { x: number; z: number; yaw: number }[] = [];
     const parkedPlacements: { x: number; z: number; yaw: number; isBike: boolean }[] = [];
@@ -1092,20 +1099,77 @@ export class CityBuilder {
             )
           );
 
+          // Solid concrete New Jersey safety crash barriers + top tubular steel guardrails on both bridge edges
           for (const side of [-1, 1]) {
-            const rail = new THREE.BoxGeometry(0.32, 0.92, segLen3 + 0.15);
-            rail.rotateX(pitch);
-            rail.rotateY(yaw);
-            rail.translate(
-              midX + nx * (halfW - 0.16) * side,
-              midY + 0.44,
-              midZ + nz * (halfW - 0.16) * side
+            const wall = new THREE.BoxGeometry(0.42, 0.92, segLen3 + 0.16);
+            wall.rotateX(pitch);
+            wall.rotateY(yaw);
+            wall.translate(
+              midX + nx * (halfW - 0.18) * side,
+              midY + 0.46,
+              midZ + nz * (halfW - 0.18) * side
             );
-            railGeos.push(this.ensureStandardAttribs(rail));
+            railGeos.push(this.ensureStandardAttribs(wall));
+
+            const pipe = new THREE.BoxGeometry(0.1, 0.1, segLen3 + 0.16);
+            pipe.rotateX(pitch);
+            pipe.rotateY(yaw);
+            pipe.translate(
+              midX + nx * (halfW - 0.18) * side,
+              midY + 1.12,
+              midZ + nz * (halfW - 0.18) * side
+            );
+            steelGuardGeos.push(this.ensureStandardAttribs(pipe));
+
+            // Side barrier collider prevents vehicles falling off flyover while leaving ground underneath clear
+            bodies.push(
+              this.physics.addStaticBox(
+                midX + nx * (halfW - 0.18) * side,
+                midY + 0.56,
+                midZ + nz * (halfW - 0.18) * side,
+                0.24,
+                0.56,
+                segLen3 * 0.5 + 0.12,
+                yaw,
+                pitch,
+                COLLISION_GROUPS.BRIDGE
+              )
+            );
+          }
+
+          // Central Jersey divider on wide two-way flyovers
+          if (!road.oneway && halfW >= 4.8) {
+            const cDiv = new THREE.BoxGeometry(0.36, 0.68, segLen3 + 0.1);
+            cDiv.rotateX(pitch);
+            cDiv.rotateY(yaw);
+            cDiv.translate(midX, midY + 0.34, midZ);
+            railGeos.push(this.ensureStandardAttribs(cDiv));
+            bodies.push(
+              this.physics.addStaticBox(
+                midX,
+                midY + 0.34,
+                midZ,
+                0.22,
+                0.38,
+                segLen3 * 0.5 + 0.08,
+                yaw,
+                pitch,
+                COLLISION_GROUPS.BRIDGE
+              )
+            );
+          }
+
+          // Transverse metal bridge expansion joints at structural spans
+          if (i % 3 === 0 || i === 0 || i === road.points.length - 2) {
+            const ej = new THREE.BoxGeometry(halfW * 2 - 0.72, 0.04, 0.24);
+            ej.rotateX(pitch);
+            ej.rotateY(yaw);
+            ej.translate(x1, y1 + 0.035, z1);
+            expJointGeos.push(this.ensureStandardAttribs(ej));
           }
 
           if (midY > 2.2 && i % 2 === 0) {
-            pillarPositions.push({ x: midX, z: midZ, height: midY - 0.3 });
+            pillarPositions.push({ x: midX, z: midZ, height: midY - 0.3, yaw, spanW: Math.max(4.4, halfW * 1.6) });
           }
         }
       }
@@ -1117,21 +1181,6 @@ export class CityBuilder {
         geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
         geo.setIndex(indices);
         buckets[bucketIdx].push(this.ensureStandardAttribs(geo));
-      }
-
-      // BRTS / Trunk center divider strip
-      if (road.highway === 'trunk' && !road.bridge) {
-        for (let i = 0; i < road.points.length - 1; i++) {
-          const [x1, z1] = road.points[i];
-          const [x2, z2] = road.points[i + 1];
-          const len = Math.hypot(x2 - x1, z2 - z1);
-          if (len < 1) continue;
-          const g = new THREE.PlaneGeometry(1.5, len);
-          g.rotateX(-Math.PI / 2);
-          g.rotateY(Math.atan2(x2 - x1, z2 - z1));
-          g.translate((x1 + x2) * 0.5, 0.055, (z1 + z2) * 0.5);
-          buckets[3].push(this.ensureStandardAttribs(g));
-        }
       }
     }
 
@@ -1187,21 +1236,62 @@ export class CityBuilder {
       }
     }
 
+    if (steelGuardGeos.length > 0 || expJointGeos.length > 0) {
+      const allSteel = [...steelGuardGeos, ...expJointGeos];
+      const mergedSteel = mergeGeometries(allSteel, false);
+      for (const g of allSteel) g.dispose();
+      if (mergedSteel) {
+        const steelMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.42, metalness: 0.72 });
+        const mesh = new THREE.Mesh(mergedSteel, steelMat);
+        mesh.receiveShadow = true;
+        parent.add(mesh);
+      }
+    }
+
     if (pillarPositions.length > 0) {
-      const pillarGeo = new THREE.CylinderGeometry(0.68, 0.82, 1, 10);
+      const pillarGeo = new THREE.CylinderGeometry(0.68, 0.84, 1, 10);
       pillarGeo.translate(0, 0.5, 0);
+      const capGeo = new THREE.BoxGeometry(1, 0.65, 1.35);
       const inst = new THREE.InstancedMesh(pillarGeo, this.bridgeRailMaterial, pillarPositions.length);
+      const capInst = new THREE.InstancedMesh(capGeo, this.bridgeRailMaterial, pillarPositions.length);
       inst.castShadow = true;
       inst.receiveShadow = true;
+      capInst.castShadow = true;
+      capInst.receiveShadow = true;
       const dummy = new THREE.Object3D();
       pillarPositions.forEach((p, idx) => {
         dummy.position.set(p.x, 0, p.z);
+        dummy.rotation.set(0, 0, 0);
         dummy.scale.set(1, p.height, 1);
         dummy.updateMatrix();
         inst.setMatrixAt(idx, dummy.matrix);
+
+        dummy.position.set(p.x, p.height - 0.12, p.z);
+        dummy.rotation.set(0, p.yaw, 0);
+        dummy.scale.set(p.spanW, 1, 1);
+        dummy.updateMatrix();
+        capInst.setMatrixAt(idx, dummy.matrix);
+
         bodies.push(this.physics.addStaticBox(p.x, p.height * 0.5, p.z, 0.72, p.height * 0.5, 0.72));
       });
-      parent.add(inst);
+      parent.add(inst, capInst);
+    }
+
+    // Build divided medians, signals, crosswalks, signs, park/water fences, underpasses, airport & railway infra
+    const infraLamps: InfraLampPlacement[] = [];
+    this.infraBuilder.buildRoadInfrastructure(
+      chunk,
+      roads,
+      clearance,
+      intersectionCounts,
+      parent,
+      minorGroup,
+      detailGroup,
+      bodies,
+      infraLamps
+    );
+    for (const il of infraLamps) {
+      lampPlacements.push({ pos: il.pos, yaw: il.yaw });
     }
 
     if (avenueTreePositions.length > 0) {
@@ -1224,6 +1314,7 @@ export class CityBuilder {
     if (parkedPlacements.length > 0) {
       this.buildParkedVehicles(parkedPlacements, detailGroup);
     }
+    return clearance;
   }
 
   private buildRoadsideStalls(
@@ -1314,6 +1405,7 @@ export class CityBuilder {
 
   private buildBuildings(
     buildings: BuildingData[],
+    clearance: RoadClearance,
     parent: THREE.Group,
     farParent: THREE.Group,
     detailGroup: THREE.Group,
@@ -1326,8 +1418,9 @@ export class CityBuilder {
     const mumties: { x: number; y: number; z: number; rotY: number }[] = [];
     const balconies: { x: number; y: number; z: number; sx: number; rotY: number }[] = [];
     const awnings: { x: number; y: number; z: number; sx: number; rotY: number; idx: number }[] = [];
-    const compoundWalls: { x: number; y: number; z: number; sx: number; sz: number; rotY: number }[] = [];
+    const compoundWalls: { x: number; y: number; z: number; sx: number; sz: number; rotY: number; collidable: boolean }[] = [];
     const compoundGates: { x: number; y: number; z: number; rotY: number }[] = [];
+    const parkingStripes: { x: number; z: number; rotY: number }[] = [];
     const farPalette = [
       0xc9c2b6, 0xd8cfc0, 0xbfb6a8, 0xd9c7ad, 0xc7b299, 0xe0d6c8, 0xb7c0cc, 0xcbb7a6,
       0xd2cbc0, 0xbcc4c9,
@@ -1461,36 +1554,77 @@ export class CityBuilder {
           });
         }
 
-        // Compound boundary walls & iron entrance gates around residential houses & civic compounds
-        if ((paletteIdx === 3 || paletteIdx === 6 || paletteIdx === 7) && obb.hx < 14 && obb.hz < 14 && bid % 3 !== 2) {
-          const wallOut = obb.hz + 1.6;
-          const wallW = obb.hx * 2 + 2.4;
-          const halfWing = Math.max(1.2, (wallW - 2.6) * 0.5);
+        // Compound boundary walls, stone pillars & open iron entrance gates (skipping any wall segment touching a road)
+        const isResCompound = (paletteIdx === 3 || paletteIdx === 6 || paletteIdx === 7) && obb.hx < 14 && obb.hz < 14 && bid % 3 !== 2;
+        const isCivicCompound = (paletteIdx === 1 || paletteIdx === 4 || paletteIdx === 8) && obb.hx < 26 && obb.hz < 26 && bid % 4 === 0;
+        if (isResCompound || isCivicCompound) {
+          const margin = isCivicCompound ? 2.4 : 1.7;
+          const wallOutZ = obb.hz + margin;
+          const wallOutX = obb.hx + margin;
+          const wallW = obb.hx * 2 + margin * 2;
+          const wallD = obb.hz * 2 + margin * 2;
+          const gateGap = isCivicCompound ? 4.2 : 3.4;
+          const halfWing = Math.max(0.8, (wallW - gateGap) * 0.5);
+          const wallH = isCivicCompound ? 1.75 : 1.38;
+
+          const tryPushWall = (wx: number, wz: number, sx: number, sz: number, rotY: number) => {
+            if (sx < 0.4 || clearance.overlapsRoad(wx, wz, 1.35)) return;
+            // Also check endpoints of long walls so corners don't clip into streets
+            const c = Math.cos(rotY);
+            const s = Math.sin(rotY);
+            if (
+              clearance.overlapsRoad(wx + c * (sx * 0.45), wz - s * (sx * 0.45), 1.0) ||
+              clearance.overlapsRoad(wx - c * (sx * 0.45), wz + s * (sx * 0.45), 1.0)
+            ) {
+              return;
+            }
+            compoundWalls.push({ x: wx, y: wallH * 0.5, z: wz, sx, sz, rotY, collidable: true });
+          };
+
+          // Front compound wings leaving open gate in the middle
           for (const side of [-1, 1]) {
-            compoundWalls.push({
-              x: obb.cx + sinR * wallOut + cosR * side * (halfWing * 0.5 + 1.3),
-              y: 0.68,
-              z: obb.cz + cosR * wallOut - sinR * side * (halfWing * 0.5 + 1.3),
-              sx: halfWing,
-              sz: 0.24,
-              rotY: obb.rotY,
-            });
+            const off = halfWing * 0.5 + gateGap * 0.5;
+            tryPushWall(
+              obb.cx + sinR * wallOutZ + cosR * side * off,
+              obb.cz + cosR * wallOutZ - sinR * side * off,
+              halfWing,
+              0.26,
+              obb.rotY
+            );
           }
           // Back compound wall
-          compoundWalls.push({
-            x: obb.cx - sinR * wallOut,
-            y: 0.68,
-            z: obb.cz - cosR * wallOut,
-            sx: wallW,
-            sz: 0.24,
-            rotY: obb.rotY,
-          });
-          compoundGates.push({
-            x: obb.cx + sinR * wallOut,
-            y: 0.72,
-            z: obb.cz + cosR * wallOut,
-            rotY: obb.rotY,
-          });
+          tryPushWall(obb.cx - sinR * wallOutZ, obb.cz - cosR * wallOutZ, wallW, 0.26, obb.rotY);
+          // Side compound walls
+          for (const side of [-1, 1]) {
+            tryPushWall(
+              obb.cx + cosR * side * wallOutX,
+              obb.cz - sinR * side * wallOutX,
+              wallD,
+              0.26,
+              obb.rotY + Math.PI / 2
+            );
+          }
+
+          const gx = obb.cx + sinR * wallOutZ;
+          const gz = obb.cz + cosR * wallOutZ;
+          if (!clearance.overlapsRoad(gx, gz, 1.3)) {
+            compoundGates.push({ x: gx, y: 0.9, z: gz, rotY: obb.rotY });
+          }
+        }
+
+        // Commercial parking bays marked cleanly outside shopfront compounds
+        if ((paletteIdx === 0 || paletteIdx === 2 || paletteIdx === 5) && obb.hx > 4.5 && obb.hx < 22 && bid % 3 === 1) {
+          const pxBase = obb.cx + sinR * (obb.hz + 2.5);
+          const pzBase = obb.cz + cosR * (obb.hz + 2.5);
+          if (!clearance.overlapsRoad(pxBase, pzBase, 1.5)) {
+            for (const slot of [-1, 0, 1]) {
+              parkingStripes.push({
+                x: pxBase + cosR * (slot * 2.5),
+                z: pzBase - sinR * (slot * 2.5),
+                rotY: obb.rotY,
+              });
+            }
+          }
         }
       }
     }
@@ -1593,31 +1727,74 @@ export class CityBuilder {
     }
 
     if (compoundWalls.length > 0) {
-      const wallGeo = new THREE.BoxGeometry(1, 1.36, 1);
-      const wallMat = new THREE.MeshStandardMaterial({ color: 0xd6cfc2, roughness: 0.9 });
+      const baseWall = this.ensureStandardAttribs(new THREE.BoxGeometry(1, 1.38, 1));
+      const copingCap = this.ensureStandardAttribs(new THREE.BoxGeometry(1.04, 0.12, 1.24).translate(0, 0.72, 0));
+      const wallGeo = mergeGeometries([baseWall, copingCap], false)!;
+      const wallMat = new THREE.MeshStandardMaterial({ color: 0xc2b6a4, roughness: 0.92 });
       const inst = new THREE.InstancedMesh(wallGeo, wallMat, compoundWalls.length);
+      inst.castShadow = true;
+      inst.receiveShadow = true;
       compoundWalls.forEach((cw, idx) => {
         dummy.position.set(cw.x, cw.y, cw.z);
         dummy.rotation.set(0, cw.rotY, 0);
         dummy.scale.set(cw.sx, 1, cw.sz);
         dummy.updateMatrix();
         inst.setMatrixAt(idx, dummy.matrix);
+        if (cw.collidable) {
+          bodies.push(
+            this.physics.addStaticBox(
+              cw.x,
+              cw.y,
+              cw.z,
+              cw.sx * 0.5,
+              0.78,
+              cw.sz * 0.5,
+              cw.rotY,
+              0,
+              COLLISION_GROUPS.BUILDING
+            )
+          );
+        }
       });
       detailGroup.add(inst);
     }
 
     if (compoundGates.length > 0) {
-      const gateGeo = new THREE.BoxGeometry(2.4, 1.4, 0.14);
+      // Open gate masonry piers + swung-open wrought-iron gate leaves so vehicles/players can enter freely
+      const pL = new THREE.BoxGeometry(0.42, 1.9, 0.42).translate(-1.85, 0, 0);
+      const pR = new THREE.BoxGeometry(0.42, 1.9, 0.42).translate(1.85, 0, 0);
+      const leafL = new THREE.BoxGeometry(0.08, 1.45, 1.35).translate(-1.68, -0.1, 0.75);
+      const leafR = new THREE.BoxGeometry(0.08, 1.45, 1.35).translate(1.68, -0.1, 0.75);
+      const pierGeo = mergeGeometries([this.ensureStandardAttribs(pL), this.ensureStandardAttribs(pR)], false)!;
+      const ironGeo = mergeGeometries([this.ensureStandardAttribs(leafL), this.ensureStandardAttribs(leafR)], false)!;
+      const pierMat = new THREE.MeshStandardMaterial({ color: 0xe2dcd0, roughness: 0.85 });
       const gateMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.65, roughness: 0.4 });
-      const inst = new THREE.InstancedMesh(gateGeo, gateMat, compoundGates.length);
+      const pierInst = new THREE.InstancedMesh(pierGeo, pierMat, compoundGates.length);
+      const ironInst = new THREE.InstancedMesh(ironGeo, gateMat, compoundGates.length);
       compoundGates.forEach((g, idx) => {
         dummy.position.set(g.x, g.y, g.z);
         dummy.rotation.set(0, g.rotY, 0);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
-        inst.setMatrixAt(idx, dummy.matrix);
+        pierInst.setMatrixAt(idx, dummy.matrix);
+        ironInst.setMatrixAt(idx, dummy.matrix);
       });
-      detailGroup.add(inst);
+      detailGroup.add(pierInst, ironInst);
+    }
+
+    if (parkingStripes.length > 0) {
+      const bayGeo = new THREE.PlaneGeometry(0.14, 4.2);
+      bayGeo.rotateX(-Math.PI / 2);
+      const bayMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.75 });
+      const bayInst = new THREE.InstancedMesh(bayGeo, bayMat, parkingStripes.length);
+      parkingStripes.forEach((ps, idx) => {
+        dummy.position.set(ps.x, 0.035, ps.z);
+        dummy.rotation.set(0, ps.rotY, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        bayInst.setMatrixAt(idx, dummy.matrix);
+      });
+      detailGroup.add(bayInst);
     }
 
     if (roofProps.length > 0) {

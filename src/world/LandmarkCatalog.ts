@@ -4,6 +4,7 @@ export type LandmarkCategory =
   | 'corridor'
   | 'mall'
   | 'station'
+  | 'airport'
   | 'museum'
   | 'school'
   | 'temple';
@@ -254,6 +255,23 @@ export const RAJKOT_LANDMARKS: RajkotLandmarkDef[] = [
       'Major western roundabout interchange uniting Raiya Road and 150 Feet Ring Road with central civic fountain monument.',
     sourceNote: 'OSM Raiya Telephone Exchange Circle roundabout (-2285, 198) in c_-3_0.',
   },
+  {
+    id: 'rajkot-old-airport',
+    name: 'Rajkot Old Airport (Civil Aerodrome)',
+    gujaratiName: 'રાજકોટ જૂનું એરપોર્ટ',
+    category: 'airport',
+    x: -1006,
+    z: -1419,
+    lat: 22.3088,
+    lon: 70.7822,
+    chunkKey: 'c_-2_-2',
+    inStarterArea: false,
+    discoverRadius: 110,
+    replacedBuildingIds: [891069910],
+    description:
+      'Historic Rajkot Civil Aerodrome terminal & single-runway airside apron bordering Jamnagar Road / Airport Road (distinct from Rajkot International Airport at Hirasar 20 km east).',
+    sourceNote: 'OSM terminal footprint 891069910 (-1006, -1419) & zero-building aerodrome clearing across c_-2_-2 / c_-1_-2; runway markings & ATC tower procedurally reconstructed.',
+  },
 ];
 
 /**
@@ -261,6 +279,16 @@ export const RAJKOT_LANDMARKS: RajkotLandmarkDef[] = [
  * Documented transparently for future map expansion rather than faking coordinates inside bounds.
  */
 export const OUT_OF_BOUNDS_LANDMARKS: OutOfBoundsLandmarkDef[] = [
+  {
+    id: 'rajkot-intl-airport',
+    name: 'Rajkot International Airport (Hirasar)',
+    gujaratiName: 'રાજકોટ આંતરરાષ્ટ્રીય હવાઈમથક (હિરાસર)',
+    lat: 22.3090,
+    lon: 70.9900,
+    x: 20393,
+    z: -1447,
+    reason: 'Located at X = +20,393 m (~20.4 km ENE near Hirasar along NH-27); outside the 10×10 km city grid and reserved for regional expansion.',
+  },
   {
     id: 'atal-sarovar',
     name: 'Atal Sarovar (Smart City)',

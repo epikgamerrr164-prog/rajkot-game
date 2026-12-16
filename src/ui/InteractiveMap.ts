@@ -581,6 +581,7 @@ export class InteractiveMap {
         school: 'S',
         temple: 'T',
         station: 'R',
+        airport: '✈',
         mall: 'C',
         junction: 'J',
         corridor: 'A',

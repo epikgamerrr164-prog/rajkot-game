@@ -4,6 +4,7 @@ import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js
 import type { MapLoader, RoadNode } from '../world/MapLoader';
 import type { CityShop } from '../world/ShopSystem';
 import type { SoundEngine } from '../audio/SoundEngine';
+import { isRestrictedAirsideOrRailZone } from '../world/InfrastructureBuilder';
 
 export type NpcRole = 'commuter' | 'shopper' | 'walker' | 'bus_waiter' | 'shopkeeper' | 'vendor' | 'worker';
 export type NpcAnimState = 'idle' | 'idleFolded' | 'walk' | 'jog' | 'sit' | 'talk' | 'wave' | 'work';
@@ -908,6 +909,13 @@ export class PedestrianManager {
         }
       }
 
+      // Keep NPCs out of restricted airside runway & active rail track corridors
+      if (isRestrictedAirsideOrRailZone(npc.x, npc.z)) {
+        if (npc.z <= -1480 && npc.z >= -1955 && npc.x >= -1455 && npc.x <= -740) {
+          npc.z = -1476;
+        }
+      }
+
       // Building AABB containment avoidance + peer spacing (for nearby NPCs only)
       if (distPlayer < 95) {
         npc.buildingCacheTimer -= dt;
@@ -916,8 +924,9 @@ export class PedestrianManager {
           npc.cachedBuildings = this.mapLoader.getBuildingsInBounds(npc.x - 14, npc.x + 14, npc.z - 14, npc.z + 14);
         }
         for (const [cx, cz, hx, hz] of npc.cachedBuildings) {
-          const px = hx + 0.65;
-          const pz = hz + 0.65;
+          const pad = hx < 14 && hz < 14 ? 1.55 : 0.72;
+          const px = hx + pad;
+          const pz = hz + pad;
           const dxB = npc.x - cx;
           const dzB = npc.z - cz;
           if (Math.abs(dxB) < px && Math.abs(dzB) < pz) {
@@ -1038,11 +1047,17 @@ export class PedestrianManager {
   private advanceNode(agent: NpcAgent): void {
     agent.progress = 0;
     const current = agent.toNode;
-    const candidates = current.edges.filter((e) => e.to !== agent.prevKey);
-    const pool = candidates.length > 0 ? candidates : current.edges;
+    const graph = this.mapLoader.getGraph();
+    const safeEdges = current.edges.filter((e) => {
+      const n = graph.get(e.to);
+      return n ? !isRestrictedAirsideOrRailZone(n.x, n.z) : false;
+    });
+    const base = safeEdges.length > 0 ? safeEdges : current.edges;
+    const candidates = base.filter((e) => e.to !== agent.prevKey);
+    const pool = candidates.length > 0 ? candidates : base;
     if (pool.length === 0) return;
     const chosen = pool[Math.floor(Math.random() * pool.length)];
-    const nextNode = this.mapLoader.getGraph().get(chosen.to);
+    const nextNode = graph.get(chosen.to);
     if (!nextNode) return;
     agent.prevKey = agent.fromNode.key;
     agent.fromNode = current;
@@ -1052,6 +1067,10 @@ export class PedestrianManager {
 
   private pickRandomNode(): RoadNode | null {
     if (this.nodesList.length === 0) return null;
+    for (let i = 0; i < 8; i++) {
+      const n = this.nodesList[Math.floor(Math.random() * this.nodesList.length)];
+      if (!isRestrictedAirsideOrRailZone(n.x, n.z)) return n;
+    }
     return this.nodesList[Math.floor(Math.random() * this.nodesList.length)];
   }
 
@@ -1062,6 +1081,7 @@ export class PedestrianManager {
     let count = 0;
     let chosen: RoadNode | null = null;
     for (const n of candidates) {
+      if (isRestrictedAirsideOrRailZone(n.x, n.z)) continue;
       const dSq = (n.x - x) * (n.x - x) + (n.z - z) * (n.z - z);
       if (dSq < minSq) continue;
       count++;

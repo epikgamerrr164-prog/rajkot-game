@@ -75,4 +75,28 @@ export class RoadClearance {
     }
     return visible;
   }
+
+  /** Returns true if point (x, z) is within `margin` meters of any non-bridge roadway carriageway edge. */
+  public overlapsRoad(x: number, z: number, margin = 1.6): boolean {
+    const cx = Math.floor(x / CELL);
+    const cz = Math.floor(z / CELL);
+    for (let ix = cx - 1; ix <= cx + 1; ix++) {
+      for (let iz = cz - 1; iz <= cz + 1; iz++) {
+        const segs = this.cells.get(`${ix},${iz}`);
+        if (!segs) continue;
+        for (const s of segs) {
+          const dx = s.b[0] - s.a[0];
+          const dz = s.b[1] - s.a[1];
+          const l2 = dx * dx + dz * dz;
+          if (l2 < 1e-4) continue;
+          const t = Math.max(0, Math.min(1, ((x - s.a[0]) * dx + (z - s.a[1]) * dz) / l2));
+          const px = s.a[0] + dx * t;
+          const pz = s.a[1] + dz * t;
+          const d = Math.hypot(x - px, z - pz);
+          if (d < s.width * 0.5 + margin) return true;
+        }
+      }
+    }
+    return false;
+  }
 }

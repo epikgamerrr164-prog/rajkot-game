@@ -298,6 +298,8 @@ export class LandmarkBuilder {
       this.buildCrystalMall(chunk, buildingsGroup, farGroup, bodies);
     } else if (key === 'c_-3_0') {
       this.buildRaiyaCircle(buildingsGroup, farGroup, bodies);
+    } else if (key === 'c_-2_-2') {
+      this.buildOldAirportTerminal(chunk, buildingsGroup, farGroup, bodies);
     }
   }
 
@@ -698,7 +700,11 @@ export class LandmarkBuilder {
     st.rotation.y = box.angle;
     const batch = new PartBatcher();
 
-    batch.add(new THREE.BoxGeometry(spanX, 0.9, spanZ), this.creamStoneMat, 0, 0.45, 0);
+    // Platform 1 (west headhouse concourse island) & Platform 2 (east island canopy platform), leaving open track bays
+    const p1W = Math.max(12, spanX * 0.54);
+    const p1X = -(spanX * 0.5) + p1W * 0.5;
+    batch.add(new THREE.BoxGeometry(p1W, 0.9, spanZ), this.creamStoneMat, p1X, 0.45, 0);
+    batch.add(new THREE.BoxGeometry(5.2, 0.9, spanZ * 0.92), this.creamStoneMat, 14, 0.45, 0);
 
     const hx = -(spanX * 0.5 - 6);
     batch.add(new THREE.BoxGeometry(11, 9.2, 52), this.creamStoneMat, hx, 4.6, 0);
@@ -717,17 +723,11 @@ export class LandmarkBuilder {
     const canopyMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.52, metalness: 0.45 });
     const postGeo = new THREE.CylinderGeometry(0.2, 0.24, 6.0, 8);
     const canopyGeo = new THREE.CylinderGeometry(5.2, 5.2, spanZ * 0.88, 12, 1, false, -Math.PI * 0.5, Math.PI);
-    for (const laneX of [2, 14]) {
+    for (const laneX of [p1X + p1W * 0.5 - 2.6, 14]) {
       batch.add(canopyGeo, canopyMat, laneX, 6.2, 0, 0, Math.PI / 2, 0, 1, 1, 0.38);
       for (let pz = -spanZ * 0.4; pz <= spanZ * 0.4; pz += 22) {
         batch.add(postGeo, this.darkSteelMat, laneX, 3.0, pz);
       }
-    }
-
-    const railGeo = new THREE.BoxGeometry(0.18, 0.16, spanZ + 40);
-    for (const trackX of [8, 20]) {
-      batch.add(railGeo, this.darkSteelMat, trackX - 0.84, 0.12, 0);
-      batch.add(railGeo, this.darkSteelMat, trackX + 0.84, 0.12, 0);
     }
     batch.flushInto(st);
 
@@ -895,5 +895,55 @@ export class LandmarkBuilder {
     farGroup.add(farCol);
 
     bodies.push(this.physics.addStaticBox(cx, 2.2, cz, 5.8, 2.2, 5.8));
+  }
+
+  // ==================== 9. RAJKOT OLD AIRPORT TERMINAL (OSM 891069910) ====================
+  private buildOldAirportTerminal(
+    chunk: OsmChunk,
+    buildingsGroup: THREE.Group,
+    farGroup: THREE.Group,
+    bodies: CANNON.Body[]
+  ): void {
+    const b = this.findBuilding(chunk, 891069910);
+    const box = b
+      ? this.getRingAngle(b.ring)
+      : { cx: -1006, cz: -1419, lenX: 72, lenZ: 22, angle: 0.72 };
+
+    const g = new THREE.Group();
+    g.position.set(box.cx, 0, box.cz);
+    g.rotation.y = box.angle;
+    const w = Math.min(76, Math.max(46, box.lenX));
+    const d = Math.min(26, Math.max(16, box.lenZ));
+
+    const batch = new PartBatcher();
+    // Main terminal plinth + modern concourse facade
+    batch.add(new THREE.BoxGeometry(w + 4, 0.55, d + 4), this.creamStoneMat, 0, 0.275, 0);
+    batch.add(new THREE.BoxGeometry(w, 8.6, d), this.creamStoneMat, 0, 4.5, 0);
+    batch.add(new THREE.BoxGeometry(w * 0.86, 6.8, d + 0.5), this.glassMat, 0, 4.4, 0);
+    batch.add(new THREE.BoxGeometry(w + 2.4, 0.9, d + 2.4), this.acpCladMat, 0, 9.1, 0);
+    // Mullions & departure canopy over Airport Road forecourt (+Z / landside)
+    for (let mx = -w * 0.4; mx <= w * 0.4; mx += 6.2) {
+      batch.add(new THREE.BoxGeometry(0.32, 7.6, d + 0.8), this.darkSteelMat, mx, 4.4, 0);
+    }
+    batch.add(new THREE.BoxGeometry(w * 0.68, 0.55, 6.0), this.darkSteelMat, 0, 4.8, d * 0.5 + 3.0);
+    for (const px of [-w * 0.28, -w * 0.09, w * 0.09, w * 0.28]) {
+      batch.add(new THREE.CylinderGeometry(0.18, 0.2, 4.6, 8), this.darkSteelMat, px, 2.3, d * 0.5 + 5.2);
+    }
+    batch.flushInto(g);
+
+    const signLand = this.createSignBoard(18, 2.6, 'RAJKOT OLD AIRPORT', 'રાજકોટ જૂનું એરપોર્ટ · ટર્મિનલ', true, '#f59e0b', 0.36);
+    signLand.position.set(0, 10.6, d * 0.48);
+    const signAir = this.createSignBoard(18, 2.6, 'RAJKOT AERODROME · 05/23', 'રાજકોટ સિવિલ એરોડ્રોમ', false, '#f59e0b', 0.36);
+    signAir.rotation.y = Math.PI;
+    signAir.position.set(0, 10.6, -d * 0.48);
+    g.add(signLand, signAir);
+    buildingsGroup.add(g);
+
+    const farTerm = new THREE.Mesh(new THREE.BoxGeometry(w, 9.2, d), this.creamStoneMat);
+    farTerm.position.set(box.cx, 4.6, box.cz);
+    farTerm.rotation.y = box.angle;
+    farGroup.add(farTerm);
+
+    bodies.push(this.physics.addStaticBox(box.cx, 4.6, box.cz, w * 0.5, 4.6, d * 0.5, box.angle));
   }
 }

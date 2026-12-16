@@ -7,6 +7,7 @@ import { COLLISION_GROUPS } from '../physics/PhysicsWorld';
 import type { SoundEngine } from '../audio/SoundEngine';
 import type { VehicleAssets, VehicleAssetInstance } from '../vehicles/VehicleAssets';
 import type { BusStopPoint, VehicleObstacle } from './PedestrianManager';
+import { isRestrictedAirsideOrRailZone } from '../world/InfrastructureBuilder';
 
 type TrafficKind = 'auto' | 'car' | 'bus';
 
@@ -944,12 +945,18 @@ export class TrafficSystem {
   }): void {
     agent.progress = 0;
     const current = agent.toNode;
-    const candidates = current.edges.filter((e) => e.to !== agent.prevKey);
-    const pool = candidates.length > 0 ? candidates : current.edges;
+    const graph = this.mapLoader.getGraph();
+    const safeEdges = current.edges.filter((e) => {
+      const n = graph.get(e.to);
+      return n ? !isRestrictedAirsideOrRailZone(n.x, n.z) : false;
+    });
+    const base = safeEdges.length > 0 ? safeEdges : current.edges;
+    const candidates = base.filter((e) => e.to !== agent.prevKey);
+    const pool = candidates.length > 0 ? candidates : base;
     if (pool.length === 0) return;
 
     const chosen = pool[Math.floor(Math.random() * pool.length)];
-    const nextNode = this.mapLoader.getGraph().get(chosen.to);
+    const nextNode = graph.get(chosen.to);
     if (!nextNode) return;
 
     if ('segWidth' in agent) agent.segWidth = chosen.width;
@@ -971,6 +978,10 @@ export class TrafficSystem {
 
   private pickRandomNode(): RoadNode | null {
     if (this.nodesList.length === 0) return null;
+    for (let i = 0; i < 8; i++) {
+      const n = this.nodesList[Math.floor(Math.random() * this.nodesList.length)];
+      if (!isRestrictedAirsideOrRailZone(n.x, n.z)) return n;
+    }
     return this.nodesList[Math.floor(Math.random() * this.nodesList.length)];
   }
 
@@ -981,6 +992,7 @@ export class TrafficSystem {
     let count = 0;
     let chosen: RoadNode | null = null;
     for (const n of candidates) {
+      if (isRestrictedAirsideOrRailZone(n.x, n.z)) continue;
       const dSq = (n.x - x) * (n.x - x) + (n.z - z) * (n.z - z);
       if (dSq < minSq) continue;
       count++;
