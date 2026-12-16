@@ -3,6 +3,7 @@ import type { PoiData, RoadData } from '../types/world';
 import type { DrivableVehicle } from '../vehicles/VehicleManager';
 import type { NavTarget } from './MinimapAndNav';
 import { RAJKOT_LANDMARKS, type LandmarkCategory } from '../world/LandmarkCatalog';
+import { GANDHIGRAM_HOME } from '../world/GandhigramHome';
 
 /** Road styling shared by the full-screen GPS map and the HUD minimap. */
 export function getRoadMapStyle(road: RoadData, scale: number, minWidth: number): {
@@ -179,6 +180,17 @@ export class InteractiveMap {
     const hitRadiusWorld = 18 / this.zoom;
     let best: PoiData | null = null;
     let bestD = hitRadiusWorld;
+    const homeDist = Math.hypot(GANDHIGRAM_HOME.x - wx, GANDHIGRAM_HOME.z - wz);
+    if (homeDist < bestD) {
+      bestD = homeDist;
+      best = {
+        id: GANDHIGRAM_HOME.id,
+        name: `${GANDHIGRAM_HOME.name} (${GANDHIGRAM_HOME.gujaratiName})`,
+        category: 'home',
+        x: GANDHIGRAM_HOME.roadEntryX,
+        z: GANDHIGRAM_HOME.roadEntryZ,
+      };
+    }
     for (const lm of RAJKOT_LANDMARKS) {
       const d = Math.hypot(lm.x - wx, lm.z - wz);
       if (d < bestD) {
@@ -681,6 +693,43 @@ export class InteractiveMap {
       }
     }
 
+    // 5d. Permanent Gandhigram Player Home Marker (recognizable house vector badge)
+    {
+      const hx = toScreenX(GANDHIGRAM_HOME.x);
+      const hy = toScreenY(GANDHIGRAM_HOME.z);
+      if (hx >= -40 && hx <= w + 40 && hy >= -40 && hy <= h + 40) {
+        const isHovered = this.hoveredPoi?.id === GANDHIGRAM_HOME.id;
+        ctx.save();
+        ctx.translate(hx, hy);
+        ctx.beginPath();
+        ctx.arc(0, 0, isHovered ? 13 : 11, 0, Math.PI * 2);
+        ctx.fillStyle = '#0d261f';
+        ctx.fill();
+        ctx.strokeStyle = isHovered ? '#ffffff' : '#66a88c';
+        ctx.lineWidth = isHovered ? 2.6 : 2.0;
+        ctx.stroke();
+
+        ctx.fillStyle = '#a7f3d0';
+        ctx.beginPath();
+        ctx.moveTo(0, -6.2);
+        ctx.lineTo(6.2, 0.2);
+        ctx.lineTo(4.0, 0.2);
+        ctx.lineTo(4.0, 5.5);
+        ctx.lineTo(-4.0, 5.5);
+        ctx.lineTo(-4.0, 0.2);
+        ctx.lineTo(-6.2, 0.2);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#a7f3d0';
+        ctx.font = 'bold 12px "Segoe UI", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('Player Home (Gandhigram)', 14, 0);
+        ctx.restore();
+      }
+    }
+
     // 6. Active GPS Route
     if (this.activeDest && this.route.length >= 2) {
       ctx.strokeStyle = 'rgba(13, 19, 22, 0.9)';
@@ -702,6 +751,8 @@ export class InteractiveMap {
     if (this.activeDest) {
       const dx = toScreenX(this.activeDest.x);
       const dy = toScreenY(this.activeDest.z);
+      const nearHome =
+        Math.hypot(this.activeDest.x - GANDHIGRAM_HOME.x, this.activeDest.z - GANDHIGRAM_HOME.z) < 28;
       ctx.fillStyle = '#f59e0b';
       ctx.beginPath();
       ctx.arc(dx, dy, 7, 0, Math.PI * 2);
@@ -709,9 +760,11 @@ export class InteractiveMap {
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 2;
       ctx.stroke();
-      ctx.fillStyle = '#f1bd72';
-      ctx.font = 'bold 12px "Segoe UI", sans-serif';
-      ctx.fillText(`★ ${this.activeDest.name}`, dx + 10, dy + 4);
+      if (!nearHome) {
+        ctx.fillStyle = '#f1bd72';
+        ctx.font = 'bold 12px "Segoe UI", sans-serif';
+        ctx.fillText(`★ ${this.activeDest.name}`, dx + 10, dy + 4);
+      }
     }
 
     // 8. Parked Vehicles

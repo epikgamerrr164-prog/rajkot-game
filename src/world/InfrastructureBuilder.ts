@@ -330,6 +330,12 @@ const TAXIWAY_ZONE_LINES: readonly (readonly Pt[])[] = VERIFIED_AEROWAY.filter(
 ).map((w) => w.pts);
 const PLATFORM_POLYS: readonly (readonly Pt[])[] = VERIFIED_PLATFORMS.map((p) => p.pts);
 
+const EXTERNAL_EXCLUSION_ZONES: ((x: number, z: number) => boolean)[] = [];
+
+export function registerRestrictedCompoundZone(fn: (x: number, z: number) => boolean): void {
+  EXTERNAL_EXCLUSION_ZONES.push(fn);
+}
+
 /**
  * Spatial exclusion zones for AI traffic and pedestrian spawns/routing, derived from the
  * verified OSM aeroway / railway geometry (not a guessed rectangular box):
@@ -337,6 +343,9 @@ const PLATFORM_POLYS: readonly (readonly Pt[])[] = VERIFIED_PLATFORMS.map((p) =>
  * - Rajkot Junction railway: active broad-gauge trackbeds and mapped platforms
  */
 export function isRestrictedAirsideOrRailZone(x: number, z: number): boolean {
+  for (const fn of EXTERNAL_EXCLUSION_ZONES) {
+    if (fn(x, z)) return true;
+  }
   if (x > AIRPORT_ZONE_BOUNDS.x0 && x < AIRPORT_ZONE_BOUNDS.x1 && z > AIRPORT_ZONE_BOUNDS.z0 && z < AIRPORT_ZONE_BOUNDS.z1) {
     if (distToPolyline(x, z, RUNWAY.pts) < RUNWAY.widthM * 0.5 + 1.5) return true;
     for (const poly of AIRSIDE_ZONE_POLYS) {

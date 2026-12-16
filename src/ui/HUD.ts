@@ -6,6 +6,7 @@ import {
   RAJKOT_LANDMARKS,
   type RajkotLandmarkDef,
 } from '../world/LandmarkCatalog';
+import { GANDHIGRAM_HOME } from '../world/GandhigramHome';
 import type { CityShop, ShopItem } from '../world/ShopSystem';
 import type { VehicleTelemetry } from '../vehicles/VehicleManager';
 import type { MapLayerFilters } from './InteractiveMap';
@@ -67,6 +68,9 @@ export interface HUDCallbacks {
   onMapFiltersChanged: (filters: MapLayerFilters) => void;
   onMapZoom: (factor: number) => void;
   onMapCenterPlayer: () => void;
+  onNavigateHome?: () => void;
+  onFastTravelHome?: () => void;
+  onRecoverVehicles?: () => void;
 
   onStartMission: (id: string) => void;
   onCancelMission: () => void;
@@ -419,6 +423,9 @@ export class HUD {
             <input id="map-search" class="ui-input" placeholder="Search Rajkot street or landmark..." style="width:240px;" />
             <select id="map-poi-select" class="ui-select" style="max-width:240px;"></select>
             <button id="btn-map-center" class="ui-btn">Center Player</button>
+            <button id="btn-map-nav-home" class="ui-btn amber">Navigate Home</button>
+            <button id="btn-map-tp-home" class="ui-btn">Fast Travel Home</button>
+            <button id="btn-map-recover-veh" class="ui-btn">Recover Vehicles</button>
             <button id="btn-map-clear-wp" class="ui-btn">Clear Waypoint</button>
             <button id="btn-map-zoom-in" class="ui-btn">+</button>
             <button id="btn-map-zoom-out" class="ui-btn">−</button>
@@ -687,12 +694,19 @@ export class HUD {
     this.q('#btn-map-close').addEventListener('click', () => this.closeSubModal());
     this.q('#btn-map-expand').addEventListener('click', () => this.cb.onExpandMap());
     this.q('#btn-map-center').addEventListener('click', () => this.cb.onMapCenterPlayer());
+    this.q('#btn-map-nav-home').addEventListener('click', () => this.cb.onNavigateHome?.());
+    this.q('#btn-map-tp-home').addEventListener('click', () => this.cb.onFastTravelHome?.());
+    this.q('#btn-map-recover-veh').addEventListener('click', () => this.cb.onRecoverVehicles?.());
     this.q('#btn-map-clear-wp').addEventListener('click', () => this.cb.onClearWaypoint());
     this.q('#btn-map-zoom-in').addEventListener('click', () => this.cb.onMapZoom(1.3));
     this.q('#btn-map-zoom-out').addEventListener('click', () => this.cb.onMapZoom(1 / 1.3));
     this.mapSearchInput.addEventListener('input', () => this.filterPoiDropdown());
     this.mapSelect.addEventListener('change', () => {
       const id = this.mapSelect.value;
+      if (id === GANDHIGRAM_HOME.id) {
+        this.cb.onNavigateHome?.();
+        return;
+      }
       const lm = RAJKOT_LANDMARKS.find((l) => l.id === id);
       if (lm) {
         this.cb.onFocusLandmark({ id: lm.id, name: lm.name, category: lm.category, x: lm.x, z: lm.z });
@@ -1126,13 +1140,22 @@ export class HUD {
 
   private filterPoiDropdown(): void {
     const q = this.mapSearchInput.value.trim().toLowerCase();
-    const landmarksAsPois: PoiData[] = RAJKOT_LANDMARKS.map((l) => ({
-      id: l.id,
-      name: `★ ${l.name}`,
-      category: l.category,
-      x: l.x,
-      z: l.z,
-    }));
+    const landmarksAsPois: PoiData[] = [
+      {
+        id: GANDHIGRAM_HOME.id,
+        name: `🏠 ${GANDHIGRAM_HOME.name} (Gandhigram)`,
+        category: 'home',
+        x: GANDHIGRAM_HOME.roadEntryX,
+        z: GANDHIGRAM_HOME.roadEntryZ,
+      },
+      ...RAJKOT_LANDMARKS.map((l) => ({
+        id: l.id,
+        name: `★ ${l.name}`,
+        category: l.category,
+        x: l.x,
+        z: l.z,
+      })),
+    ];
     const combined = [...landmarksAsPois, ...this.pois];
     const list = combined.filter((p) => !q || p.name.toLowerCase().includes(q));
     this.mapSelect.innerHTML = '<option value="">Jump to Landmark...</option>';
@@ -1151,6 +1174,29 @@ export class HUD {
     const q = this.mapSearchInput.value.trim().toLowerCase();
     const el = this.mapLandmarkList;
     el.innerHTML = '';
+
+    if (
+      !q ||
+      'home'.includes(q) ||
+      'gandhigram'.includes(q) ||
+      'shanti nivas'.includes(q)
+    ) {
+      const homeCard = document.createElement('button');
+      homeCard.className = 'landmark-card discovered';
+      homeCard.style.borderColor = 'rgba(102, 168, 140, 0.7)';
+      homeCard.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+          <strong style="font-size:12px;color:#a7f3d0;">🏠 ${GANDHIGRAM_HOME.name}</strong>
+          <span style="font-size:10px;font-weight:700;color:#66a88c;">GPS Home →</span>
+        </div>
+        <div style="font-size:11px;color:var(--amber);margin-top:2px;">${GANDHIGRAM_HOME.gujaratiName}</div>
+        <div style="font-size:11px;color:var(--text-muted);margin-top:4px;line-height:1.35;">Your permanent two-storey Gujarati bungalow & personal garage in Gandhigram.</div>
+      `;
+      homeCard.addEventListener('click', () => {
+        this.cb.onNavigateHome?.();
+      });
+      el.appendChild(homeCard);
+    }
 
     for (const lm of RAJKOT_LANDMARKS) {
       if (

@@ -5,6 +5,23 @@ export type SaveSlotId = 'autosave' | 'slot1' | 'slot2' | 'slot3';
 
 export const SAVE_SLOT_IDS: SaveSlotId[] = ['autosave', 'slot1', 'slot2', 'slot3'];
 
+export interface SavedVehiclePose {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  fuel?: number;
+}
+
+export interface SavedHomeState {
+  lightsOn: boolean;
+  mainDoorOpen: boolean;
+  balconyDoorOpen: boolean;
+  gateOpen: boolean;
+  tvOn: boolean;
+  pcOn?: boolean;
+}
+
 export interface RajkotSaveData {
   version: number;
   slotId?: SaveSlotId;
@@ -16,6 +33,8 @@ export interface RajkotSaveData {
   vehicleId: string | null;
   vehiclePos?: { x: number; y: number; z: number; yaw: number } | null;
   vehicleFuel?: number;
+  parkedVehicles?: Record<string, SavedVehiclePose>;
+  homeState?: SavedHomeState;
   timeHours: number;
   weather: WeatherType;
   rupees: number;

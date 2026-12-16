@@ -3,6 +3,7 @@ import type { MapLoader } from '../world/MapLoader';
 import type { RoadData } from '../types/world';
 import type { DrivableVehicle } from '../vehicles/VehicleManager';
 import { getRoadMapStyle } from './InteractiveMap';
+import { GANDHIGRAM_HOME } from '../world/GandhigramHome';
 
 export interface NavTarget {
   name: string;
@@ -251,6 +252,43 @@ export class MinimapAndNav {
       ctx.beginPath();
       ctx.arc(vx, vz, 3.2, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    // 5b. Permanent Gandhigram Home House Icon (always shown on minimap or clamped to rim)
+    {
+      const hx = (GANDHIGRAM_HOME.x - px) * scale;
+      const hz = (GANDHIGRAM_HOME.z - pz) * scale;
+      const dist = Math.hypot(hx, hz);
+      const drawR = Math.min(radius - 10, dist);
+      const ang = Math.atan2(hz, hx);
+      const dx = dist > 0.01 ? Math.cos(ang) * drawR : 0;
+      const dz = dist > 0.01 ? Math.sin(ang) * drawR : 0;
+
+      ctx.save();
+      ctx.translate(dx, dz);
+      // Counter-rotate icon upright relative to screen north if needed, or keep subtle upright home badge
+      ctx.rotate(-headingRad);
+      ctx.fillStyle = '#0f241f';
+      ctx.strokeStyle = '#66a88c';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, 7.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // House roof + body glyph
+      ctx.fillStyle = '#a7f3d0';
+      ctx.beginPath();
+      ctx.moveTo(0, -4.4);
+      ctx.lineTo(4.4, 0);
+      ctx.lineTo(2.8, 0);
+      ctx.lineTo(2.8, 3.8);
+      ctx.lineTo(-2.8, 3.8);
+      ctx.lineTo(-2.8, 0);
+      ctx.lineTo(-4.4, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
     }
 
     // 6. Mission / GPS Target Marker (clamped to circular minimap rim)

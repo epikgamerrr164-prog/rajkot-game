@@ -40,6 +40,13 @@ import {
 } from './state/GameSettings';
 import { PostProcessingPipeline } from './graphics/PostProcessingPipeline';
 import { DevMapTools } from './dev/DevMapTools';
+import {
+  GANDHIGRAM_HOME,
+  GandhigramHome,
+  type HomeInteractionKind,
+  type HomeInteractionPrompt,
+} from './world/GandhigramHome';
+import { registerRestrictedCompoundZone } from './world/InfrastructureBuilder';
 
 async function initGame(): Promise<void> {
   const app = document.getElementById('app')!;
@@ -99,6 +106,8 @@ async function initGame(): Promise<void> {
   const mapLoader = new MapLoader();
   const cityBuilder = new CityBuilder(scene, physics);
   await cityBuilder.loadGeographicTerrain();
+  const playerHome = new GandhigramHome(scene, physics);
+  registerRestrictedCompoundZone((x, z) => playerHome.isInsideCompound(x, z));
   const sound = new SoundEngine();
   const atmosphere = new AtmosphereSystem(scene, renderer, sunLight, hemiLight);
   const weather = new WeatherSystem(scene, sound);
@@ -122,6 +131,8 @@ async function initGame(): Promise<void> {
   let rupeeCount = 1250;
   let pendingVehicleTune = false;
   let streamerReady = false;
+  let leaveHomeObjectiveActive = false;
+  let wakeUpTimer = 0;
   const inventory = new Set<string>();
 
   function getFocusPos(): THREE.Vector3 {
@@ -320,6 +331,8 @@ async function initGame(): Promise<void> {
           }
         : null,
       vehicleFuel: av ? vehicles.getActiveFuel() : 100,
+      parkedVehicles: vehicles.getPlayerVehiclePoses(),
+      homeState: playerHome.getState(),
       timeHours: atmosphere.timeHours,
       weather: weather.current,
       rupees: rupeeCount,
@@ -357,8 +370,24 @@ async function initGame(): Promise<void> {
       setOutfit(data.outfit);
     }
     player.setVitals(data.health ?? 100, data.stamina ?? 100);
-    if (data.expanded10km && !streamer.expandedMode) {
+    playerHome.applyState(data.homeState);
+    leaveHomeObjectiveActive = false;
+    const needs10km =
+      data.expanded10km ||
+      Math.abs(data.player.x) > 950 ||
+      Math.abs(data.player.z) > 950;
+    if (needs10km) {
       await enable10kmExpansion(data.player.x, data.player.z);
+    }
+    cityBuilder.syncPhysicsProximity(data.player.x, data.player.z, true);
+    playerHome.update(0.016, new THREE.Vector3(data.player.x, data.player.y, data.player.z), atmosphere.nightFactor);
+
+    if (data.parkedVehicles) {
+      for (const [vid, pose] of Object.entries(data.parkedVehicles)) {
+        if (vid !== data.vehicleId) {
+          vehicles.repositionVehicle(vid, pose.x, pose.y, pose.z, pose.yaw, pose.fuel);
+        }
+      }
     }
     if (data.vehicleId && data.vehiclePos) {
       const restored = vehicles.enterVehicleById(
@@ -391,14 +420,113 @@ async function initGame(): Promise<void> {
 
   let resetSpawn!: () => void;
 
+  function parkPersonalVehiclesAtHome(): void {
+    const carPose = playerHome.getCarParkingPose();
+    const bikePose = playerHome.getBikeParkingPose();
+    vehicles.repositionVehicle('car-hatch', carPose.x, carPose.y, carPose.z, carPose.yaw, 100);
+    vehicles.repositionVehicle('bike-sport', bikePose.x, bikePose.y, bikePose.z, bikePose.yaw, 100);
+  }
+
+  function recoverPersonalVehicles(): void {
+    const active = vehicles.getActiveVehicle();
+    const carPose = playerHome.getCarParkingPose();
+    const bikePose = playerHome.getBikeParkingPose();
+    if (!active || active.id !== 'car-hatch') {
+      vehicles.repositionVehicle('car-hatch', carPose.x, carPose.y, carPose.z, carPose.yaw, 100);
+    }
+    if (!active || active.id !== 'bike-sport') {
+      vehicles.repositionVehicle('bike-sport', bikePose.x, bikePose.y, bikePose.z, bikePose.yaw, 100);
+    }
+    const f = getFocusPos();
+    interactiveMap?.syncState(f.x, f.z, vehicles.getVehicles(), nav?.getDestination?.() ?? null, nav?.getRoute?.() ?? []);
+    hud?.showToast('Personal car & motorcycle recovered to Gandhigram Home');
+  }
+
+  async function navigateHome(): Promise<void> {
+    const p = getFocusPos();
+    await enable10kmExpansion(GANDHIGRAM_HOME.x, GANDHIGRAM_HOME.z);
+    nav.setDestination(
+      { name: 'Shanti Nivas (Home)', x: GANDHIGRAM_HOME.roadEntryX, z: GANDHIGRAM_HOME.roadEntryZ },
+      p.x,
+      p.z
+    );
+    interactiveMap?.focusOn(GANDHIGRAM_HOME.x, GANDHIGRAM_HOME.z);
+    interactiveMap?.syncState(p.x, p.z, vehicles.getVehicles(), nav.getDestination(), nav.getRoute());
+    hud?.showToast('GPS Route set to Shanti Nivas (Gandhigram Home)');
+  }
+
+  async function fastTravelHome(): Promise<void> {
+    if (missions?.state?.active) {
+      hud?.showToast('Complete or cancel your active mission before fast-traveling home');
+      return;
+    }
+    if (vehicles.getActiveVehicle()) {
+      vehicles.tryToggleVehicle(player.getPosition());
+    }
+    const arrival = playerHome.localToWorld(1.6, 0.25, -5.8);
+    await enable10kmExpansion(GANDHIGRAM_HOME.x, GANDHIGRAM_HOME.z);
+    player.setActive(true);
+    player.restorePose(arrival.x, arrival.y, arrival.z, GANDHIGRAM_HOME.yaw);
+    cityBuilder.syncPhysicsProximity(arrival.x, arrival.z, true);
+    playerHome.update(0.016, arrival, atmosphere.nightFactor);
+    nav.setDestination(null, arrival.x, arrival.z);
+    interactiveMap?.syncState(arrival.x, arrival.z, vehicles.getVehicles(), null, []);
+    hud?.closeAllModals();
+    setGameMode('playing');
+    hud?.showToast('Arrived at Shanti Nivas · Gandhigram');
+  }
+
+  async function startNewGameAtHome(): Promise<void> {
+    discovery.reset();
+    interactiveMap?.setDiscoveredIds([]);
+    hud?.setDiscoveredLandmarks([]);
+    if (vehicles.getActiveVehicle()) {
+      vehicles.tryToggleVehicle(player.getPosition());
+    }
+    await enable10kmExpansion(GANDHIGRAM_HOME.x, GANDHIGRAM_HOME.z);
+    atmosphere.setTimeHours(8.0);
+    weather.setWeather('clear');
+    missions.cancelMission(GANDHIGRAM_HOME.x, GANDHIGRAM_HOME.z);
+    nav.setDestination(null, GANDHIGRAM_HOME.x, GANDHIGRAM_HOME.z);
+
+    playerHome.resetForNewGame();
+    const bedPose = playerHome.getBedroomSpawnPose();
+    cityBuilder.syncPhysicsProximity(bedPose.x, bedPose.z, true);
+    playerHome.update(0.016, new THREE.Vector3(bedPose.x, bedPose.y, bedPose.z), atmosphere.nightFactor);
+
+    player.setActive(true);
+    player.restorePose(bedPose.x, bedPose.y, bedPose.z, bedPose.yaw);
+    player.setVitals(100, 100);
+    parkPersonalVehiclesAtHome();
+
+    wakeUpTimer = 1.6;
+    leaveHomeObjectiveActive = true;
+    hud.setMissions(buildMissionEntries());
+    setGameMode('playing');
+    hud.showToast('8:00 AM · Welcome home to Shanti Nivas, Gandhigram! Head downstairs to leave home.');
+  }
+
+  function handleHomeInteraction(prompt: HomeInteractionPrompt): void {
+    const res = playerHome.interact(prompt.kind);
+    sound.playShopChime();
+    if (prompt.kind === 'bed') {
+      atmosphere.setTimeHours((atmosphere.timeHours + 8) % 24);
+      player.setVitals(100, 100);
+      wakeUpTimer = 1.1;
+      hud.showToast(res.message);
+    } else if (prompt.kind === 'wardrobe') {
+      hud.openSection('character', false);
+      hud.showToast('Select and customize your character outfit');
+    } else if (prompt.kind === 'save') {
+      hud.openSavesModal('save', false);
+    } else {
+      hud.showToast(res.message);
+    }
+  }
+
   hud = new HUD(uiRoot, gameSettings, loadOutfit(), {
     onNewGame: () => {
-      discovery.reset();
-      interactiveMap?.setDiscoveredIds([]);
-      hud?.setDiscoveredLandmarks([]);
-      resetSpawn?.();
-      setGameMode('playing');
-      hud.showToast('New Game started · Explore Rajkot');
+      void startNewGameAtHome();
     },
     onContinueGame: () => {
       const latest = SaveSystem.getLatestSave();
@@ -480,6 +608,15 @@ async function initGame(): Promise<void> {
     onMapCenterPlayer: () => {
       const p = getFocusPos();
       interactiveMap.focusOn(p.x, p.z, 0.34);
+    },
+    onNavigateHome: () => {
+      void navigateHome();
+    },
+    onFastTravelHome: () => {
+      void fastTravelHome();
+    },
+    onRecoverVehicles: () => {
+      recoverPersonalVehicles();
     },
     onStartMission: (id) => {
       const start = () => {
@@ -761,8 +898,26 @@ async function initGame(): Promise<void> {
       return;
     }
 
+    if (e.code === 'KeyG' && !e.repeat) {
+      const p = getFocusPos();
+      const gateWorld = playerHome.localToWorld(-6.5, 0.9, -13.0);
+      if (Math.hypot(p.x - gateWorld.x, p.z - gateWorld.z) < 12.5) {
+        const res = playerHome.interact('gate');
+        sound.playShopChime();
+        hud.showToast(res.message);
+        return;
+      }
+    }
+
     if (e.code === kb.interact && !e.repeat) {
-      const result = vehicles.tryToggleVehicle(player.getPosition());
+      const pPos = player.getPosition();
+      const activeV = vehicles.getActiveVehicle();
+      const homeNear = activeV ? null : playerHome.getNearbyInteraction(pPos);
+      if (homeNear && homeNear.distance <= 3.0) {
+        handleHomeInteraction(homeNear);
+        return;
+      }
+      const result = vehicles.tryToggleVehicle(pPos);
       if (result.action === 'entered' && result.vehicle) {
         player.setActive(false);
         player.enterVehicleSeat(result.vehicle);
@@ -781,8 +936,10 @@ async function initGame(): Promise<void> {
         const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(result.vehicle!.meshGroup.quaternion);
         const { x, y, z } = result.exitPos;
         player.exitVehicleTo(x, y, z, Math.atan2(-fwd.x, -fwd.z));
+      } else if (homeNear) {
+        handleHomeInteraction(homeNear);
       } else {
-        hud.showToast(`Walk closer to a car, motorcycle, or auto and press ${gameSettings.controls.bindings.interact.replace('Key', '')}`);
+        hud.showToast(`Walk closer to a car, motorcycle, or home feature and press ${gameSettings.controls.bindings.interact.replace('Key', '')}`);
       }
     } else if (e.code === kb.shop && !e.repeat) {
       const nearShop = vehicles.getActiveVehicle() ? null : shops.getNearbyShop(player.getPosition().x, player.getPosition().z);
@@ -860,11 +1017,13 @@ async function initGame(): Promise<void> {
       }
     }
     const nearShop = !activeV && Boolean(shops.getNearbyShop(pPos.x, pPos.z));
-    const nearNpc = !activeV && !nearShop && Boolean(pedestrians.getInteractableNear(pPos));
+    const nearHome = !activeV && !nearShop && Boolean(playerHome.getNearbyInteraction(pPos));
+    const nearNpc = !activeV && !nearShop && !nearHome && Boolean(pedestrians.getInteractableNear(pPos));
     mobileControls.setContext({
       nearVehicle,
       nearShop,
       nearNpc,
+      nearHome,
       hasSiren: Boolean(activeV?.isEmergency),
       sirenOn: Boolean(activeV?.isEmergency && activeV?.sirenOn),
       crouched: player.isCrouched(),
@@ -885,6 +1044,13 @@ async function initGame(): Promise<void> {
         let mappedAction = action;
         if (action === 'interact-world') {
           const pPos = player.getPosition();
+          const homeNear = !vehicles.getActiveVehicle() ? playerHome.getNearbyInteraction(pPos) : null;
+          if (homeNear) {
+            handleHomeInteraction(homeNear);
+            syncInputLock();
+            syncMobileContext();
+            return;
+          }
           mappedAction = shops.getNearbyShop(pPos.x, pPos.z) ? 'shop' : 'talk';
         }
         const code =
@@ -1277,11 +1443,12 @@ async function initGame(): Promise<void> {
         };
       });
     },
-    teleportPlayer: (x: number, z: number, yaw = 0) => {
+    teleportPlayer: (x: number, z: number, yaw = 0, y = 1.4) => {
       const activeV = vehicles.getActiveVehicle();
       if (activeV) return false;
-      player.restorePose(x, 1.4, z, yaw);
+      player.restorePose(x, y, z, yaw);
       cityBuilder.syncPhysicsProximity(x, z, true);
+      playerHome.update(0.016, new THREE.Vector3(x, y, z), atmosphere.nightFactor);
       syncMobileContext();
       return true;
     },
@@ -1308,8 +1475,41 @@ async function initGame(): Promise<void> {
           return;
         }
       }
+      if (kind === 'new') {
+        void startNewGameAtHome();
+        return;
+      }
       resetSpawn();
       setGameMode('playing');
+    },
+    getHomeState: () => {
+      const f = getFocusPos();
+      return {
+        coords: GANDHIGRAM_HOME,
+        state: playerHome.getState(),
+        leaveHomeObjectiveActive,
+        insideCompound: playerHome.isInsideCompound(f.x, f.z, 0),
+        nearbyInteraction: !vehicles.getActiveVehicle() ? playerHome.getNearbyInteraction(player.getPosition()) : null,
+        parkedVehicles: vehicles.getPlayerVehiclePoses(),
+        drivableVehicleCount: vehicles.getDrivableVehicles().length,
+      };
+    },
+    interactHome: (kind?: HomeInteractionKind) => {
+      if (kind) {
+        const prompt: HomeInteractionPrompt = { kind, label: kind, keyHint: 'E', distance: 0 };
+        handleHomeInteraction(prompt);
+        return true;
+      }
+      const near = playerHome.getNearbyInteraction(player.getPosition());
+      if (!near) return false;
+      handleHomeInteraction(near);
+      return true;
+    },
+    navigateHome: () => navigateHome(),
+    fastTravelHome: () => fastTravelHome(),
+    recoverPersonalVehicles: () => {
+      recoverPersonalVehicles();
+      return vehicles.getPlayerVehiclePoses();
     },
     openMenuSection: (section: PauseSection) => {
       if (section === 'pause') {
@@ -1394,6 +1594,11 @@ async function initGame(): Promise<void> {
       player.update(dt, camera);
       vehicles.update(dt, camera, atmosphere.nightFactor);
       player.updateInVehicle(dt);
+      if (wakeUpTimer > 0) {
+        wakeUpTimer = Math.max(0, wakeUpTimer - dt);
+        const t = wakeUpTimer / 1.6;
+        camera.position.y -= t * t * 0.55;
+      }
       if (debugCamPos && debugCamLookAt) {
         camera.position.copy(debugCamPos);
         camera.lookAt(debugCamLookAt);
@@ -1411,6 +1616,7 @@ async function initGame(): Promise<void> {
     );
     cityBuilder.setNightFactor(nightFactor, focusPos.x, focusPos.z);
     cityBuilder.setWeatherWetness(weather.wetness);
+    playerHome.update(dt, focusPos, nightFactor);
 
     const activeV = vehicles.getActiveVehicle();
     const curSpeedKmh = activeV ? vehicles.getSpeedKmh() : 0;
@@ -1445,6 +1651,10 @@ async function initGame(): Promise<void> {
     if (uiMode === 'playing') {
       shops.update(dt, atmosphere.timeHours);
       missions.update(dt, focusPos.x, focusPos.z);
+      if (leaveHomeObjectiveActive && playerHome.hasLeftCompoundGate(focusPos.x, focusPos.z)) {
+        leaveHomeObjectiveActive = false;
+        hud.showToast('Left Shanti Nivas! Drive your personal car or bike across Rajkot.');
+      }
 
       const newlyFound = discovery.checkProximity(focusPos.x, focusPos.z);
       if (newlyFound) {
@@ -1510,23 +1720,37 @@ async function initGame(): Promise<void> {
 
       let prompt = '';
       if (uiMode === 'playing' && hud.getActiveSection() === 'none') {
-        if (!activeV) {
+        if (activeV) {
+          const gateWorld = playerHome.localToWorld(-6.5, 0.9, -13.0);
+          if (Math.hypot(focusPos.x - gateWorld.x, focusPos.z - gateWorld.z) < 10.5) {
+            prompt = playerHome.getState().gateOpen
+              ? '[G] Close Home Gate'
+              : '[G] Open Home Gate';
+          }
+        } else {
+          const pPos = player.getPosition();
+          const homeNear = playerHome.getNearbyInteraction(pPos);
           const shopNear = shops.getNearbyShop(focusPos.x, focusPos.z);
-          if (shopNear) {
+          if (homeNear && homeNear.distance <= 3.0) {
+            prompt = `[${gameSettings.controls.bindings.interact.replace('Key', '')}] ${homeNear.label}`;
+          } else if (shopNear) {
             prompt = `[${gameSettings.controls.bindings.shop.replace('Key', '')}] Browse ${shopNear.name}`;
           } else {
-            const npcNear = pedestrians.getInteractableNear(player.getPosition());
+            const npcNear = pedestrians.getInteractableNear(pPos);
             if (npcNear) {
               prompt = `[${gameSettings.controls.bindings.talk.replace('Key', '')}] Talk to ${npcNear.name} (${npcNear.roleLabel})`;
             } else {
-              // Check nearest player-drivable vehicle within 5.2m
-              const pPos = player.getPosition();
+              let foundVeh = false;
               for (const v of vehicles.getDrivableVehicles()) {
                 const d = Math.hypot(v.chassisBody.position.x - pPos.x, v.chassisBody.position.z - pPos.z);
                 if (d < 5.2) {
                   prompt = `[${gameSettings.controls.bindings.interact.replace('Key', '')}] Drive ${v.label}`;
+                  foundVeh = true;
                   break;
                 }
+              }
+              if (!foundVeh && homeNear) {
+                prompt = `[${gameSettings.controls.bindings.interact.replace('Key', '')}] ${homeNear.label}`;
               }
             }
           }
@@ -1534,13 +1758,19 @@ async function initGame(): Promise<void> {
       }
 
       const activeM = missions.state.active;
-      const hasObj = Boolean(activeM || dest);
-      const objTitle = activeM ? `MISSION · ${activeM.title}` : 'GPS WAYPOINT';
+      const hasObj = Boolean(activeM || dest || leaveHomeObjectiveActive);
+      const objTitle = activeM
+        ? `MISSION · ${activeM.title}`
+        : dest
+          ? 'GPS WAYPOINT'
+          : 'SHANTI NIVAS · HOME';
       const objDetail = dest
         ? `${dest.name}${navDist !== null ? ` (${navDist} m)` : ''}`
         : activeM
           ? activeM.description
-          : '';
+          : leaveHomeObjectiveActive
+            ? 'Leave Home (walk downstairs & exit gate)'
+            : '';
 
       hud.update(hudTimer || 0.12, {
         mode: uiMode,

@@ -5,6 +5,7 @@ export interface MobileContextState {
   nearVehicle: boolean;
   nearShop: boolean;
   nearNpc: boolean;
+  nearHome?: boolean;
   hasSiren: boolean;
   sirenOn: boolean;
   crouched: boolean;
@@ -649,6 +650,7 @@ export class MobileControls {
       next.nearVehicle !== this.ctx.nearVehicle ||
       next.nearShop !== this.ctx.nearShop ||
       next.nearNpc !== this.ctx.nearNpc ||
+      Boolean(next.nearHome) !== Boolean(this.ctx.nearHome) ||
       next.hasSiren !== this.ctx.hasSiren ||
       next.sirenOn !== this.ctx.sirenOn ||
       next.crouched !== this.ctx.crouched ||
@@ -661,14 +663,22 @@ export class MobileControls {
   private refreshContextButtons(): void {
     this.refreshEnterButtonVisual();
 
-    const showWorld = !this.driving && (this.ctx.nearShop || this.ctx.nearNpc);
+    const showWorld = !this.driving && (this.ctx.nearShop || this.ctx.nearNpc || Boolean(this.ctx.nearHome));
     this.worldBtn.classList.toggle('mc-context-hidden', !showWorld);
     if (showWorld) {
-      const kind = this.ctx.nearShop ? 'shop' : 'talk';
+      const kind = this.ctx.nearHome ? 'home' : this.ctx.nearShop ? 'shop' : 'talk';
       if (this.worldBtn.dataset.kind !== kind) {
         this.worldBtn.dataset.kind = kind;
-        this.worldBtn.querySelector('.mc-icon-slot')!.innerHTML = this.ctx.nearShop ? ICONS.shop : ICONS.talk;
-        this.worldBtn.setAttribute('aria-label', this.ctx.nearShop ? 'Open Shop' : 'Talk to NPC');
+        this.worldBtn.querySelector('.mc-icon-slot')!.innerHTML =
+          kind === 'home'
+            ? '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3l9 8h-3v9h-5v-6H11v6H6v-9H3l9-8z"/></svg>'
+            : kind === 'shop'
+              ? ICONS.shop
+              : ICONS.talk;
+        this.worldBtn.setAttribute(
+          'aria-label',
+          kind === 'home' ? 'Use Home Feature' : kind === 'shop' ? 'Open Shop' : 'Talk to NPC'
+        );
       }
     }
 

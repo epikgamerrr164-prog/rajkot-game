@@ -1254,15 +1254,69 @@ export class VehicleManager {
     const v = this.vehicles.find((item) => item.id === id);
     if (!v || !v.playerDrivable) return null;
     if (x !== undefined && y !== undefined && z !== undefined) {
-      v.chassisBody.position.set(x, y, z);
-      v.chassisBody.velocity.set(0, 0, 0);
-      v.chassisBody.angularVelocity.set(0, 0, 0);
-      if (yaw !== undefined) {
-        v.chassisBody.quaternion.setFromEuler(0, yaw, 0);
-      }
+      this.repositionVehicle(id, x, y, z, yaw);
     }
     this.activateVehicle(v);
     return v;
+  }
+
+  public repositionVehicle(
+    id: string,
+    x: number,
+    y: number,
+    z: number,
+    yaw?: number,
+    fuel?: number
+  ): DrivableVehicle | null {
+    const v = this.vehicles.find((item) => item.id === id && item.playerDrivable);
+    if (!v) return null;
+    v.chassisBody.position.set(x, y, z);
+    v.chassisBody.velocity.set(0, 0, 0);
+    v.chassisBody.angularVelocity.set(0, 0, 0);
+    if (yaw !== undefined) {
+      v.chassisBody.quaternion.setFromEuler(0, yaw, 0);
+    }
+    v.chassisBody.aabbNeedsUpdate = true;
+    v.throttleState = 0;
+    v.steerState = 0;
+    for (let wi = 0; wi < v.vehicle.wheelInfos.length; wi++) {
+      v.vehicle.applyEngineForce(0, wi);
+      v.vehicle.setBrake(v.brakeForce * 0.4, wi);
+    }
+    if (typeof fuel === 'number') {
+      this.vehicleFuel.set(v, THREE.MathUtils.clamp(fuel, 5, 100));
+    }
+    v.meshGroup.position.set(x, y, z);
+    v.meshGroup.quaternion.set(
+      v.chassisBody.quaternion.x,
+      v.chassisBody.quaternion.y,
+      v.chassisBody.quaternion.z,
+      v.chassisBody.quaternion.w
+    );
+    return v;
+  }
+
+  public getPlayerVehiclePoses(): Record<string, { x: number; y: number; z: number; yaw: number; fuel: number }> {
+    const out: Record<string, { x: number; y: number; z: number; yaw: number; fuel: number }> = {};
+    for (const v of this.getDrivableVehicles()) {
+      const euler = new THREE.Euler().setFromQuaternion(
+        new THREE.Quaternion(
+          v.chassisBody.quaternion.x,
+          v.chassisBody.quaternion.y,
+          v.chassisBody.quaternion.z,
+          v.chassisBody.quaternion.w
+        ),
+        'YXZ'
+      );
+      out[v.id] = {
+        x: v.chassisBody.position.x,
+        y: v.chassisBody.position.y,
+        z: v.chassisBody.position.z,
+        yaw: euler.y,
+        fuel: this.vehicleFuel.get(v) ?? 100,
+      };
+    }
+    return out;
   }
 
   public honkActive(): boolean {
