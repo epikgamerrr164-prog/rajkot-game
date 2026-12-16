@@ -158,7 +158,7 @@ export class InteractiveMap {
     const rect = this.canvas.parentElement?.getBoundingClientRect();
     if (!rect) return;
     const w = Math.max(320, Math.floor(rect.width));
-    const h = Math.max(300, Math.floor(rect.height));
+    const h = Math.max(100, Math.floor(rect.height));
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;
       this.canvas.height = h;
@@ -215,6 +215,59 @@ export class InteractiveMap {
   }
 
   private bindEvents(): void {
+    const touches = new Map<number, { x: number; y: number }>();
+    let touchMoved = false;
+    let origin = { x: 0, y: 0 };
+    this.canvas.style.touchAction = 'none';
+    const local = (e: PointerEvent) => {
+      const r = this.canvas.getBoundingClientRect();
+      return { x: (e.clientX - r.left) * this.canvas.width / r.width,
+        y: (e.clientY - r.top) * this.canvas.height / r.height };
+    };
+    this.canvas.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'mouse') return;
+      e.preventDefault();
+      this.canvas.setPointerCapture(e.pointerId);
+      const p = local(e);
+      if (!touches.size) { origin = p; touchMoved = false; }
+      else touchMoved = true;
+      touches.set(e.pointerId, p);
+    });
+    this.canvas.addEventListener('pointermove', e => {
+      const old = touches.get(e.pointerId);
+      if (!old) return;
+      e.preventDefault();
+      const p = local(e);
+      if (Math.hypot(p.x - origin.x, p.y - origin.y) > 6) touchMoved = true;
+      if (touches.size === 1) {
+        this.centerX -= (p.x - old.x) / this.zoom;
+        this.centerZ -= (p.y - old.y) / this.zoom;
+      } else {
+        const other = [...touches.entries()].find(([id]) => id !== e.pointerId)![1];
+        const before = this.screenToWorld((old.x + other.x) / 2, (old.y + other.y) / 2);
+        const ratio = Math.hypot(p.x - other.x, p.y - other.y) / Math.max(1, Math.hypot(old.x - other.x, old.y - other.y));
+        this.zoom = Math.max(0.06, Math.min(1.4, this.zoom * ratio));
+        const after = this.screenToWorld((p.x + other.x) / 2, (p.y + other.y) / 2);
+        this.centerX += before.x - after.x;
+        this.centerZ += before.z - after.z;
+      }
+      this.centerX = Math.max(-5400, Math.min(5400, this.centerX));
+      this.centerZ = Math.max(-5400, Math.min(5400, this.centerZ));
+      touches.set(e.pointerId, p);
+      this.scheduleHoverRender();
+    });
+    this.canvas.addEventListener('pointerup', e => {
+      if (!touches.has(e.pointerId)) return;
+      const p = local(e);
+      touches.delete(e.pointerId);
+      if (!touchMoved && !touches.size) {
+        const wp = this.screenToWorld(p.x, p.y);
+        const poi = this.findPoiAt(wp.x, wp.z);
+        this.onPickTarget(poi ? { name: poi.name, x: poi.x, z: poi.z } : { name: 'Map Pin', ...wp });
+      }
+    });
+    this.canvas.addEventListener('pointercancel', e => { touches.delete(e.pointerId); touchMoved = true; });
+    this.canvas.addEventListener('lostpointercapture', e => touches.delete(e.pointerId));
     this.canvas.addEventListener('mousedown', (e) => {
       this.isDragging = true;
       this.dragMoved = false;

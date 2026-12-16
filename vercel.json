@@ -6,6 +6,10 @@
   "outputDirectory": "dist",
   "headers": [
     {
+      "source": "/sw.js",
+      "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
+    },
+    {
       "source": "/assets/(.*)",
       "headers": [
         {
@@ -39,7 +43,7 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!assets/|data/).*)",
+      "source": "/((?!assets/|data/|models/|textures/|icons/|sw\\.js|manifest\\.webmanifest).*)",
       "destination": "/index.html"
     }
   ]

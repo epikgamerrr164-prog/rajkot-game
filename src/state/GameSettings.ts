@@ -1,4 +1,6 @@
 import type { GraphicsQuality } from '../graphics/GraphicsConfig';
+import { QUALITY_PRESETS } from '../graphics/GraphicsConfig';
+import { isMobileDevice } from '../mobile/MobileInput';
 
 export type ShadowQualityOption = 'off' | 'low' | 'medium' | 'high';
 export type TextureQualityOption = 'low' | 'medium' | 'high' | 'ultra';
@@ -99,11 +101,29 @@ export interface PersistedGameSettings {
   graphics: GraphicsSettingsState;
   audio: AudioSettingsState;
   controls: ControlsSettingsState;
+  mobile: MobileSettings;
+}
+
+export interface MobileSettings {
+  touchSensitivity: number;
+  joystickSize: number;
+  joystickOpacity: number;
+  fpsLimit: 30 | 60;
+  batterySaver: boolean;
 }
 
 const SETTINGS_KEY = 'rajkot_game_settings_v2';
 
 export function presetToGraphicsDefaults(preset: GraphicsQuality): GraphicsSettingsState {
+  if (preset.startsWith('MOBILE_')) {
+    const high = preset === 'MOBILE_HIGH';
+    return {
+      preset, renderScale: 1, adaptiveRes: true, shadowQuality: high ? 'low' : 'off',
+      textureQuality: high ? 'medium' : 'low', antiAliasing: false,
+      renderDistance: QUALITY_PRESETS[preset].districtViewDistance,
+      reflections: false, ambientOcclusion: false, trafficDensity: 'low', pedestrianDensity: 'low',
+    };
+  }
   switch (preset) {
     case 'LOW':
       return {
@@ -169,7 +189,8 @@ export function getDefaultGameSettings(): PersistedGameSettings {
   return {
     version: 2,
     language: 'en_gu',
-    graphics: presetToGraphicsDefaults('HIGH'),
+    graphics: presetToGraphicsDefaults(isMobileDevice() ? 'MOBILE_LOW' : 'HIGH'),
+    mobile: { touchSensitivity: 1.2, joystickSize: 132, joystickOpacity: 0.65, fpsLimit: 30, batterySaver: false },
     audio: {
       master: 0.72,
       music: 0.52,
@@ -193,10 +214,23 @@ export function loadGameSettings(): PersistedGameSettings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return def;
     const parsed = JSON.parse(raw) as Partial<PersistedGameSettings>;
+    // Existing phone installations predate touch settings and saved the desktop HIGH default.
+    // Migrate graphics once, leaving saves, audio and remapped controls untouched.
+    const graphics = !parsed.mobile && isMobileDevice()
+      ? def.graphics
+      : { ...def.graphics, ...(parsed.graphics ?? {}),
+        preset: parsed.graphics?.preset && parsed.graphics.preset in QUALITY_PRESETS ? parsed.graphics.preset : def.graphics.preset };
     return {
       version: 2,
       language: parsed.language === 'en' ? 'en' : 'en_gu',
-      graphics: { ...def.graphics, ...(parsed.graphics ?? {}) },
+      graphics,
+      mobile: {
+        touchSensitivity: Math.max(0.3, Math.min(3, Number(parsed.mobile?.touchSensitivity) || def.mobile.touchSensitivity)),
+        joystickSize: Math.max(96, Math.min(180, Number(parsed.mobile?.joystickSize) || def.mobile.joystickSize)),
+        joystickOpacity: Math.max(0.25, Math.min(1, Number(parsed.mobile?.joystickOpacity) || def.mobile.joystickOpacity)),
+        fpsLimit: parsed.mobile?.fpsLimit === 60 ? 60 : 30,
+        batterySaver: parsed.mobile?.batterySaver === true,
+      },
       audio: { ...def.audio, ...(parsed.audio ?? {}) },
       controls: {
         ...def.controls,

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { touchInput } from '../mobile/MobileInput';
 import * as CANNON from 'cannon-es';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import { COLLISION_GROUPS } from '../physics/PhysicsWorld';
@@ -1292,7 +1293,9 @@ export class VehicleManager {
       if (this.keys.has(this.bindings.backward) || this.keys.has('ArrowDown')) rawThrottle -= 1;
       if (this.keys.has(this.bindings.left) || this.keys.has('ArrowLeft')) steerInput += 1;
       if (this.keys.has(this.bindings.right) || this.keys.has('ArrowRight')) steerInput -= 1;
-      handbrake = this.keys.has(this.bindings.jump) || this.keys.has('Space');
+      rawThrottle = THREE.MathUtils.clamp(rawThrottle + touchInput.throttle, -1, 1);
+      steerInput = THREE.MathUtils.clamp(steerInput + touchInput.steer, -1, 1);
+      handbrake = touchInput.handbrake || this.keys.has(this.bindings.jump) || this.keys.has('Space');
       if (this.controllerEnabled && navigator.getGamepads) {
         const pads = navigator.getGamepads();
         const pad = pads?.[0];
@@ -1323,6 +1326,7 @@ export class VehicleManager {
       const forwardSpeed = active.chassisBody.velocity.dot(fwd);
 
       const isBraking =
+        touchInput.brake ||
         handbrake ||
         (rawThrottle < 0 && forwardSpeed > 0.9) ||
         (rawThrottle > 0 && forwardSpeed < -0.9);

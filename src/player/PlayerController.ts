@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { touchInput, isMobileDevice } from '../mobile/MobileInput';
 import * as CANNON from 'cannon-es';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import { COLLISION_GROUPS } from '../physics/PhysicsWorld';
@@ -426,7 +427,9 @@ export class PlayerController {
       if (this.keys.has(this.bindings.backward) || this.keys.has('ArrowDown')) moveF -= 1;
       if (this.keys.has(this.bindings.right) || this.keys.has('ArrowRight')) moveR += 1;
       if (this.keys.has(this.bindings.left) || this.keys.has('ArrowLeft')) moveR -= 1;
-      wantSprint = this.keys.has(this.bindings.sprint) || this.keys.has('ShiftRight');
+      moveF = THREE.MathUtils.clamp(moveF + touchInput.y, -1, 1);
+      moveR = THREE.MathUtils.clamp(moveR + touchInput.x, -1, 1);
+      wantSprint = touchInput.sprint || this.keys.has(this.bindings.sprint) || this.keys.has('ShiftRight');
 
       if (this.controllerEnabled && navigator.getGamepads) {
         const pad = navigator.getGamepads()?.[0];
@@ -970,6 +973,7 @@ export class PlayerController {
     });
 
     this.domElement.addEventListener('click', () => {
+      if (isMobileDevice()) return;
       if (!this.inputEnabled) return;
       if (document.pointerLockElement !== this.domElement) {
         try {

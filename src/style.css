@@ -1017,3 +1017,81 @@ canvas {
     grid-template-columns: 1fr;
   }
 }
+[hidden] { display: none !important; }
+#mobile-controls {
+  position: fixed; inset: 0; z-index: 35; pointer-events: none;
+  --stick-size: 132px; --touch-opacity: .65;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+#mobile-controls button {
+  pointer-events: auto; touch-action: none; min-height: 46px; min-width: 54px;
+  border: 1px solid #ffffff65; border-radius: 14px; color: #fff;
+  background: #101820c9; font: 600 12px system-ui; padding: 9px 12px;
+}
+#mobile-controls .pressed { background: #b27818df; }
+.touch-look { position: absolute; inset: 0; pointer-events: auto; touch-action: none; }
+.touch-top { position: absolute; top: max(10px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); display: flex; gap: 6px; }
+#touch-stick {
+  pointer-events: auto; touch-action: none; position: absolute;
+  left: max(24px, env(safe-area-inset-left)); bottom: max(22px, env(safe-area-inset-bottom));
+  width: var(--stick-size); height: var(--stick-size); border-radius: 50%;
+  background: #111b26a8; border: 2px solid #ffffff90; opacity: var(--touch-opacity);
+}
+#touch-stick span { position: absolute; width: 42%; height: 42%; top: 29%; left: 29%; border-radius: 50%; background: #f6bd60; pointer-events: none; }
+.touch-actions { position: absolute; right: max(18px, env(safe-area-inset-right)); bottom: max(18px, env(safe-area-inset-bottom)); display: grid; grid-template-columns: repeat(3, minmax(60px, 86px)); gap: 8px; }
+.touch-steering { position: absolute; bottom: max(24px, env(safe-area-inset-bottom)); left: max(24px, env(safe-area-inset-left)); display: flex; gap: 18px; }
+.touch-steering button { width: 72px; height: 66px; }
+#mobile-controls:not(.driving) .driving-only, #mobile-controls.driving .walking-only,
+#mobile-controls.driving #touch-stick { display: none; }
+#connection-status { position: fixed; z-index: 160; left: 50%; top: env(safe-area-inset-top, 0px); transform: translateX(-50%); max-width: 90vw; padding: 8px 12px; background: #473519; color: white; font: 12px system-ui; pointer-events: none; }
+#install-game { position: fixed; z-index: 75; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); min-height: 44px; padding: 10px; border-radius: 8px; background: #efb34d; color: #101820; border: 0; }
+body:has(#hud-gameplay:not(.hidden)) #install-game { display: none; }
+#orientation-hint { display: none; }
+#context-recovery, #boot-error { position: fixed; inset: 0; z-index: 300; background: #101820ef; color: white; padding: 10vh 8vw; font: 18px system-ui; }
+#context-recovery button, #boot-error button, #orientation-hint button { min-height: 44px; padding: 12px 22px; border-radius: 8px; }
+.mobile-device { overscroll-behavior: none; }
+.mobile-device #app > canvas { touch-action: none; }
+.mobile-device button, .mobile-device input, .mobile-device select { touch-action: manipulation; }
+.mobile-device .screen-overlay, .mobile-device .modal-overlay, .mobile-device .pause-overlay {
+  padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+}
+.mobile-device .main-menu { overflow-y: auto; }
+.mobile-device .menu-nav-btn { min-height: 44px; padding: 10px 16px; }
+.mobile-device .menu-left-col { width: min(450px, 92vw); }
+.mobile-device .brand-title { font-size: clamp(26px, 6vw, 54px); }
+.mobile-device .menu-right-badge { display: none; }
+.mobile-device .modal-card { width: min(1100px, 98vw); max-height: 94dvh; }
+.mobile-device .modal-body { overflow: auto; -webkit-overflow-scrolling: touch; }
+.mobile-device .ui-btn, .mobile-device .ui-select { min-height: 44px; }
+.mobile-device .pause-shell { max-height: 94dvh; overflow: auto; }
+.mobile-device .hud-top-left { top: max(8px, env(safe-area-inset-top)); left: max(10px, env(safe-area-inset-left)); }
+.mobile-device .hud-top-right { top: 62px; right: max(10px, env(safe-area-inset-right)); max-width: 220px; }
+.mobile-device .hud-bottom-left { left: max(10px, env(safe-area-inset-left)); bottom: auto; top: 92px; transform: scale(.6); transform-origin: top left; }
+.mobile-device .hud-bottom-right { bottom: 164px; right: 16px; transform: scale(.72); transform-origin: bottom right; }
+.mobile-device .hud-prompt-pill { bottom: 12px; max-width: 32vw; font-size: 10px; }
+.mobile-device .hud-toast { top: 60px; bottom: auto; max-width: 55vw; font-size: 12px; }
+.mobile-device .map-body-split { min-height: 0; flex: 1; }
+.mobile-device .map-sidebar { display: none; }
+.mobile-device .map-stage { min-height: 0; touch-action: none; }
+.mobile-device #gps-canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+.mobile-device .map-hover-pill { display: none; pointer-events: none; }
+.mobile-device .map-modal-card { height: 94dvh; }
+.mobile-device .map-toolbar { flex-wrap: nowrap; gap: 4px; overflow-x: auto; padding: 4px 8px; flex-shrink: 0; }
+.mobile-device .map-toolbar > * { flex-shrink: 0; }
+.mobile-device #map-filter-bar { display: none !important; }
+.mobile-device .map-modal-card .modal-title { font-size: 14px; }
+.mobile-device .map-modal-card .modal-title span { display: none; }
+.mobile-device input, .mobile-device select { font-size: 16px; }
+.mobile-device .map-legend { display: none; }
+@media (max-height: 500px) {
+  .mobile-device .main-menu { align-items: flex-start; }
+  .mobile-device .menu-nav-list { gap: 5px; }
+  .mobile-device .brand-sub { margin-bottom: 8px; }
+  .mobile-device .hud-objective-card { display: none; }
+  .mobile-device .modal-header { padding: 8px 12px; }
+}
+@media (orientation: portrait) {
+  .mobile-device #orientation-hint:not(.dismissed) { display: flex; position: fixed; inset: 0; z-index: 200; flex-direction: column; align-items: center; justify-content: center; gap: 24px; padding: 24px; background: #101820ed; color: white; text-align: center; font: 18px system-ui; }
+  .mobile-device .settings-grid { grid-template-columns: 1fr; }
+  .mobile-device .touch-actions { grid-template-columns: repeat(2, 64px); gap: 4px; }
+}

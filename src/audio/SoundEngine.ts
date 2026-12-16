@@ -79,6 +79,7 @@ export class SoundEngine {
     const unlock = () => this.ensureUnlocked();
     window.addEventListener('keydown', unlock, { once: true });
     window.addEventListener('mousedown', unlock, { once: true });
+    window.addEventListener('pointerdown', unlock, { passive: true });
   }
 
   public getVolumes(): AudioVolumes {

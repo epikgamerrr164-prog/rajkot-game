@@ -1327,13 +1327,13 @@ export class HUD {
       grid.className = 'settings-grid';
 
       // Preset pills
-      const presetRow = this.makeSettingRow('Graphics Preset', 'RTX 4050 6GB optimized defaults');
+      const presetRow = this.makeSettingRow('Graphics Preset', 'Desktop and mobile device budgets');
       const sel = document.createElement('select');
       sel.className = 'ui-select';
-      (['LOW', 'MEDIUM', 'HIGH', 'ULTRA'] as GraphicsQuality[]).forEach((q) => {
+      (['MOBILE_LOW', 'MOBILE_MEDIUM', 'MOBILE_HIGH', 'LOW', 'MEDIUM', 'HIGH', 'ULTRA'] as GraphicsQuality[]).forEach((q) => {
         const opt = document.createElement('option');
         opt.value = q;
-        opt.textContent = q;
+        opt.textContent = q.replace('_', ' ');
         opt.selected = g.preset === q;
         sel.appendChild(opt);
       });
@@ -1386,7 +1386,7 @@ export class HUD {
       // Texture quality
       grid.appendChild(this.makeSelectRow(
         'Texture Quality',
-        'Anisotropic filtering detail',
+        'Filtering detail; mobile terrain uses 256/512px variants (reload after preset change)',
         [
           { v: 'low', l: 'Low (1x)' },
           { v: 'medium', l: 'Medium (2x)' },
@@ -1410,7 +1410,7 @@ export class HUD {
         g.ambientOcclusion = c;
         this.cb.onSettingsChanged(this.settings);
       }));
-      grid.appendChild(this.makeToggleRow('Adaptive Resolution', 'Auto-balance render scale toward 60 FPS', g.adaptiveRes, (c) => {
+      grid.appendChild(this.makeToggleRow('Adaptive Resolution', 'Auto-balance resolution toward the device FPS target', g.adaptiveRes, (c) => {
         g.adaptiveRes = c;
         this.cb.onSettingsChanged(this.settings);
       }));
@@ -1420,7 +1420,7 @@ export class HUD {
         'Render Distance',
         '3D building & fog horizon distance',
         180,
-        480,
+        1600,
         20,
         g.renderDistance,
         `${Math.round(g.renderDistance)} m`,
@@ -1500,6 +1500,21 @@ export class HUD {
     const c = this.settings.controls;
     const grid = document.createElement('div');
     grid.className = 'settings-grid';
+    const m = this.settings.mobile;
+    grid.appendChild(this.makeSliderRow('Touch Sensitivity', 'Drag camera rotation speed', 0.3, 3, 0.1,
+      m.touchSensitivity, `${m.touchSensitivity.toFixed(1)}x`,
+      v => { m.touchSensitivity = v; this.cb.onSettingsChanged(this.settings); }));
+    grid.appendChild(this.makeSliderRow('Joystick Size', 'Touch movement pad diameter', 96, 180, 4,
+      m.joystickSize, `${m.joystickSize}px`,
+      v => { m.joystickSize = v; this.cb.onSettingsChanged(this.settings); }));
+    grid.appendChild(this.makeSliderRow('Joystick Opacity', 'Touch control visibility', 0.25, 1, 0.05,
+      m.joystickOpacity, `${Math.round(m.joystickOpacity * 100)}%`,
+      v => { m.joystickOpacity = v; this.cb.onSettingsChanged(this.settings); }));
+    grid.appendChild(this.makeSelectRow('Mobile FPS Limit', '30 FPS reduces battery and heat load',
+      [{ v: '30', l: '30 FPS' }, { v: '60', l: '60 FPS' }], String(m.fpsLimit),
+      v => { m.fpsLimit = v === '60' ? 60 : 30; this.cb.onSettingsChanged(this.settings); }));
+    grid.appendChild(this.makeToggleRow('Battery Saver', 'Mobile Low budget and 30 FPS cap on touch devices',
+      m.batterySaver, v => { m.batterySaver = v; this.cb.onSettingsChanged(this.settings); }));
 
     grid.appendChild(this.makeSelectRow(
       'Interface Language',

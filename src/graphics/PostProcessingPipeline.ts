@@ -86,6 +86,8 @@ export class PostProcessingPipeline {
   private manualRenderScale: number | null = null;
   private perfTimer = 0;
   private perfFrames = 0;
+  private targetFps = 60;
+  public setTargetFps(fps: number): void { this.targetFps = fps; }
 
   constructor(
     renderer: THREE.WebGLRenderer,
@@ -230,9 +232,10 @@ export class PostProcessingPipeline {
         this.perfTimer = 0;
         this.perfFrames = 0;
         let nextScale = this.renderScale;
-        if (fps < 50 && this.renderScale > 0.78) {
-          nextScale = Math.max(0.78, Number((this.renderScale - 0.08).toFixed(2)));
-        } else if (fps >= 59 && this.renderScale < 1.0) {
+        const minimum = this.currentPreset.label.startsWith('MOBILE_') ? 0.55 : 0.78;
+        if (fps < this.targetFps * 0.88 && this.renderScale > minimum) {
+          nextScale = Math.max(minimum, Number((this.renderScale - 0.08).toFixed(2)));
+        } else if (fps >= this.targetFps * 0.98 && this.renderScale < 1.0) {
           nextScale = Math.min(1.0, Number((this.renderScale + 0.06).toFixed(2)));
         }
         if (Math.abs(nextScale - this.renderScale) >= 0.04) {
@@ -259,6 +262,7 @@ export class PostProcessingPipeline {
 
   public dispose(): void {
     if (this.composer) {
+      for (const pass of this.composer.passes) pass.dispose();
       this.composer.dispose();
       this.composer = null;
     }

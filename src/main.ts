@@ -1,4 +1,8 @@
 import './style.css';
+import { MobileControls } from './mobile/MobileControls';
+import { isMobileDevice, resetTouchInput, touchInput } from './mobile/MobileInput';
+import { capSceneTextures } from './mobile/TextureBudget';
+import { setupPWA } from './mobile/PWA';
 import { loadOutfit, saveOutfit, normalizeOutfit, type OutfitColors } from './player/OutfitConfig';
 import { VehicleAssets } from './vehicles/VehicleAssets';
 import * as THREE from 'three';
@@ -38,6 +42,11 @@ import { PostProcessingPipeline } from './graphics/PostProcessingPipeline';
 
 async function initGame(): Promise<void> {
   const app = document.getElementById('app')!;
+  const mobileDevice = isMobileDevice();
+  document.body.classList.toggle('mobile-device', mobileDevice);
+  setupPWA();
+  let mobileControls: MobileControls | undefined;
+  let contextLost = false;
   const uiRoot = document.createElement('div');
   uiRoot.id = 'ui-root';
 
@@ -52,7 +61,7 @@ async function initGame(): Promise<void> {
 
   // 1. Renderer
   const renderer = new THREE.WebGLRenderer({
-    antialias: true,
+    antialias: !mobileDevice,
     powerPreference: 'high-performance',
   });
   renderer.shadowMap.enabled = preset.shadowsEnabled;
@@ -138,6 +147,7 @@ async function initGame(): Promise<void> {
     const unlocked = uiMode === 'playing' && hud.getActiveSection() === 'none';
     player?.setInputEnabled(unlocked);
     vehicles?.setInputEnabled(unlocked);
+    mobileControls?.setState(unlocked && !contextLost, Boolean(vehicles?.getActiveVehicle()));
     sound.setMenuMusicPlaying(uiMode === 'menu' || uiMode === 'paused');
   }
 
@@ -161,7 +171,7 @@ async function initGame(): Promise<void> {
     gameSettings = JSON.parse(JSON.stringify(next)) as PersistedGameSettings;
     saveGameSettings(gameSettings);
 
-    activeQuality = gameSettings.graphics.preset;
+    activeQuality = mobileDevice && gameSettings.mobile.batterySaver ? 'MOBILE_LOW' : gameSettings.graphics.preset;
     const base = QUALITY_PRESETS[activeQuality];
     const shMap: Record<PersistedGameSettings['graphics']['shadowQuality'], { enabled: boolean; size: number }> = {
       off: { enabled: false, size: 512 },
@@ -186,6 +196,17 @@ async function initGame(): Promise<void> {
       useEnvReflections: gameSettings.graphics.reflections,
       useAO: gameSettings.graphics.ambientOcclusion,
     };
+    if (activeQuality.startsWith('MOBILE_')) {
+      preset.shadowsEnabled = base.shadowsEnabled && sh.enabled;
+      preset.shadowMapSize = Math.min(base.shadowMapSize, sh.size);
+      preset.msaaSamples = 0;
+      preset.useAO = false;
+      preset.useEnvReflections = false;
+    }
+    camera.far = activeQuality.startsWith('MOBILE_') ? preset.districtViewDistance : 7500;
+    camera.updateProjectionMatrix();
+    streamer?.setMobileBudget(mobileDevice || activeQuality.startsWith('MOBILE_'));
+    mobileControls?.configure(gameSettings.mobile);
     extraOptions = {
       adaptiveRes: gameSettings.graphics.adaptiveRes,
       motionBlur: false,
@@ -217,13 +238,16 @@ async function initGame(): Promise<void> {
     atmosphere.setQualityOptions(preset.useClouds, preset.useEnvReflections, preset.fogDensityScale);
     cityBuilder.setNightLampBudget(preset.nightLampCount);
     traffic.setTargetCounts(preset.trafficCount, preset.pedestrianCount);
-    const mixerBudget = activeQuality === 'LOW' ? 8 : activeQuality === 'MEDIUM' ? 12 : activeQuality === 'HIGH' ? 16 : 22;
-    pedestrians.setLimits(preset.pedestrianCount + 14, mixerBudget);
+    const mobilePreset = activeQuality.startsWith('MOBILE_');
+    const mixerBudget = mobilePreset ? 3 : activeQuality === 'LOW' ? 8 : activeQuality === 'MEDIUM' ? 12 : activeQuality === 'HIGH' ? 16 : 22;
+    pedestrians.setLimits(preset.pedestrianCount + (mobilePreset ? 0 : 14), mixerBudget);
     pedestrians.setDensityMultiplier(densityToScale(gameSettings.graphics.pedestrianDensity));
     traffic.setDensityMultiplier(densityToScale(gameSettings.graphics.trafficDensity));
 
     postPipeline.setManualRenderScale(gameSettings.graphics.adaptiveRes ? null : gameSettings.graphics.renderScale);
     postPipeline.configure(preset, extraOptions);
+    postPipeline.setTargetFps(mobileDevice ? (gameSettings.mobile.batterySaver ? 30 : gameSettings.mobile.fpsLimit) : 60);
+    if (mobileDevice) capSceneTextures(scene, activeQuality === 'MOBILE_HIGH' ? 512 : 256);
 
     sound.setVolumes(gameSettings.audio);
     if (player) {
@@ -525,6 +549,7 @@ async function initGame(): Promise<void> {
   });
 
   const streamer = new ChunkStreamer(mapLoader, cityBuilder, () => {
+    if (mobileDevice) capSceneTextures(scene, activeQuality === 'MOBILE_HIGH' ? 512 : 256);
     traffic.refreshRoadNodes();
     if (hud?.getActiveSection() === 'map') {
       const p = getFocusPos();
@@ -537,6 +562,7 @@ async function initGame(): Promise<void> {
       );
     }
   });
+  streamer.setMobileBudget(mobileDevice);
 
   // Boot with geographically accurate 2 km x 2 km Rajkot core (real chunk/model loading progress)
   await streamer.initStarter2x2((frac, detail) => {
@@ -889,6 +915,42 @@ async function initGame(): Promise<void> {
     }
   });
 
+  if (mobileDevice) {
+    mobileControls = new MobileControls(gameSettings.mobile, action => {
+      const code = action === 'pause' ? 'Escape' : gameSettings.controls.bindings[action as keyof typeof gameSettings.controls.bindings];
+      if (!code) return;
+      window.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { code, bubbles: true }));
+      syncInputLock();
+    }, (dx, dy) => {
+      if (vehicles.getActiveVehicle()) vehicles.orbitBy(dx, dy);
+      else player.orbitBy(dx, dy);
+    });
+  }
+  const recovery = document.createElement('div');
+  recovery.id = 'context-recovery';
+  recovery.hidden = true;
+  recovery.innerHTML = '<div><h2>Graphics paused</h2><p>Waiting for the graphics context to recover. Your saved games are preserved.</p><button onclick="location.reload()">Reload game</button></div>';
+  document.body.appendChild(recovery);
+  renderer.domElement.addEventListener('webglcontextlost', e => {
+    e.preventDefault();
+    contextLost = true;
+    resetTouchInput();
+    if (uiMode === 'playing') setGameMode('paused');
+    recovery.hidden = false;
+    syncInputLock();
+  });
+  renderer.domElement.addEventListener('webglcontextrestored', () => {
+    contextLost = false;
+    postPipeline.configure(preset, extraOptions);
+    recovery.hidden = true;
+    syncInputLock();
+  });
+  document.addEventListener('visibilitychange', () => {
+    resetTouchInput();
+    if (document.hidden && uiMode === 'playing') setGameMode('paused');
+  });
+
   // Performance telemetry (exposed through the debug handle for local verification)
   const perfStats = {
     frameMs: 0,
@@ -904,11 +966,15 @@ async function initGame(): Promise<void> {
     hud.setLoadingProgress(0.95, 'Finalizing AI traffic fleet...');
     return traffic.loadFleetTraffic(vehicleAssets);
   }).finally(() => {
+    if (mobileDevice) capSceneTextures(scene, activeQuality === 'MOBILE_HIGH' ? 512 : 256);
     hud.setLoadingProgress(1.0, 'Ready — Entering Rajkot');
     streamerReady = true;
     setGameMode('menu');
   });
   (window as unknown as Record<string, unknown>).__RAJKOT_GAME__ = {
+    getMobileState: () => ({ detected: mobileDevice, input: { ...touchInput }, contextLost,
+      renderScale: postPipeline.getRenderScale(), quality: activeQuality,
+      pixelRatio: renderer.getPixelRatio(), webgl2: renderer.capabilities.isWebGL2 }),
     getVehicleAssetStatus: () => vehicleAssets.status,
     getVehicleTelemetry: () => vehicles.getTelemetry(),
     getVehicleDiagnostics: () => vehicles.getVehicles().map(v => ({
@@ -1266,6 +1332,9 @@ async function initGame(): Promise<void> {
 
   function animate(now: number): void {
     requestAnimationFrame(animate);
+    if (contextLost || document.hidden) { lastTime = now; return; }
+    const fpsLimit = mobileDevice ? (gameSettings.mobile.batterySaver ? 30 : gameSettings.mobile.fpsLimit) : 0;
+    if (fpsLimit && now - lastTime < 1000 / fpsLimit - 1) return;
     const rawFrameMs = Math.max(0, now - lastTime);
     const dt = Math.min(rawFrameMs / 1000, 0.05);
     lastTime = now;
@@ -1284,6 +1353,8 @@ async function initGame(): Promise<void> {
     }
 
     const focusPos = getFocusPos();
+    mobileControls?.setState(uiMode === 'playing' && hud.getActiveSection() === 'none',
+      Boolean(vehicles.getActiveVehicle()));
     if (uiMode === 'menu') {
       menuOrbitAngle += dt * 0.14;
       const ox = spawnRoad.x + Math.cos(menuOrbitAngle) * 115;
@@ -1317,7 +1388,7 @@ async function initGame(): Promise<void> {
 
     const activeV = vehicles.getActiveVehicle();
     const curSpeedKmh = activeV ? vehicles.getSpeedKmh() : 0;
-    postPipeline.updateAdaptiveAndMotion(dt, curSpeedKmh, nightFactor);
+    postPipeline.updateAdaptiveAndMotion(Math.min(rawFrameMs / 1000, 0.25), curSpeedKmh, nightFactor);
 
     camRightVec.set(1, 0, 0).applyQuaternion(camera.quaternion);
     const vehObstacles = traffic.getVehicleObstacles();
@@ -1496,4 +1567,8 @@ async function initGame(): Promise<void> {
 
 initGame().catch((err) => {
   console.error('Failed to initialize Rajkot 3D Open World:', err);
+  const panel = document.createElement('div');
+  panel.id = 'boot-error';
+  panel.innerHTML = '<h2>Rajkot could not start</h2><p>Check your connection and enable WebGL 2 in a current browser. If offline, reconnect to download missing assets.</p><button onclick="location.reload()">Retry</button>';
+  document.body.appendChild(panel);
 });

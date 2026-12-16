@@ -1,0 +1,16 @@
+{
+  "id": "/",
+  "name": "Rajkot 3D Open World",
+  "short_name": "Rajkot 3D",
+  "description": "Explore Rajkot on foot and behind the wheel.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#0d131a",
+  "theme_color": "#0d131a",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

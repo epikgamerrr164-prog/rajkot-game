@@ -1,4 +1,4 @@
-export type GraphicsQuality = 'LOW' | 'MEDIUM' | 'HIGH' | 'ULTRA';
+export type GraphicsQuality = 'LOW' | 'MEDIUM' | 'HIGH' | 'ULTRA' | 'MOBILE_LOW' | 'MOBILE_MEDIUM' | 'MOBILE_HIGH';
 
 export interface QualityPreset {
   label: GraphicsQuality;
@@ -26,6 +26,24 @@ export interface GraphicsExtraOptions {
 }
 
 export const QUALITY_PRESETS: Record<GraphicsQuality, QualityPreset> = {
+  MOBILE_LOW: {
+    label: 'MOBILE_LOW', pixelRatioCap: 0.85, shadowMapSize: 512, shadowRange: 45,
+    shadowsEnabled: false, anisotropy: 1, msaaSamples: 0, nightLampCount: 0,
+    useEnvReflections: false, useClouds: false, useBloom: false, useAO: false,
+    districtViewDistance: 700, fogDensityScale: 2, trafficCount: 6, pedestrianCount: 8,
+  },
+  MOBILE_MEDIUM: {
+    label: 'MOBILE_MEDIUM', pixelRatioCap: 1, shadowMapSize: 512, shadowRange: 60,
+    shadowsEnabled: false, anisotropy: 1, msaaSamples: 0, nightLampCount: 1,
+    useEnvReflections: false, useClouds: false, useBloom: false, useAO: false,
+    districtViewDistance: 950, fogDensityScale: 1.6, trafficCount: 10, pedestrianCount: 12,
+  },
+  MOBILE_HIGH: {
+    label: 'MOBILE_HIGH', pixelRatioCap: 1.2, shadowMapSize: 1024, shadowRange: 75,
+    shadowsEnabled: true, anisotropy: 2, msaaSamples: 0, nightLampCount: 2,
+    useEnvReflections: false, useClouds: true, useBloom: false, useAO: false,
+    districtViewDistance: 1200, fogDensityScale: 1.3, trafficCount: 14, pedestrianCount: 18,
+  },
   LOW: {
     label: 'LOW',
     pixelRatioCap: 1.0,

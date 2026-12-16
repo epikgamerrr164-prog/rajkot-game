@@ -15,6 +15,13 @@ export class ChunkStreamer {
   private currentCx = 0;
   private currentCz = 0;
   private lodTimer = 0;
+  private mobile = false;
+  private retryAfter = 0;
+  public setMobileBudget(enabled: boolean): void {
+    if (this.mobile === enabled) return;
+    this.mobile = enabled;
+    this.lastStreamCx = Number.NaN;
+  }
 
   private onNewChunksBuilt?: () => void;
 
@@ -106,7 +113,7 @@ export class ChunkStreamer {
     if (this.expandedMode) {
       const pcx = Math.floor(playerX / m.chunkSize);
       const pcz = Math.floor(playerZ / m.chunkSize);
-      if (pcx !== this.lastStreamCx || pcz !== this.lastStreamCz) {
+      if ((pcx !== this.lastStreamCx || pcz !== this.lastStreamCz) && performance.now() >= this.retryAfter) {
         this.lastStreamCx = pcx;
         this.lastStreamCz = pcz;
         this.unloadDistantChunks(pcx, pcz);
@@ -137,7 +144,11 @@ export class ChunkStreamer {
         const dist = Math.hypot(playerX - cx, playerZ - cz);
 
         let lod: ChunkLOD = 3;
-        if (dist < 1100) lod = 0;
+        if (this.mobile) {
+          const edgeDistance = Math.hypot(Math.max(b.minX - playerX, 0, playerX - b.maxX),
+            Math.max(b.minZ - playerZ, 0, playerZ - b.maxZ));
+          lod = edgeDistance < 120 ? 1 : edgeDistance < viewDistance ? 2 : 3;
+        } else if (dist < 1100) lod = 0;
         else if (dist < Math.min(1750, viewDistance * 0.62)) lod = 1;
         else if (dist < viewDistance) lod = 2;
 
@@ -150,7 +161,7 @@ export class ChunkStreamer {
   }
 
   private unloadDistantChunks(pcx: number, pcz: number): void {
-    const keepRadius = 2; // keep the 5x5 km active window around the player
+    const keepRadius = this.mobile ? 1 : 2;
     for (const key of Array.from(this.builtKeys)) {
       const match = /^c_(-?\d+)_(-?\d+)$/.exec(key);
       if (!match) continue;
@@ -177,7 +188,7 @@ export class ChunkStreamer {
     this.queuedKeys.clear();
 
     const targets: { cx: number; cz: number; d: number }[] = [];
-    const radius = 2; // 5x5 km active streaming neighborhood around player
+    const radius = this.mobile ? 1 : 2;
     for (let dx = -radius; dx <= radius; dx++) {
       for (let dz = -radius; dz <= radius; dz++) {
         const cx = pcx + dx;
@@ -199,16 +210,23 @@ export class ChunkStreamer {
     targets.sort((a, b) => a.d - b.d);
     for (const t of targets) {
       void this.mapLoader.loadChunk(t.cx, t.cz).then((chunk) => {
-        if (!chunk) return;
+        if (!chunk) {
+          this.retryAfter = performance.now() + 10000;
+          this.lastStreamCx = Number.NaN;
+          return;
+        }
         const key = chunk.meta.district;
         // Ignore chunks belonging to a neighbourhood the player already left
-        if (this.expandedMode && (Math.abs(t.cx - this.currentCx) > 2 || Math.abs(t.cz - this.currentCz) > 2)) {
+        if (this.expandedMode && (Math.abs(t.cx - this.currentCx) > radius || Math.abs(t.cz - this.currentCz) > radius)) {
           return;
         }
         if (!this.builtKeys.has(key) && !this.queuedKeys.has(key)) {
           this.queuedKeys.add(key);
           this.buildQueue.push(chunk);
         }
+      }).catch(() => {
+        this.retryAfter = performance.now() + 10000;
+        this.lastStreamCx = Number.NaN;
       });
     }
   }

@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { isMobileDevice } from '../mobile/MobileInput';
+import { loadGameSettings } from '../state/GameSettings';
 
 export interface FacadeMaterialMaps {
   map: THREE.CanvasTexture;
@@ -46,6 +48,9 @@ const GUJARATI_SHOPS = [
 export function createCityTextures(): CityTextureSet {
   const allTextures: THREE.Texture[] = [];
   const loader = new THREE.ImageLoader();
+  const mobileSize = isMobileDevice() ? (loadGameSettings().graphics.preset === 'MOBILE_HIGH' ? 512 : 256) : 0;
+  const loadImage = (url: string, ready: (image: HTMLImageElement) => void) =>
+    loader.load(mobileSize ? url.replace('/textures/pbr/', `/textures/mobile-${mobileSize}/`) : url, ready);
 
   const makeCanvasTex = (canvas: HTMLCanvasElement, repeat = 1, srgb = true) => {
     const t = new THREE.CanvasTexture(canvas);
@@ -75,7 +80,7 @@ export function createCityTextures(): CityTextureSet {
     tex.generateMipmaps = true;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     allTextures.push(tex);
-    loader.load(url, (img) => {
+    loadImage(url, (img) => {
       tex.image = img;
       tex.needsUpdate = true;
     });
@@ -97,7 +102,7 @@ export function createCityTextures(): CityTextureSet {
     tex.generateMipmaps = true;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     allTextures.push(tex);
-    loader.load(url, (img) => {
+    loadImage(url, (img) => {
       tex.image = img;
       tex.needsUpdate = true;
     });
@@ -119,7 +124,7 @@ export function createCityTextures(): CityTextureSet {
     tex.generateMipmaps = true;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     allTextures.push(tex);
-    loader.load(url, (img) => {
+    loadImage(url, (img) => {
       tex.image = img;
       tex.needsUpdate = true;
     });
@@ -187,7 +192,7 @@ export function createCityTextures(): CityTextureSet {
 
   paintAsphalt();
   const asphaltMap = makeCanvasTex(rc, 1, true);
-  loader.load('/textures/pbr/asphalt_02_diff.jpg', (img) => {
+  loadImage('/textures/pbr/asphalt_02_diff.jpg', (img) => {
     paintAsphalt(img);
     asphaltMap.needsUpdate = true;
   });
@@ -250,7 +255,7 @@ export function createCityTextures(): CityTextureSet {
   };
   paintUrbanGround();
   const groundMap = makeCanvasTex(ugc, 520, true);
-  loader.load('/textures/pbr/aerial_grass_rock_diff.jpg', (img) => {
+  loadImage('/textures/pbr/aerial_grass_rock_diff.jpg', (img) => {
     paintUrbanGround(img);
     groundMap.needsUpdate = true;
   });
@@ -278,7 +283,7 @@ export function createCityTextures(): CityTextureSet {
   };
   paintGrass();
   const grassMap = makeCanvasTex(gsc, 14, true);
-  loader.load('/textures/pbr/aerial_grass_rock_diff.jpg', (img) => {
+  loadImage('/textures/pbr/aerial_grass_rock_diff.jpg', (img) => {
     paintGrass(img);
     grassMap.needsUpdate = true;
   });
@@ -620,11 +625,11 @@ export function createCityTextures(): CityTextureSet {
     };
   });
 
-  loader.load('/textures/pbr/plastered_wall_02_diff.jpg', (img) => {
+  loadImage('/textures/pbr/plastered_wall_02_diff.jpg', (img) => {
     plasterImg = img;
     for (const fn of facadeRebuildFns) fn();
   });
-  loader.load('/textures/pbr/red_brick_03_diff.jpg', (img) => {
+  loadImage('/textures/pbr/red_brick_03_diff.jpg', (img) => {
     brickImg = img;
     for (const fn of facadeRebuildFns) fn();
   });
