@@ -10,6 +10,7 @@ import {
   VERIFIED_PLATFORMS,
   VERIFIED_RAILS,
 } from './VerifiedInfraData';
+import { isRaceCourseParkArea } from './RaceCourseBuilder';
 
 export interface InfraLampPlacement {
   pos: THREE.Vector3;
@@ -1142,7 +1143,7 @@ export class InfrastructureBuilder {
     for (const area of areas) {
       if (area.ring.length < 3) continue;
       const isWater = area.kind === 'water';
-      if (!isWater && !area.name) continue;
+      if (!isWater && (!area.name || isRaceCourseParkArea(area))) continue;
       for (let i = 0; i < area.ring.length; i++) {
         const [ax, az] = area.ring[i];
         const [bx, bz] = area.ring[(i + 1) % area.ring.length];

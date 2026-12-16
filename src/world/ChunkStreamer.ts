@@ -135,7 +135,23 @@ export class ChunkStreamer {
     const m = this.mapLoader.getManifest();
     if (!m) return;
 
-    // 1. Stream in nearby chunks within 2-chunk (5x5 km) window when 10x10km mode is active
+    // 1. Stream in nearby chunks within 2-chunk (5x5 km) window when 10x10km mode is active,
+    // and seamlessly load northern Race Course chunk (c_-1_-2) when approaching north Race Course Ring Rd
+    if (!this.expandedMode && playerX > -680 && playerX < 250 && playerZ < -680) {
+      const northRcKey = 'c_-1_-2';
+      if (!this.builtKeys.has(northRcKey) && !this.queuedKeys.has(northRcKey)) {
+        this.queuedKeys.add(northRcKey);
+        void this.mapLoader.loadChunk(-1, -2).then((chunk) => {
+          if (chunk && !this.builtKeys.has(northRcKey)) {
+            this.buildQueue.push(chunk);
+          } else {
+            this.queuedKeys.delete(northRcKey);
+          }
+        }).catch(() => {
+          this.queuedKeys.delete(northRcKey);
+        });
+      }
+    }
     if (this.expandedMode) {
       const pcx = Math.floor(playerX / m.chunkSize);
       const pcz = Math.floor(playerZ / m.chunkSize);

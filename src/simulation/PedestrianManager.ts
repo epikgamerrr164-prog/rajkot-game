@@ -5,6 +5,7 @@ import type { MapLoader, RoadNode } from '../world/MapLoader';
 import type { CityShop } from '../world/ShopSystem';
 import type { SoundEngine } from '../audio/SoundEngine';
 import { isRestrictedAirsideOrRailZone } from '../world/InfrastructureBuilder';
+import type { FenceColliderIndex } from '../world/RaceCourseBuilder';
 
 export type NpcRole = 'commuter' | 'shopper' | 'walker' | 'bus_waiter' | 'shopkeeper' | 'vendor' | 'worker';
 export type NpcAnimState = 'idle' | 'idleFolded' | 'walk' | 'jog' | 'sit' | 'talk' | 'wave' | 'work';
@@ -181,6 +182,7 @@ export class PedestrianManager {
   private initialized = false;
   private crowdAudioCooldown = 0;
   private footstepsCooldown = 0;
+  private fenceColliders: FenceColliderIndex | null = null;
 
   // Shared props for bus shelters, roadside stalls, and construction cones
   private readonly activityGroup = new THREE.Group();
@@ -201,6 +203,10 @@ export class PedestrianManager {
 
   public setDensityMultiplier(mult: number): void {
     this.densityMultiplier = THREE.MathUtils.clamp(mult, 0.25, 1.5);
+  }
+
+  public setFenceColliders(idx: FenceColliderIndex): void {
+    this.fenceColliders = idx;
   }
 
   public getDensityMultiplier(): number {
@@ -344,14 +350,16 @@ export class PedestrianManager {
     // 5. Dynamic roaming footpath pool (~78 NPCs biased toward Race Course & Yagnik Rd initially)
     for (let i = 0; i < 78; i++) {
       const start =
-        i < 24
-          ? (this.pickNodeNear(-20, -330, 12, 165) ?? this.pickNodeNear(210, 140, 15, 220) ?? this.pickRandomNode())
-          : this.pickRandomNode();
+        i < 10
+          ? (this.pickNodeNear(-145, -520, 8, 220) ?? this.pickNodeNear(-20, -330, 12, 165) ?? this.pickRandomNode())
+          : i < 24
+            ? (this.pickNodeNear(-20, -330, 12, 165) ?? this.pickNodeNear(210, 140, 15, 220) ?? this.pickRandomNode())
+            : this.pickRandomNode();
       if (!start || start.edges.length === 0) continue;
       const edge = start.edges[Math.floor(Math.random() * start.edges.length)];
       const next = this.mapLoader.getGraph().get(edge.to);
       if (!next) continue;
-      const role: NpcRole = i % 5 === 0 ? 'walker' : i % 3 === 0 ? 'shopper' : 'commuter';
+      const role: NpcRole = i % 5 === 0 || i < 10 ? 'walker' : i % 3 === 0 ? 'shopper' : 'commuter';
       this.spawnRoamingNpc(role, start, next, edge.width);
     }
 
@@ -947,6 +955,17 @@ export class PedestrianManager {
               npc.z = cz + (dzB >= 0 ? pz : -pz);
             }
           }
+        }
+      }
+
+      // Prevent pedestrians from walking or dodging across solid Race Course fences (gates remain open)
+      if (this.fenceColliders && distPlayer < 130) {
+        const res = this.fenceColliders.resolvePoint(npc.x, npc.z, 0.58);
+        if (res.collided) {
+          npc.x = res.x;
+          npc.z = res.z;
+          npc.lastSafeX = res.x;
+          npc.lastSafeZ = res.z;
         }
       }
 

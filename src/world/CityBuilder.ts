@@ -8,6 +8,7 @@ import { COLLISION_GROUPS } from '../physics/PhysicsWorld';
 import { createCityTextures, type CityTextureSet } from '../graphics/ProceduralTextures';
 import { LandmarkBuilder } from './LandmarkBuilder';
 import { InfrastructureBuilder, type InfraLampPlacement } from './InfrastructureBuilder';
+import { FenceColliderIndex, RaceCourseBuilder } from './RaceCourseBuilder';
 import { REPLACED_LANDMARK_BUILDING_IDS } from './LandmarkCatalog';
 import type { ManualWallFeature } from './ManualCorrections';
 
@@ -63,6 +64,8 @@ export class CityBuilder {
   private nightLampBudget = 8;
   private readonly landmarkBuilder: LandmarkBuilder;
   private readonly infraBuilder: InfrastructureBuilder;
+  private readonly raceCourseBuilder: RaceCourseBuilder;
+  public readonly fenceColliders = new FenceColliderIndex();
 
   private applyAntiTiling(mat: THREE.MeshStandardMaterial, freq: number, strength: number): void {
     mat.onBeforeCompile = (shader) => {
@@ -266,6 +269,7 @@ export class CityBuilder {
     // Geographic mode: no fabricated skyline boxes inside the mapped city.
     this.landmarkBuilder = new LandmarkBuilder(this.physics, this.waterMaterial);
     this.infraBuilder = new InfrastructureBuilder(this.physics);
+    this.raceCourseBuilder = new RaceCourseBuilder(this.physics);
   }
 
   public setAnisotropy(level: number): void {
@@ -367,6 +371,7 @@ export class CityBuilder {
       const idx = this.allLampPositions.indexOf(lp);
       if (idx >= 0) this.allLampPositions.splice(idx, 1);
     }
+    this.fenceColliders.removeChunk(key);
     this.built.delete(key);
   }
 
@@ -457,6 +462,23 @@ export class CityBuilder {
     if (manualWalls.length > 0) {
       this.buildManualWalls(manualWalls, detailGroup, bodies);
     }
+    const rcOut = this.raceCourseBuilder.buildForChunk(
+      chunk,
+      chunk.roads,
+      chunk.buildings,
+      roadClearance,
+      buildingsGroup,
+      minorGroup,
+      detailGroup,
+      farGroup,
+      bodies
+    );
+    for (const lp of rcOut.lamps) lampPlacements.push(lp);
+    if (rcOut.neemTrees.length > 0) this.buildNeemTrees(rcOut.neemTrees, detailGroup, false);
+    if (rcOut.gulmoharTrees.length > 0) this.buildNeemTrees(rcOut.gulmoharTrees, detailGroup, true);
+    if (rcOut.benches.length > 0) this.buildParkBenches(rcOut.benches, detailGroup);
+    if (rcOut.fenceSegments.length > 0) this.fenceColliders.addSegments(rcOut.fenceSegments);
+
     this.buildStreetLamps(lampPlacements, detailGroup);
     this.buildUtilityPolesAndWires(utilityPlacements, wireSegments, detailGroup);
     this.landmarkBuilder.buildChunkLandmarks(chunk, buildingsGroup, farGroup, bodies);

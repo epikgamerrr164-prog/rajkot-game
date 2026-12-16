@@ -104,6 +104,7 @@ async function initGame(): Promise<void> {
   const weather = new WeatherSystem(scene, sound);
   const traffic = new TrafficSystem(scene, physics, mapLoader, sound);
   const pedestrians = new PedestrianManager(scene, mapLoader, sound);
+  pedestrians.setFenceColliders(cityBuilder.fenceColliders);
   const shops = new ShopSystem(scene);
   const discovery = new LandmarkDiscovery();
   const postPipeline = new PostProcessingPipeline(renderer, scene, camera);
@@ -1114,6 +1115,10 @@ async function initGame(): Promise<void> {
       holes:c.buildings.reduce((n,b)=>n+(b.holes?.length??0),0)
     })),
     getChunkBuildSummary: () => cityBuilder.getChunkBuildSummary(),
+    getRaceCourseFenceStats: () => ({
+      segments: cityBuilder.fenceColliders.getSegmentCount(),
+      resolve: (x: number, z: number) => cityBuilder.fenceColliders.resolvePoint(x, z, 0.65),
+    }),
     openDevGisTools: (tab?: 'compare' | 'editor') => devMapTools?.show(tab ?? 'compare'),
     closeDevGisTools: () => devMapTools?.hide(),
     reloadManualCorrections: () => devMapTools?.reloadFromDisk(false),
