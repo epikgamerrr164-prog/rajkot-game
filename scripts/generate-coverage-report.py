@@ -6,6 +6,8 @@ ROOT = Path(__file__).resolve().parents[1]
 reconciled = json.loads((ROOT / "docs/geography/reconciliation.json").read_text(encoding="utf-8"))
 summary = json.loads((ROOT / "docs/geography/osm-structures-summary.json").read_text(encoding="utf-8"))
 prod = json.loads((ROOT / "docs/geography/production-baseline.json").read_text(encoding="utf-8"))
+topo_path = ROOT / "data-sources/road-topology.json"
+terrain_cuts_count = len(json.loads(topo_path.read_text(encoding="utf-8")).get("terrainCuts", [])) if topo_path.exists() else 0
 
 verify_path = Path(
     r"C:\Users\meetk\.gemini\antigravity\brain\3a30a385-616b-47b3-bc28-2939334858a2\scratch\gis_verify\verify-results.json"
@@ -36,7 +38,7 @@ lines = [
     f"| Building Footprints & Courtyard Holes | {reconciled.get('after'):,} footprints (`{counts.get('holes', 0)}` holes) | — | Overture `{reconciled.get('release')}` + OSM |",
     f"| Building Heights (Measured vs Estimated) | `{counts.get('source-reported', 0)}` exact + `{counts.get('estimated-from-floors', 0)}` floor-derived | `{counts.get('estimated-from-footprint-and-class', 0):,}` footprint+class height | `provenance.height` |",
     "| Building Roofs & Details | OSM `roof:shape` where present (`0`) | Architectural parapet/gabled/hipped/pyramidal, mumty, tanks, balconies, awnings | `roof.basis` |",
-    f"| Underpasses / Tunnels (`layer < 0` / `tunnel=yes`) | `{summary.get('underpasses', 0)}` OSM core segments across all chunks | `-5.5 m` depth & `85 m` approach ramps (`{summary.get('underpassApproachSegments', 0)}` approach segments), `{summary.get('terrainCuts', 0)}` terrain cuts | `estimated-clearance--5.5m-85m-approach` |",
+    f"| Underpasses / Tunnels (`layer < 0` / `tunnel=yes`) | `{summary.get('underpasses', 0)}` OSM core segments across all chunks | `-5.5 m` depth & `85 m` approach ramps (`{summary.get('underpassApproachSegments', 0)}` approach segments), `{terrain_cuts_count}` terrain cuts | `estimated-clearance--5.5m-85m-approach` |",
     f"| Bridges / Flyovers (`bridge=yes` / `layer=1`) | `{summary.get('layer1BridgesAndFlyovers', 0)}` OSM ways | `+5.4 m` clearance height, concrete NJ crash barriers, hammerhead piers, expansion joints | `estimated-clearance-5.4m-L1` |",
     f"| Stacked Upper Flyover (`layer=2`, Shree Ram) | `{summary.get('layer2StackedFlyovers', 0)}` OSM ways (`1314301336`, `1314301337`) | `+9.8 m` stacked clearance over L1 flyover & ground roads | `estimated-clearance-9.8m-L2` |",
     f"| Covered Passages (`covered=yes` / `building_passage`) | `{summary.get('coveredPassages', 0)}` OSM ways | Overhead `4.65 m` soffit & columns at grade | OSM tags |",
@@ -44,7 +46,7 @@ lines = [
     "",
     "## 3. Bridges, Flyovers & Underpasses Implemented",
     "",
-    f"- **Underpasses & Tunnels (`{summary.get('underpasses', 0)}` OSM core segments -> `{summary.get('terrainCuts', 0)}` localized constrained-Delaunay terrain cutouts):**",
+    f"- **Underpasses & Tunnels (`{summary.get('underpasses', 0)}` OSM core segments -> `{terrain_cuts_count}` localized constrained-Delaunay terrain cutouts):**",
     f"  - OSM Way IDs: `{', '.join(map(str, summary.get('underpassIds', [])))}` — includes `Kalawad Road Underpass` (5 ways), Amrapali/Mahila twin underpass (`1281392632`, `1281392634`), plus `374050014`, `378258428`, `897521256`, `897526980`, `948632796`.",
     f"- **Layer-1 Flyovers & Bridges (`{summary.get('layer1BridgesAndFlyovers', 0)}` segments):** Includes `Dr. B R Ambedkar Chowk Flyover`, `Nana Mava Circle Flyover` (`layer=1`), `Swami Vivekananda Flyover`, `150 Foot Ring Road Flyover`, `150Feet Ring Road Railway Flyover`, `AG Chowk Flyover`, `Bhavnagar Circle Flyover`, `Shahid Flyover`, `Jamnagar Bypass Flyover`, `Rajkot - Morbi Highway Flyover`, `Kesri Pool`, and `Victoria Pool`.",
     f"- **Layer-2 Stacked Flyover (`{summary.get('layer2StackedFlyovers', 0)}` segments):** `Shree Ram Flyover` (`1314301336`, `1314301337`) elevated at `+9.8 m` over ground and L1 tiers.",

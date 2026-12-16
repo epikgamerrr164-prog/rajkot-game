@@ -16,7 +16,7 @@
 | Building Footprints & Courtyard Holes | 103,410 footprints (`40` holes) | — | Overture `2026-11-18.0` + OSM |
 | Building Heights (Measured vs Estimated) | `1` exact + `11` floor-derived | `103,398` footprint+class height | `provenance.height` |
 | Building Roofs & Details | OSM `roof:shape` where present (`0`) | Architectural parapet/gabled/hipped/pyramidal, mumty, tanks, balconies, awnings | `roof.basis` |
-| Underpasses / Tunnels (`layer < 0` / `tunnel=yes`) | `12` OSM core segments across all chunks | `-5.5 m` depth & `85 m` approach ramps (`45` approach segments), `0` terrain cuts | `estimated-clearance--5.5m-85m-approach` |
+| Underpasses / Tunnels (`layer < 0` / `tunnel=yes`) | `12` OSM core segments across all chunks | `-5.5 m` depth & `85 m` approach ramps (`45` approach segments), `9` terrain cuts | `estimated-clearance--5.5m-85m-approach` |
 | Bridges / Flyovers (`bridge=yes` / `layer=1`) | `167` OSM ways | `+5.4 m` clearance height, concrete NJ crash barriers, hammerhead piers, expansion joints | `estimated-clearance-5.4m-L1` |
 | Stacked Upper Flyover (`layer=2`, Shree Ram) | `2` OSM ways (`1314301336`, `1314301337`) | `+9.8 m` stacked clearance over L1 flyover & ground roads | `estimated-clearance-9.8m-L2` |
 | Covered Passages (`covered=yes` / `building_passage`) | `5` OSM ways | Overhead `4.65 m` soffit & columns at grade | OSM tags |
@@ -24,7 +24,7 @@
 
 ## 3. Bridges, Flyovers & Underpasses Implemented
 
-- **Underpasses & Tunnels (`12` OSM core segments -> `0` localized constrained-Delaunay terrain cutouts):**
+- **Underpasses & Tunnels (`12` OSM core segments -> `9` localized constrained-Delaunay terrain cutouts):**
   - OSM Way IDs: `374050014, 378258428, 547762072, 547762073, 547762075, 897521256, 897526980, 948632796, 1281392632, 1281392634, 1328708694, 1328708696` — includes `Kalawad Road Underpass` (5 ways), Amrapali/Mahila twin underpass (`1281392632`, `1281392634`), plus `374050014`, `378258428`, `897521256`, `897526980`, `948632796`.
 - **Layer-1 Flyovers & Bridges (`167` segments):** Includes `Dr. B R Ambedkar Chowk Flyover`, `Nana Mava Circle Flyover` (`layer=1`), `Swami Vivekananda Flyover`, `150 Foot Ring Road Flyover`, `150Feet Ring Road Railway Flyover`, `AG Chowk Flyover`, `Bhavnagar Circle Flyover`, `Shahid Flyover`, `Jamnagar Bypass Flyover`, `Rajkot - Morbi Highway Flyover`, `Kesri Pool`, and `Victoria Pool`.
 - **Layer-2 Stacked Flyover (`2` segments):** `Shree Ram Flyover` (`1314301336`, `1314301337`) elevated at `+9.8 m` over ground and L1 tiers.
