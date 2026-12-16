@@ -1,11 +1,14 @@
-# Vehicle art: first hatchback gate
+# Vehicle art: import contract
 
-**No realistic vehicle model has been imported in this change.** Existing
-procedural vehicles remain visible and playable. `manifest.json` intentionally
-contains `hatchback: null`; it does not silently download or substitute a
-low-poly model. The CC0 Kenney Car Kit was reviewed but its stylized art does
-not meet the requested realistic standard:
-https://kenney.nl/assets/car-kit
+**Current fleet:** `manifest.json` references 14 local GLB models. See
+[ATTRIBUTION.md](ATTRIBUTION.md) for their Mint CC0 source ledger and preparation
+pipeline. Browser validation on 2026-12-16 reported all 14 models loaded.
+These are AI-generated textured meshes with opaque windows, not detailed
+vehicle interiors; closed-cabin first-person cameras use a windshield-brow view.
+
+The preparation checklist below describes the original hatchback import
+contract and desired authoring quality, rather than claiming every current
+model meets every interior-detail requirement.
 
 ## Obtain a source asset
 

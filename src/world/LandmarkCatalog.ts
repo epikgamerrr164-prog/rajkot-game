@@ -177,8 +177,8 @@ export const RAJKOT_LANDMARKS: RajkotLandmarkDef[] = [
     name: 'Rajkot Railway Station',
     gujaratiName: 'રાજકોટ જંક્શન રેલ્વે સ્ટેશન',
     category: 'station',
-    x: 1089,
-    z: -1810,
+    x: 1094,
+    z: -1789.5,
     lat: 22.3123,
     lon: 70.8026,
     chunkKey: 'c_1_-2',
@@ -186,8 +186,9 @@ export const RAJKOT_LANDMARKS: RajkotLandmarkDef[] = [
     discoverRadius: 95,
     replacedBuildingIds: [1082451768],
     description:
-      'Rajkot Junction broad-gauge railway terminal featuring cream-sandstone portico, illuminated clock tower, and 240m barrel-vault platform sheds.',
-    sourceNote: 'OSM train_station footprint 1082451768 & Rajkot Junction POI in c_1_-2.',
+      'Rajkot Junction broad-gauge railway terminal: 320 m heritage cream-sandstone station building with central clock tower and entrance portal, alongside verified OSM platforms and broad-gauge tracks.',
+    sourceNote:
+      'OSM train_station footprint 1082451768 & Rajkot Junction POI in c_1_-2; verified OSM railway tracks and platforms (1177943054/55) reconstructed alongside in VerifiedInfraData.ts.',
   },
   {
     id: 'swaminarayan-temple',
@@ -204,7 +205,7 @@ export const RAJKOT_LANDMARKS: RajkotLandmarkDef[] = [
     replacedBuildingIds: [475590831],
     description:
       'Pink-sandstone Swaminarayan temple compound on Kalawad Road featuring carved courtyard toran gate, mandapam hall, and triple shikhara spires.',
-    sourceNote: 'OSM 31-vertex compound 475590831 (79×57m) near KKV Chowk in c_-2_1.',
+    sourceNote: 'OSM 31-vertex compound 475590831 (~36×81m principal-axis footprint) near KKV Chowk in c_-2_1.',
   },
   {
     id: 'ring-road-150ft',
@@ -237,7 +238,7 @@ export const RAJKOT_LANDMARKS: RajkotLandmarkDef[] = [
     replacedBuildingIds: [1840408778],
     description:
       'Contemporary glass-and-ACP shopping mall complex fronting Kalawad Road with illuminated evening atrium canopy.',
-    sourceNote: 'Kalawad Rd commercial parcel 1840408778 (40×30m) in c_-3_1 (procedural recreation).',
+    sourceNote: 'Kalawad Rd commercial parcel 1840408778 (~29×29m principal-axis footprint) in c_-3_1 (procedural recreation).',
   },
   {
     id: 'raiya-circle',
@@ -270,7 +271,8 @@ export const RAJKOT_LANDMARKS: RajkotLandmarkDef[] = [
     replacedBuildingIds: [891069910],
     description:
       'Historic Rajkot Civil Aerodrome terminal & single-runway airside apron bordering Jamnagar Road / Airport Road (distinct from Rajkot International Airport at Hirasar 20 km east).',
-    sourceNote: 'OSM terminal footprint 891069910 (-1006, -1419) & zero-building aerodrome clearing across c_-2_-2 / c_-1_-2; runway markings & ATC tower procedurally reconstructed.',
+    sourceNote:
+      'OSM terminal footprint 891069910 (-1004, -1420) and real tower building 911843895; verified OSM runway 891069901 (05/23) and aeroway aprons/taxiways rebuilt from live Overpass/OSM geometry. 45 m runway width, markings, fences and parked aircraft are procedural approximations.',
   },
 ];
 

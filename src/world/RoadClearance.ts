@@ -1,9 +1,21 @@
 type Point = readonly [number, number];
+export interface NearestCarriageway {
+  /** Closest point on the carriageway centreline. */
+  x: number;
+  z: number;
+  halfWidth: number;
+  oneway: boolean;
+  /** Unit direction of the carriageway segment (from segment start to end). */
+  ux: number;
+  uz: number;
+}
 export interface ClearanceRoad {
   points: Point[];
   width: number;
   bridge?: boolean;
   highway: string;
+  oneway?: boolean;
+  id?: number;
 }
 interface Segment { road: ClearanceRoad; a: Point; b: Point; width: number }
 const CELL = 64;
@@ -98,5 +110,46 @@ export class RoadClearance {
       }
     }
     return false;
+  }
+
+  /**
+   * Returns the nearest carriageway covering (x, z) within `margin` beyond its edge,
+   * together with the projected centreline point, half-width, direction and oneway flag.
+   */
+  public nearestCarriageway(x: number, z: number, margin = 1.6): NearestCarriageway | null {
+    const cx = Math.floor(x / CELL);
+    const cz = Math.floor(z / CELL);
+    let best: NearestCarriageway | null = null;
+    let bestExcess = Infinity;
+    for (let ix = cx - 1; ix <= cx + 1; ix++) {
+      for (let iz = cz - 1; iz <= cz + 1; iz++) {
+        const segs = this.cells.get(`${ix},${iz}`);
+        if (!segs) continue;
+        for (const s of segs) {
+          const dx = s.b[0] - s.a[0];
+          const dz = s.b[1] - s.a[1];
+          const l2 = dx * dx + dz * dz;
+          if (l2 < 1e-4) continue;
+          const t = Math.max(0, Math.min(1, ((x - s.a[0]) * dx + (z - s.a[1]) * dz) / l2));
+          const px = s.a[0] + dx * t;
+          const pz = s.a[1] + dz * t;
+          const d = Math.hypot(x - px, z - pz);
+          const excess = d - (s.width * 0.5 + margin);
+          if (excess <= 0 && excess < bestExcess) {
+            const len = Math.sqrt(l2);
+            bestExcess = excess;
+            best = {
+              x: px,
+              z: pz,
+              halfWidth: s.width * 0.5,
+              oneway: !!s.road.oneway,
+              ux: dx / len,
+              uz: dz / len,
+            };
+          }
+        }
+      }
+    }
+    return best;
   }
 }

@@ -779,7 +779,7 @@ export class HUD {
   }
 
   public isGameplayPausedByUI(): boolean {
-    return this.uiMode !== 'playing' || (this.activeSection !== 'none' && this.activeSection !== 'pause' ? true : this.activeSection !== 'none');
+    return this.uiMode !== 'playing' || this.activeSection !== 'none';
   }
 
   public isDebugVisible(): boolean {
@@ -907,6 +907,12 @@ export class HUD {
       return;
     }
     if (this.uiMode === 'playing') {
+      if (this.activeSection !== 'none') {
+        // A gameplay modal (map, missions, character, shop…) is open on top of live play:
+        // ESC dismisses the modal and returns straight to play instead of pausing.
+        this.closeAllModals(true);
+        return;
+      }
       this.cb.onRequestPause();
       return;
     }

@@ -244,8 +244,15 @@ export class LandmarkBuilder {
         angle = Math.atan2(dx, dz);
       }
     }
-    const cos = Math.cos(-angle);
-    const sin = Math.sin(-angle);
+    // Canonical principal-axis heading in (-PI/2, PI/2]: local +X points roughly east
+    // and local +Z points roughly south, matching how three.js rotates the landmark group.
+    while (angle > Math.PI / 2) angle -= Math.PI;
+    while (angle <= -Math.PI / 2) angle += Math.PI;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    // three.js rotation.y = angle maps local (u, v) to world (u*cos + v*sin, -u*sin + v*cos),
+    // so the inverse projection into the footprint's local frame is:
+    //   u = x*cos - z*sin,  v = x*sin + z*cos
     let minU = Infinity,
       maxU = -Infinity,
       minV = Infinity,
@@ -261,11 +268,11 @@ export class LandmarkBuilder {
     const cu = (minU + maxU) * 0.5;
     const cv = (minV + maxV) * 0.5;
     return {
-      cx: cu * Math.cos(angle) - cv * Math.sin(angle),
-      cz: cu * Math.sin(angle) + cv * Math.cos(angle),
+      cx: cu * cos + cv * sin,
+      cz: -cu * sin + cv * cos,
       lenX: Math.max(4, maxU - minU),
       lenZ: Math.max(4, maxV - minV),
-      angle: -angle,
+      angle,
     };
   }
 
@@ -689,67 +696,79 @@ export class LandmarkBuilder {
     const b = this.findBuilding(chunk, 1082451768);
     const box = b
       ? this.getRingAngle(b.ring)
-      : { cx: 1089, cz: -1810, lenX: 36, lenZ: 240, angle: -0.22 };
+      : { cx: 1094, cz: -1789.5, lenX: 14.8, lenZ: 319.5, angle: 0.219 };
     const sx = box.cx;
     const sz = box.cz;
-    const spanZ = Math.min(240, Math.max(90, box.lenZ));
-    const spanX = Math.min(48, Math.max(24, box.lenX));
+    // Real OSM train_station footprint 1082451768 is a 15 m x 320 m long concourse building running
+    // along the west side of the platforms. Clamp only slightly so the heritage facade stays in footprint;
+    // the adjacent mapped platforms/tracks are generated from VerifiedInfraData by InfrastructureBuilder.
+    const spanZ = Math.min(314, Math.max(90, box.lenZ));
+    const spanX = Math.min(18, Math.max(10, box.lenX));
 
     const st = new THREE.Group();
     st.position.set(sx, 0, sz);
     st.rotation.y = box.angle;
     const batch = new PartBatcher();
+    const halfW = spanX * 0.5;
 
-    // Platform 1 (west headhouse concourse island) & Platform 2 (east island canopy platform), leaving open track bays
-    const p1W = Math.max(12, spanX * 0.54);
-    const p1X = -(spanX * 0.5) + p1W * 0.5;
-    batch.add(new THREE.BoxGeometry(p1W, 0.9, spanZ), this.creamStoneMat, p1X, 0.45, 0);
-    batch.add(new THREE.BoxGeometry(5.2, 0.9, spanZ * 0.92), this.creamStoneMat, 14, 0.45, 0);
+    // Plinth, cream-sandstone concourse block and layered roof slabs
+    batch.add(new THREE.BoxGeometry(spanX + 1.4, 0.7, spanZ + 1.2), this.warmSandstoneMat, 0, 0.35, 0);
+    batch.add(new THREE.BoxGeometry(spanX, 8.2, spanZ), this.creamStoneMat, 0, 4.5, 0);
+    batch.add(new THREE.BoxGeometry(spanX + 0.55, 0.4, spanZ + 0.3), this.warmSandstoneMat, 0, 8.72, 0);
+    batch.add(new THREE.BoxGeometry(spanX + 1.5, 0.55, spanZ + 1.1), this.acpCladMat, 0, 9.1, 0);
+    batch.add(new THREE.BoxGeometry(spanX * 0.62, 0.7, spanZ + 0.4), this.roofTileMat, 0, 9.65, 0);
 
-    const hx = -(spanX * 0.5 - 6);
-    batch.add(new THREE.BoxGeometry(11, 9.2, 52), this.creamStoneMat, hx, 4.6, 0);
-    batch.add(new THREE.BoxGeometry(11.6, 1.4, 53), this.acpCladMat, hx, 9.4, 0);
-    // Arched facade windows along terminal headhouse
-    for (let z = -22; z <= 22; z += 6) {
-      batch.add(new THREE.BoxGeometry(0.25, 3.2, 2.8), this.windowDarkMat, hx - 5.55, 3.4, z);
-      batch.add(new THREE.BoxGeometry(0.25, 2.4, 2.8), this.windowDarkMat, hx - 5.55, 6.8, z);
-    }
-
-    batch.add(new THREE.BoxGeometry(7.2, 18.5, 7.2), this.warmSandstoneMat, hx, 9.25, 0);
-    const clockFaceMat = this.makeEmissiveMat(0xfef3c7, 0xfde68a);
-    batch.add(new THREE.CylinderGeometry(1.5, 1.5, 0.25, 18), clockFaceMat, hx - 3.65, 15.0, 0, 0, 0, Math.PI / 2);
-    batch.add(new THREE.ConeGeometry(4.8, 3.6, 4), this.roofTileMat, hx, 20.3, 0, Math.PI / 4);
-
-    const canopyMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.52, metalness: 0.45 });
-    const postGeo = new THREE.CylinderGeometry(0.2, 0.24, 6.0, 8);
-    const canopyGeo = new THREE.CylinderGeometry(5.2, 5.2, spanZ * 0.88, 12, 1, false, -Math.PI * 0.5, Math.PI);
-    for (const laneX of [p1X + p1W * 0.5 - 2.6, 14]) {
-      batch.add(canopyGeo, canopyMat, laneX, 6.2, 0, 0, Math.PI / 2, 0, 1, 1, 0.38);
-      for (let pz = -spanZ * 0.4; pz <= spanZ * 0.4; pz += 22) {
-        batch.add(postGeo, this.darkSteelMat, laneX, 3.0, pz);
+    // West (city-side) facade: rhythmic pilasters, arched window bays & lower arcade openings
+    for (let z = -spanZ * 0.47; z <= spanZ * 0.47; z += 6.4) {
+      batch.add(new THREE.BoxGeometry(0.42, 7.6, 0.85), this.warmSandstoneMat, -halfW - 0.14, 4.35, z);
+      if (Math.abs(z) > 9) {
+        batch.add(new THREE.BoxGeometry(0.22, 2.9, 2.6), this.windowDarkMat, -halfW - 0.06, 2.55, z + 3.2);
+        batch.add(new THREE.CylinderGeometry(1.3, 1.3, 0.22, 12, 1, false, 0, Math.PI), this.windowDarkMat, -halfW - 0.06, 4.0, z + 3.2, 0, 0, Math.PI / 2);
+        batch.add(new THREE.BoxGeometry(0.22, 2.1, 2.2), this.windowDarkMat, -halfW - 0.06, 6.45, z + 3.2);
       }
     }
+    // East (platform-side) glazing bays facing the verified platforms
+    for (let z = -spanZ * 0.44; z <= spanZ * 0.44; z += 12.8) {
+      batch.add(new THREE.BoxGeometry(0.2, 2.6, 4.2), this.windowDarkMat, halfW + 0.05, 5.4, z);
+    }
+
+    // Central entrance block with clock tower protruding toward the city-side forecourt
+    const tx = -(halfW + 2.4);
+    const tz = 0;
+    batch.add(new THREE.BoxGeometry(8.2, 14.6, 12.4), this.warmSandstoneMat, tx, 7.3, tz);
+    batch.add(new THREE.BoxGeometry(8.9, 0.55, 13.1), this.creamStoneMat, tx, 14.6, tz);
+    batch.add(new THREE.BoxGeometry(6.4, 5.2, 6.4), this.creamStoneMat, tx, 17.45, tz);
+    batch.add(new THREE.BoxGeometry(7.0, 0.5, 7.0), this.warmSandstoneMat, tx, 20.1, tz);
+    const clockFaceMat = this.makeEmissiveMat(0xfef3c7, 0xfde68a);
+    batch.add(new THREE.CylinderGeometry(1.45, 1.45, 0.25, 18), clockFaceMat, tx - 3.28, 17.5, tz, 0, 0, Math.PI / 2);
+    batch.add(new THREE.ConeGeometry(4.9, 4.2, 4), this.roofTileMat, tx, 22.45, tz, Math.PI / 4);
+    // Arched entrance portal on the west face of the tower
+    batch.add(new THREE.BoxGeometry(0.3, 4.2, 3.8), this.windowDarkMat, tx - 4.14, 2.7, tz);
+    batch.add(new THREE.CylinderGeometry(1.9, 1.9, 0.3, 14, 1, false, 0, Math.PI), this.windowDarkMat, tx - 4.14, 4.8, tz, 0, 0, Math.PI / 2);
     batch.flushInto(st);
 
-    const stSign = this.createSignBoard(18, 2.4, 'RAJKOT JUNCTION RAILWAY', 'રાજકોટ જંક્શન રેલ્વે સ્ટેશન', false);
+    const stSign = this.createSignBoard(19, 2.3, 'RAJKOT JUNCTION RAILWAY', 'રાજકોટ જંક્શન રેલ્વે સ્ટેશન', false);
     stSign.rotation.y = -Math.PI / 2;
-    stSign.position.set(hx - 6.0, 9.6, 0);
+    stSign.position.set(tx - 4.3, 10.9, 0);
     st.add(stSign);
     buildingsGroup.add(st);
 
-    const farSt = new THREE.Mesh(new THREE.BoxGeometry(spanX * 0.65, 11, spanZ * 0.88), this.creamStoneMat);
-    farSt.position.set(sx, 5.5, sz);
+    const farSt = new THREE.Mesh(new THREE.BoxGeometry(spanX + 1.2, 12.4, spanZ + 0.8), this.creamStoneMat);
+    farSt.position.set(sx, 6.2, sz);
     farSt.rotation.y = box.angle;
     farGroup.add(farSt);
 
     bodies.push(
+      this.physics.addStaticBox(sx, 4.6, sz, spanX * 0.5, 4.6, spanZ * 0.5, box.angle)
+    );
+    bodies.push(
       this.physics.addStaticBox(
-        sx - Math.cos(box.angle) * (spanX * 0.32),
-        4.6,
-        sz + Math.sin(box.angle) * (spanX * 0.32),
-        6.0,
-        4.6,
-        26,
+        sx + tx * Math.cos(box.angle),
+        7.3,
+        sz - tx * Math.sin(box.angle),
+        4.1,
+        7.3,
+        6.2,
         box.angle
       )
     );
@@ -907,7 +926,7 @@ export class LandmarkBuilder {
     const b = this.findBuilding(chunk, 891069910);
     const box = b
       ? this.getRingAngle(b.ring)
-      : { cx: -1006, cz: -1419, lenX: 72, lenZ: 22, angle: 0.72 };
+      : { cx: -1004.2, cz: -1420, lenX: 50.1, lenZ: 102.6, angle: -0.839 };
 
     const g = new THREE.Group();
     g.position.set(box.cx, 0, box.cz);

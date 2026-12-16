@@ -83,6 +83,8 @@ interface NpcAgent {
   walkPhase: number;
   lodLeftLeg: THREE.Object3D;
   lodRightLeg: THREE.Object3D;
+  lastSafeX?: number;
+  lastSafeZ?: number;
 }
 
 const MALE_NAMES = ['Aarav', 'Rohan', 'Kiran', 'Bhavesh', 'Harsh', 'Pratik', 'Jayesh', 'Mahesh', 'Dev', 'Nikhil', 'Sagar', 'Tushar'];
@@ -909,11 +911,20 @@ export class PedestrianManager {
         }
       }
 
-      // Keep NPCs out of restricted airside runway & active rail track corridors
+      // Keep NPCs out of verified airside (runway/aprons/terminal) & active rail trackbeds.
+      // Path nodes are filtered on spawn; if a dodge or correction nudges an NPC inside,
+      // pull it straight back to its last valid position rather than teleporting to a fixed row.
       if (isRestrictedAirsideOrRailZone(npc.x, npc.z)) {
-        if (npc.z <= -1480 && npc.z >= -1955 && npc.x >= -1455 && npc.x <= -740) {
-          npc.z = -1476;
+        if (npc.lastSafeX !== undefined && npc.lastSafeZ !== undefined) {
+          npc.x = npc.lastSafeX;
+          npc.z = npc.lastSafeZ;
+        } else {
+          npc.x = npc.fromNode.x;
+          npc.z = npc.fromNode.z;
         }
+      } else {
+        npc.lastSafeX = npc.x;
+        npc.lastSafeZ = npc.z;
       }
 
       // Building AABB containment avoidance + peer spacing (for nearby NPCs only)

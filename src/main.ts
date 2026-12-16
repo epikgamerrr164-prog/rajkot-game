@@ -798,7 +798,8 @@ async function initGame(): Promise<void> {
     if (uiMode !== 'playing' || hud.getActiveSection() !== 'none') {
       if (e.code === kb.map && hud.getActiveSection() === 'map' && !e.repeat) {
         e.preventDefault();
-        hud.closeAllModals(true);
+        // ESC-equivalent close: returns to pause menu when opened from pause, otherwise to gameplay/menu.
+        hud.closeSubModal();
       }
       return;
     }
@@ -1054,6 +1055,16 @@ async function initGame(): Promise<void> {
     setOutfit,
     getPlayerPos: () => player.getPosition(),
     getCameraPos: () => camera.position.clone(),
+    setDebugCamera: (px: number, py: number, pz: number, tx: number, ty: number, tz: number) => {
+      debugCamPos = new THREE.Vector3(px, py, pz);
+      debugCamLookAt = new THREE.Vector3(tx, ty, tz);
+      return true;
+    },
+    clearDebugCamera: () => {
+      debugCamPos = null;
+      debugCamLookAt = null;
+      return true;
+    },
     getStance: () => player.getStance(),
     isCrouched: () => player.isCrouched(),
     getCameraMode: () => player.getCameraMode(),
@@ -1246,6 +1257,9 @@ async function initGame(): Promise<void> {
   let currentFps = 60;
   let lastMissionSig = '';
   const camRightVec = new THREE.Vector3();
+  // Automated validation / screenshot free camera (inactive unless set via debug handle)
+  let debugCamPos: THREE.Vector3 | null = null;
+  let debugCamLookAt: THREE.Vector3 | null = null;
 
   let lastDrawCalls = 0;
   let lastTriangles = 0;
@@ -1283,6 +1297,10 @@ async function initGame(): Promise<void> {
       player.update(dt, camera);
       vehicles.update(dt, camera, atmosphere.nightFactor);
       player.updateInVehicle(dt);
+      if (debugCamPos && debugCamLookAt) {
+        camera.position.copy(debugCamPos);
+        camera.lookAt(debugCamLookAt);
+      }
     }
 
     weather.update(dt, focusPos.x, focusPos.z, atmosphere.nightFactor);

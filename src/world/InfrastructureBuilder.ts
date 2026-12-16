@@ -3,29 +3,356 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type * as CANNON from 'cannon-es';
 import type { AreaData, OsmChunk, RoadData } from '../types/world';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
-import type { RoadClearance } from './RoadClearance';
+import type { NearestCarriageway, RoadClearance } from './RoadClearance';
+import {
+  RUNWAY,
+  VERIFIED_AEROWAY,
+  VERIFIED_PLATFORMS,
+  VERIFIED_RAILS,
+} from './VerifiedInfraData';
 
 export interface InfraLampPlacement {
   pos: THREE.Vector3;
   yaw: number;
 }
 
+type Pt = [number, number];
+type Quad = [Pt, Pt, Pt, Pt];
+
+// ---------------------------------------------------------------------------
+// Geometry helpers shared by the verified airport & railway reconstruction
+// ---------------------------------------------------------------------------
+
+function pointInPoly(x: number, z: number, poly: readonly Pt[]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i][0];
+    const zi = poly[i][1];
+    const xj = poly[j][0];
+    const zj = poly[j][1];
+    if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function distToSeg(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const l2 = dx * dx + dz * dz;
+  let t = l2 > 0 ? ((px - ax) * dx + (pz - az) * dz) / l2 : 0;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
+}
+
+function distToPolyline(px: number, pz: number, pts: readonly Pt[]): number {
+  let m = Infinity;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const d = distToSeg(px, pz, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
+    if (d < m) m = d;
+  }
+  return m;
+}
+
+function segIntersect(a: Pt, b: Pt, c: Pt, d: Pt): Pt | null {
+  const rx = b[0] - a[0];
+  const rz = b[1] - a[1];
+  const sx = d[0] - c[0];
+  const sz = d[1] - c[1];
+  const den = rx * sz - rz * sx;
+  if (Math.abs(den) < 1e-9) return null;
+  const qx = c[0] - a[0];
+  const qz = c[1] - a[1];
+  const t = (qx * sz - qz * sx) / den;
+  const u = (qx * rz - qz * rx) / den;
+  if (t < 0 || t > 1 || u < 0 || u > 1) return null;
+  return [a[0] + rx * t, a[1] + rz * t];
+}
+
+function chunkRect(key: string): [number, number, number, number] | null {
+  const m = /^c_(-?\d+)_(-?\d+)$/.exec(key);
+  if (!m) return null;
+  const ix = Number(m[1]);
+  const iz = Number(m[2]);
+  return [ix * 1000, iz * 1000, ix * 1000 + 1000, iz * 1000 + 1000];
+}
+
+/** Sutherland–Hodgman clip of a simple polygon against an axis-aligned chunk rectangle. */
+function clipPolyToRect(poly: readonly Pt[], x0: number, z0: number, x1: number, z1: number): Pt[] {
+  let out: Pt[] = [];
+  for (const p of poly) {
+    const prev = out[out.length - 1];
+    if (!prev || prev[0] !== p[0] || prev[1] !== p[1]) out.push([p[0], p[1]]);
+  }
+  if (out.length > 1 && out[0][0] === out[out.length - 1][0] && out[0][1] === out[out.length - 1][1]) out.pop();
+  if (out.length < 3) return [];
+  const clip = (inside: (p: Pt) => boolean, cut: (a: Pt, b: Pt) => Pt) => {
+    if (out.length === 0) return;
+    const next: Pt[] = [];
+    for (let i = 0; i < out.length; i++) {
+      const cur = out[i];
+      const prev = out[(i + out.length - 1) % out.length];
+      const cIn = inside(cur);
+      const pIn = inside(prev);
+      if (cIn) {
+        if (!pIn) next.push(cut(prev, cur));
+        next.push(cur);
+      } else if (pIn) {
+        next.push(cut(prev, cur));
+      }
+    }
+    out = next;
+  };
+  clip(
+    (p) => p[0] >= x0,
+    (a, b) => [x0, a[1] + ((b[1] - a[1]) * (x0 - a[0])) / (b[0] - a[0])]
+  );
+  clip(
+    (p) => p[0] <= x1,
+    (a, b) => [x1, a[1] + ((b[1] - a[1]) * (x1 - a[0])) / (b[0] - a[0])]
+  );
+  clip(
+    (p) => p[1] >= z0,
+    (a, b) => [a[0] + ((b[0] - a[0]) * (z0 - a[1])) / (b[1] - a[1]), z0]
+  );
+  clip(
+    (p) => p[1] <= z1,
+    (a, b) => [a[0] + ((b[0] - a[0]) * (z1 - a[1])) / (b[1] - a[1]), z1]
+  );
+  return out;
+}
+
+/** Liang–Barsky segment clip against a chunk rectangle. */
+function clipSegToRect(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  x0: number,
+  z0: number,
+  x1: number,
+  z1: number
+): [number, number, number, number] | null {
+  let t0 = 0;
+  let t1 = 1;
+  const dx = bx - ax;
+  const dz = bz - az;
+  const p = [-dx, dx, -dz, dz];
+  const q = [ax - x0, x1 - ax, az - z0, z1 - az];
+  for (let i = 0; i < 4; i++) {
+    if (p[i] === 0) {
+      if (q[i] < 0) return null;
+    } else {
+      const r = q[i] / p[i];
+      if (p[i] < 0) {
+        if (r > t1) return null;
+        if (r > t0) t0 = r;
+      } else {
+        if (r < t0) return null;
+        if (r < t1) t1 = r;
+      }
+    }
+  }
+  if (t1 - t0 < 1e-6) return null;
+  return [ax + t0 * dx, az + t0 * dz, ax + t1 * dx, az + t1 * dz];
+}
+
+/** Miter-scaled 2D normals for an open polyline. */
+function polylineNormals(pts: readonly Pt[]): Pt[] {
+  const n = pts.length;
+  const segN: Pt[] = [];
+  for (let i = 0; i < n - 1; i++) {
+    const dx = pts[i + 1][0] - pts[i][0];
+    const dz = pts[i + 1][1] - pts[i][1];
+    const len = Math.hypot(dx, dz) || 1;
+    segN.push([-dz / len, dx / len]);
+  }
+  const out: Pt[] = [];
+  for (let i = 0; i < n; i++) {
+    if (i === 0) out.push(segN[0]);
+    else if (i === n - 1) out.push(segN[n - 2]);
+    else {
+      const a = segN[i - 1];
+      const b = segN[i];
+      let mx = a[0] + b[0];
+      let mz = a[1] + b[1];
+      const ml = Math.hypot(mx, mz);
+      if (ml < 1e-4) {
+        out.push(a);
+      } else {
+        mx /= ml;
+        mz /= ml;
+        const scale = Math.min(2.2, 1 / Math.max(0.35, mx * a[0] + mz * a[1]));
+        out.push([mx * scale, mz * scale]);
+      }
+    }
+  }
+  return out;
+}
+
+function ribbonQuads(pts: readonly Pt[], halfW: number): Quad[] {
+  if (pts.length < 2) return [];
+  const offs = polylineNormals(pts);
+  const quads: Quad[] = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const oa = offs[i];
+    const ob = offs[i + 1];
+    quads.push([
+      [a[0] + oa[0] * halfW, a[1] + oa[1] * halfW],
+      [a[0] - oa[0] * halfW, a[1] - oa[1] * halfW],
+      [b[0] - ob[0] * halfW, b[1] - ob[1] * halfW],
+      [b[0] + ob[0] * halfW, b[1] + ob[1] * halfW],
+    ]);
+  }
+  return quads;
+}
+
+function offsetPolyline(pts: readonly Pt[], offset: number): Pt[] {
+  const offs = polylineNormals(pts);
+  return pts.map((p, i) => [p[0] + offs[i][0] * offset, p[1] + offs[i][1] * offset] as Pt);
+}
+
+function flatQuad(ax: number, az: number, bx: number, bz: number, halfW: number): Quad {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const len = Math.hypot(dx, dz) || 1;
+  const nx = (-dz / len) * halfW;
+  const nz = (dx / len) * halfW;
+  return [
+    [ax + nx, az + nz],
+    [ax - nx, az - nz],
+    [bx - nx, bz - nz],
+    [bx + nx, bz + nz],
+  ];
+}
+
+/** Triangulates XZ polygons into a flat, upward-facing indexed-free geometry. */
+function makeFlatGeometry(polys: readonly (readonly Pt[])[], y: number): THREE.BufferGeometry | null {
+  const pos: number[] = [];
+  for (const poly of polys) {
+    if (poly.length < 3) continue;
+    const contour = poly.map((p) => new THREE.Vector2(p[0], p[1]));
+    let faces: number[][];
+    try {
+      faces = THREE.ShapeUtils.triangulateShape(contour, []);
+    } catch {
+      continue;
+    }
+    for (const f of faces) {
+      const a = poly[f[0]];
+      const b = poly[f[1]];
+      const c = poly[f[2]];
+      if (!a || !b || !c) continue;
+      const crossY = (b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1]);
+      if (crossY >= 0) pos.push(a[0], y, a[1], b[0], y, b[1], c[0], y, c[1]);
+      else pos.push(a[0], y, a[1], c[0], y, c[1], b[0], y, b[1]);
+    }
+  }
+  if (pos.length === 0) return null;
+  const tri = new Float32Array(pos);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(tri, 3));
+  const normals = new Float32Array(tri.length);
+  for (let i = 1; i < normals.length; i += 3) normals[i] = 1;
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array((tri.length / 3) * 2), 2));
+  return geo;
+}
+
+/** Raised slab geometry: flat top + vertical perimeter skirt (render with DoubleSide material). */
+function makeSlabGeometry(polys: readonly (readonly Pt[])[], height: number): THREE.BufferGeometry | null {
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const pushTri = (
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+    cx: number,
+    cy: number,
+    cz: number,
+    nx: number,
+    ny: number,
+    nz: number
+  ) => {
+    pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+    nor.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+  };
+  for (const poly of polys) {
+    if (poly.length < 3) continue;
+    const contour = poly.map((p) => new THREE.Vector2(p[0], p[1]));
+    let faces: number[][];
+    try {
+      faces = THREE.ShapeUtils.triangulateShape(contour, []);
+    } catch {
+      continue;
+    }
+    for (const f of faces) {
+      const a = poly[f[0]];
+      const b = poly[f[1]];
+      const c = poly[f[2]];
+      if (!a || !b || !c) continue;
+      const crossY = (b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1]);
+      if (crossY >= 0) pushTri(a[0], height, a[1], b[0], height, b[1], c[0], height, c[1], 0, 1, 0);
+      else pushTri(a[0], height, a[1], c[0], height, c[1], b[0], height, b[1], 0, 1, 0);
+    }
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      const dx = b[0] - a[0];
+      const dz = b[1] - a[1];
+      const len = Math.hypot(dx, dz) || 1;
+      const nx = dz / len;
+      const nz = -dx / len;
+      pushTri(a[0], 0, a[1], b[0], 0, b[1], b[0], height, b[1], nx, 0, nz);
+      pushTri(a[0], 0, a[1], b[0], height, b[1], a[0], height, a[1], nx, 0, nz);
+    }
+  }
+  if (pos.length === 0) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
+  return geo;
+}
+
+const AIRPORT_ZONE_BOUNDS = { x0: -1920, x1: -560, z0: -2180, z1: -840 };
+const RAIL_ZONE_BOUNDS = { x0: 720, x1: 1480, z0: -2480, z1: -1290 };
+const AIRSIDE_ZONE_POLYS: readonly (readonly Pt[])[] = VERIFIED_AEROWAY.filter(
+  (w) => w.kind === 'apron' || w.kind === 'terminal' || w.kind === 'tower'
+).map((w) => w.pts);
+const TAXIWAY_ZONE_LINES: readonly (readonly Pt[])[] = VERIFIED_AEROWAY.filter(
+  (w) => w.kind === 'taxiway'
+).map((w) => w.pts);
+const PLATFORM_POLYS: readonly (readonly Pt[])[] = VERIFIED_PLATFORMS.map((p) => p.pts);
+
 /**
- * Spatial exclusion zones for AI traffic and pedestrian spawns/routing:
- * - Old Airport airside runway & aircraft apron (north of terminal forecourt road)
- * - Active broad-gauge railway trackbed at Rajkot Junction (keeps AI inside valid road crossings)
+ * Spatial exclusion zones for AI traffic and pedestrian spawns/routing, derived from the
+ * verified OSM aeroway / railway geometry (not a guessed rectangular box):
+ * - Old Rajkot Airport: runway 05/23 strip, paved aprons, terminal/tower footprints and taxiways
+ * - Rajkot Junction railway: active broad-gauge trackbeds and mapped platforms
  */
 export function isRestrictedAirsideOrRailZone(x: number, z: number): boolean {
-  // 1. Old Airport airside runway/apron (public Airport Road forecourt south at z > -1480 stays open)
-  if (x >= -1455 && x <= -740 && z >= -1955 && z <= -1480) return true;
-  // 2. Rajkot Junction dual broad-gauge track corridor (excludes road nodes inside trackbed)
-  const sin = Math.sin(-0.22);
-  const cos = Math.cos(-0.22);
-  const dx = x - 1101;
-  const dz = z + 1810;
-  const lat = Math.abs(dx * (-cos) + dz * sin);
-  const along = Math.abs(dx * sin + dz * cos);
-  if (lat < 5.6 && along < 230) return true;
+  if (x > AIRPORT_ZONE_BOUNDS.x0 && x < AIRPORT_ZONE_BOUNDS.x1 && z > AIRPORT_ZONE_BOUNDS.z0 && z < AIRPORT_ZONE_BOUNDS.z1) {
+    if (distToPolyline(x, z, RUNWAY.pts) < RUNWAY.widthM * 0.5 + 1.5) return true;
+    for (const poly of AIRSIDE_ZONE_POLYS) {
+      if (pointInPoly(x, z, poly)) return true;
+    }
+    for (const line of TAXIWAY_ZONE_LINES) {
+      if (distToPolyline(x, z, line) < 7) return true;
+    }
+  }
+  if (x > RAIL_ZONE_BOUNDS.x0 && x < RAIL_ZONE_BOUNDS.x1 && z > RAIL_ZONE_BOUNDS.z0 && z < RAIL_ZONE_BOUNDS.z1) {
+    for (const r of VERIFIED_RAILS) {
+      if (distToPolyline(x, z, r.pts) < 4.6) return true;
+    }
+    for (const poly of PLATFORM_POLYS) {
+      if (pointInPoly(x, z, poly)) return true;
+    }
+  }
   return false;
 }
 
@@ -50,7 +377,6 @@ export class InfrastructureBuilder {
   private readonly planterSoilMat: THREE.MeshStandardMaterial;
   private readonly shrubMat: THREE.MeshStandardMaterial;
   private readonly concreteJerseyMat: THREE.MeshStandardMaterial;
-  private readonly guardrailSteelMat: THREE.MeshStandardMaterial;
   private readonly laneWhiteMat: THREE.MeshStandardMaterial;
   private readonly hazardYellowMat: THREE.MeshStandardMaterial;
   private readonly ironMat: THREE.MeshStandardMaterial;
@@ -58,7 +384,11 @@ export class InfrastructureBuilder {
   private readonly runwayAsphaltMat: THREE.MeshStandardMaterial;
   private readonly aircraftWhiteMat: THREE.MeshStandardMaterial;
   private readonly aircraftAccentMat: THREE.MeshStandardMaterial;
-  private readonly terminalGlassMat: THREE.MeshPhysicalMaterial;
+  private readonly apronAsphaltMat: THREE.MeshStandardMaterial;
+  private readonly taxiwayAsphaltMat: THREE.MeshStandardMaterial;
+  private readonly platformMat: THREE.MeshStandardMaterial;
+  private readonly railSteelMat: THREE.MeshStandardMaterial;
+  private readonly fencePanelMat: THREE.MeshStandardMaterial;
 
   constructor(physics: PhysicsWorld) {
     this.physics = physics;
@@ -67,7 +397,6 @@ export class InfrastructureBuilder {
     this.planterSoilMat = new THREE.MeshStandardMaterial({ color: 0x5c4738, roughness: 0.96 });
     this.shrubMat = new THREE.MeshStandardMaterial({ color: 0x2f7a3e, roughness: 0.86 });
     this.concreteJerseyMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.88 });
-    this.guardrailSteelMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.42, metalness: 0.72 });
     this.laneWhiteMat = new THREE.MeshStandardMaterial({
       color: 0xf8fafc,
       roughness: 0.72,
@@ -81,12 +410,27 @@ export class InfrastructureBuilder {
     this.runwayAsphaltMat = new THREE.MeshStandardMaterial({ color: 0x262b30, roughness: 0.86 });
     this.aircraftWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.28, metalness: 0.25 });
     this.aircraftAccentMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.35, metalness: 0.3 });
-    this.terminalGlassMat = new THREE.MeshPhysicalMaterial({
-      color: 0x4b93bf,
-      roughness: 0.16,
-      metalness: 0.22,
-      reflectivity: 0.8,
+    this.apronAsphaltMat = new THREE.MeshStandardMaterial({
+      color: 0x353c44,
+      roughness: 0.9,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     });
+    this.taxiwayAsphaltMat = new THREE.MeshStandardMaterial({
+      color: 0x2d333a,
+      roughness: 0.88,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    this.platformMat = new THREE.MeshStandardMaterial({
+      color: 0xbdb3a3,
+      roughness: 0.9,
+      side: THREE.DoubleSide,
+    });
+    this.railSteelMat = new THREE.MeshStandardMaterial({ color: 0x8b929c, roughness: 0.32, metalness: 0.82 });
+    this.fencePanelMat = new THREE.MeshStandardMaterial({ color: 0x52606f, roughness: 0.5, metalness: 0.55 });
   }
 
   public buildRoadInfrastructure(
@@ -101,7 +445,7 @@ export class InfrastructureBuilder {
     lampPlacements: InfraLampPlacement[]
   ): void {
     this.buildDividedMedians(roads, clearance, intersections, buildingsGroup, detailGroup, bodies, lampPlacements);
-    this.buildUnderpassInfra(roads, buildingsGroup, detailGroup, bodies);
+    this.buildUnderpassInfra(roads, clearance, buildingsGroup, detailGroup, bodies);
     this.buildJunctionMarkingsSignalsAndFurniture(
       roads,
       clearance,
@@ -113,12 +457,8 @@ export class InfrastructureBuilder {
     this.buildParkAndWaterBoundaries(chunk.areas, clearance, buildingsGroup, detailGroup, bodies);
 
     const key = chunk.meta.district;
-    if (key === 'c_-2_-2' || key === 'c_-1_-2') {
-      this.buildOldAirport(key, clearance, buildingsGroup, detailGroup, bodies);
-    }
-    if (key === 'c_1_-2') {
-      this.buildRailwayCorridor(roads, buildingsGroup, detailGroup, bodies);
-    }
+    this.buildVerifiedAirport(key, chunk, roads, clearance, buildingsGroup, detailGroup, bodies);
+    this.buildVerifiedRailway(key, chunk, roads, clearance, buildingsGroup, detailGroup, bodies);
   }
 
   // ==================== 1. ROAD DIVIDERS & PLANTED MEDIANS ====================
@@ -377,6 +717,7 @@ export class InfrastructureBuilder {
   // ==================== 2. UNDERPASS RETAINING WALLS (OSM layer < 0) ====================
   private buildUnderpassInfra(
     roads: RoadData[],
+    clearance: RoadClearance,
     buildingsGroup: THREE.Group,
     detailGroup: THREE.Group,
     bodies: CANNON.Body[]
@@ -386,28 +727,77 @@ export class InfrastructureBuilder {
 
     for (const r of roads) {
       if (r.layer >= 0 || r.points.length < 2) continue;
+      // Only real named / wide underpasses (e.g. Kalawad Road Underpass, 11 m primary);
+      // tiny unnamed layer=-1 service or residential links stay open without invented walls.
+      if (r.width < 9 && !(r.name && /underpass/i.test(r.name))) continue;
       const halfW = r.width * 0.5;
+      const wallOff = halfW + 0.55;
       for (let i = 0; i < r.points.length - 1; i++) {
         const [x1, z1] = r.points[i];
         const [x2, z2] = r.points[i + 1];
-        const len = Math.hypot(x2 - x1, z2 - z1);
-        if (len < 6) continue;
-        const yaw = Math.atan2(x2 - x1, z2 - z1);
-        const nx = -(z2 - z1) / len;
-        const nz = (x2 - x1) / len;
-        const mx = (x1 + x2) * 0.5;
-        const mz = (z1 + z2) * 0.5;
-        for (const side of [-1, 1]) {
-          const wx = mx + nx * (halfW + 0.55) * side;
-          const wz = mz + nz * (halfW + 0.55) * side;
-          walls.push({ x: wx, z: wz, len, yaw });
-          bodies.push(this.physics.addStaticBox(wx, 1.35, wz, 0.3, 1.35, len * 0.48, yaw));
+        const segLen = Math.hypot(x2 - x1, z2 - z1);
+        if (segLen < 6) continue;
+        const dx = (x2 - x1) / segLen;
+        const dz = (z2 - z1) / segLen;
+        const yaw = Math.atan2(dx, dz);
+        const nx = -dz;
+        const nz = dx;
+        // Retaining walls are laid in 2 m samples and skipped wherever a surface road crosses
+        // the wall line (e.g. residential lane 372791317 crossing the Kalawad Road underpass at grade).
+        const step = 2;
+        const samples = Math.ceil(segLen / step);
+        const sideBlocked: boolean[][] = [[], []];
+        for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+          const side = sideIdx === 0 ? -1 : 1;
+          for (let s = 0; s < samples; s++) {
+            const t = (s + 0.5) / samples;
+            const wx = x1 + (x2 - x1) * t + nx * wallOff * side;
+            const wz = z1 + (z2 - z1) * t + nz * wallOff * side;
+            sideBlocked[sideIdx].push(clearance.overlapsRoad(wx, wz, 0.4));
+          }
         }
+        for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+          const side = sideIdx === 0 ? -1 : 1;
+          const blocked = sideBlocked[sideIdx];
+          let runStart = -1;
+          for (let s = 0; s <= samples; s++) {
+            const isFree = s < samples && !blocked[s];
+            if (isFree && runStart < 0) runStart = s;
+            if (!isFree && runStart >= 0) {
+              const runEnd = s;
+              const t0 = runStart / samples;
+              const t1 = runEnd / samples;
+              const runLen = (t1 - t0) * segLen;
+              if (runLen >= 2.4) {
+                const tm = (t0 + t1) * 0.5;
+                const wx = x1 + (x2 - x1) * tm + nx * wallOff * side;
+                const wz = z1 + (z2 - z1) * tm + nz * wallOff * side;
+                walls.push({ x: wx, z: wz, len: runLen - 0.08, yaw });
+                bodies.push(this.physics.addStaticBox(wx, 1.35, wz, 0.3, 1.35, (runLen - 0.08) * 0.48, yaw));
+                // Portal/section transition beam across the carriageway at walled-run boundaries
+                for (const tb of [t0, t1]) {
+                  const bx = x1 + (x2 - x1) * tb;
+                  const bz = z1 + (z2 - z1) * tb;
+                  beams.push({ x: bx, z: bz, w: r.width + 1.4, yaw });
+                }
+              }
+              runStart = -1;
+            }
+          }
+        }
+        // Keep a single entry portal beam at the very start of each underpass road even without walls
         if (i === 0) {
-          beams.push({ x: mx, z: mz, w: r.width + 1.4, yaw });
+          beams.push({ x: (x1 + x2) * 0.5, z: (z1 + z2) * 0.5, w: r.width + 1.4, yaw });
         }
       }
     }
+    // Deduplicate coincident beams (left/right runs ending at the same chainage)
+    const deduped: typeof beams = [];
+    for (const b of beams) {
+      if (!deduped.some((d) => Math.hypot(d.x - b.x, d.z - b.z) < 0.6)) deduped.push(b);
+    }
+    beams.length = 0;
+    beams.push(...deduped);
 
     const dummy = new THREE.Object3D();
     if (walls.length > 0) {
@@ -456,41 +846,85 @@ export class InfrastructureBuilder {
     const roadSigns: { x: number; z: number; yaw: number }[] = [];
     const islandCenters: { x: number; z: number; r: number }[] = [];
 
-    // Multi-arm crosswalk stripes, stop lines & corner signals at major intersections
+    // Multi-arm crosswalk stripes, stop lines & corner signals at major intersections.
+    // Arms are only painted where an actual carriageway approaches (verified against the chunk's
+    // road clearance index); stop bars span the incoming lanes for two-way roads (left-hand traffic)
+    // or the full carriageway for one-way roads, and signals sit on the near-left kerb with their
+    // mast arm reaching over the incoming lanes.
     for (const j of intersections.values()) {
       if (j.count < 3 || j.maxW < 4.2) continue;
       const rOff = j.maxW + 1.8;
       for (let arm = 0; arm < 4; arm++) {
         const ang = (arm * Math.PI) / 2;
-        const ax = j.x + Math.sin(ang) * rOff;
-        const az = j.z + Math.cos(ang) * rOff;
-        // White stop bar
-        lineMarks.push({
-          x: j.x + Math.sin(ang) * (rOff + 1.9),
-          z: j.z + Math.cos(ang) * (rOff + 1.9),
-          sx: j.maxW * 1.4,
-          sz: 0.34,
-          yaw: ang,
-        });
-        for (let s = -2; s <= 2; s++) {
-          const perpX = Math.cos(ang);
-          const perpZ = -Math.sin(ang);
+        const dirX = Math.sin(ang);
+        const dirZ = Math.cos(ang);
+        let hit: NearestCarriageway | null = null;
+        for (const r of [rOff + 1.4, rOff + 3.2, rOff + 5.2, rOff + 7.5]) {
+          hit = clearance.nearestCarriageway(j.x + dirX * r, j.z + dirZ * r, 2.6);
+          if (hit) break;
+        }
+        if (!hit) continue;
+        const armHalfW = Math.min(9, Math.max(2.4, hit.halfWidth));
+        // Outward direction along the arm's own carriageway (away from the junction)
+        const sgn = hit.ux * dirX + hit.uz * dirZ >= 0 ? 1 : -1;
+        const oux = hit.ux * sgn;
+        const ouz = hit.uz * sgn;
+        // Incoming traffic travels (-oux, -ouz); its left side (Indian left-hand traffic) is:
+        const leftX = -ouz;
+        const leftZ = oux;
+        const acrossX = ouz;
+        const acrossZ = -oux;
+        const markYaw = Math.atan2(oux, ouz);
+        const cxw = hit.x;
+        const czw = hit.z;
+
+        // Zebra crossing spanning the approaching carriageway (~0.5 m stripes with ~0.5 m gaps)
+        const stripeCount = Math.min(14, Math.max(3, Math.floor((armHalfW * 2 - 0.3) / 1.0)));
+        for (let s = 0; s < stripeCount; s++) {
+          const off = (s - (stripeCount - 1) * 0.5) * 1.0;
           lineMarks.push({
-            x: ax + perpX * s * 1.05,
-            z: az + perpZ * s * 1.05,
-            sx: 0.48,
-            sz: 2.2,
-            yaw: ang,
+            x: cxw + acrossX * off,
+            z: czw + acrossZ * off,
+            sx: 0.5,
+            sz: 2.4,
+            yaw: markYaw,
           });
+        }
+
+        // Stop bar ahead of the crossing (outward = before the crossing for approaching drivers)
+        const barOut = 2.0;
+        if (hit.oneway) {
+          lineMarks.push({
+            x: cxw + oux * barOut,
+            z: czw + ouz * barOut,
+            sx: armHalfW * 1.84,
+            sz: 0.34,
+            yaw: markYaw,
+          });
+        } else {
+          const latOff = armHalfW * 0.5;
+          lineMarks.push({
+            x: cxw + oux * barOut + leftX * latOff,
+            z: czw + ouz * barOut + leftZ * latOff,
+            sx: armHalfW * 0.92,
+            sz: 0.34,
+            yaw: markYaw,
+          });
+        }
+
+        // Traffic signal post on the near-left kerb, mast arm reaching over incoming lanes
+        let spx = cxw - oux * 1.6 + leftX * (armHalfW + 1.0);
+        let spz = czw - ouz * 1.6 + leftZ * (armHalfW + 1.0);
+        for (let k = 0; k < 3 && clearance.overlapsRoad(spx, spz, 0.35); k++) {
+          spx += leftX * 0.6;
+          spz += leftZ * 0.6;
+        }
+        if (!clearance.overlapsRoad(spx, spz, 0.3)) {
+          signals.push({ x: spx, z: spz, yaw: Math.atan2(-leftX, -leftZ) });
         }
       }
 
-      // Corner traffic signal post + corner bollards on clear sidewalk corners
-      const sigX = j.x + j.maxW + 1.1;
-      const sigZ = j.z + j.maxW + 1.1;
-      if (!clearance.overlapsRoad(sigX, sigZ, 0.35)) {
-        signals.push({ x: sigX, z: sigZ, yaw: -Math.PI * 0.75 });
-      }
+      // Corner bollards shielding the junction corners
       for (const [cx, cz] of [
         [j.x - j.maxW - 0.8, j.z - j.maxW - 0.8],
         [j.x + j.maxW + 0.8, j.z - j.maxW - 0.8],
@@ -520,7 +954,11 @@ export class InfrastructureBuilder {
         if (islandR >= 2.6 && islandR <= 28 && !seenRoundabouts.has(key)) {
           seenRoundabouts.add(key);
           islandCenters.push({ x: cx, z: cz, r: islandR });
-          bodies.push(this.physics.addStaticBox(cx, 0.35, cz, islandR * 0.72, 0.35, islandR * 0.72));
+          // Two cross-rotated boxes approximate the circular island: max corner radius 0.93R
+          // so circulating traffic and physics vehicles are never blocked outside the island.
+          const half = islandR * 0.66;
+          bodies.push(this.physics.addStaticBox(cx, 0.35, cz, half, 0.35, half));
+          bodies.push(this.physics.addStaticBox(cx, 0.35, cz, half, 0.35, half, Math.PI / 4));
         }
       }
 
@@ -711,352 +1149,631 @@ export class InfrastructureBuilder {
         const fenceLen = isWater ? len - 1 : Math.min(len - 4, 24);
         if (fenceLen < 4) continue;
         rails.push({ x: mx, z: mz, len: fenceLen, yaw, isWater });
-        if (isWater) {
-          bodies.push(this.physics.addStaticBox(mx, 0.6, mz, 0.25, 0.6, fenceLen * 0.48, yaw));
-        }
+        // Solid low collider on both water railings and park boundary fences so neither NPCs
+        // nor physics vehicles can clip through the visual fence line.
+        bodies.push(
+          this.physics.addStaticBox(mx, isWater ? 0.6 : 0.4, mz, 0.22, isWater ? 0.6 : 0.4, fenceLen * 0.48, yaw)
+        );
       }
     }
 
     if (rails.length === 0) return;
+    // Water bodies get a tall iron railing with colliders; parks get a low fenced boundary
+    const buildGroupFor = (isWater: boolean): THREE.Group => (isWater ? buildingsGroup : detailGroup);
     const dummy = new THREE.Object3D();
-    const rGeo = new THREE.BoxGeometry(0.18, 0.95, 1);
-    const inst = new THREE.InstancedMesh(rGeo, this.ironMat, rails.length);
-    rails.forEach((r, idx) => {
-      dummy.position.set(r.x, 0.48, r.z);
-      dummy.rotation.set(0, r.yaw, 0);
-      dummy.scale.set(1, 1, r.len);
-      dummy.updateMatrix();
-      inst.setMatrixAt(idx, dummy.matrix);
-    });
-    const target = rails.some((r) => r.isWater) ? buildingsGroup : detailGroup;
-    target.add(inst);
+    for (const isWater of [true, false]) {
+      const subset = rails.filter((r) => r.isWater === isWater);
+      if (subset.length === 0) continue;
+      const rGeo = new THREE.BoxGeometry(0.18, isWater ? 0.95 : 0.75, 1);
+      const inst = new THREE.InstancedMesh(rGeo, this.ironMat, subset.length);
+      subset.forEach((r, idx) => {
+        dummy.position.set(r.x, isWater ? 0.48 : 0.38, r.z);
+        dummy.rotation.set(0, r.yaw, 0);
+        dummy.scale.set(1, 1, r.len);
+        dummy.updateMatrix();
+        inst.setMatrixAt(idx, dummy.matrix);
+      });
+      buildGroupFor(isWater).add(inst);
+    }
+  }
+  // ==================== 5. VERIFIED RAJKOT OLD AIRPORT (live OSM aeroway data) ====================
+
+  private buildVerifiedAirport(
+    chunkKey: string,
+    chunk: OsmChunk,
+    _roads: RoadData[],
+    clearance: RoadClearance,
+    _buildingsGroup: THREE.Group,
+    detailGroup: THREE.Group,
+    bodies: CANNON.Body[]
+  ): void {
+    const rect = chunkRect(chunkKey);
+    if (!rect) return;
+    const [rx0, rz0, rx1, rz1] = rect;
+    if (rx1 < -1960 || rx0 > -560 || rz1 < -2200 || rz0 > -840) return;
+
+    const addClipped = (list: Pt[][], poly: readonly Pt[]) => {
+      const clipped = clipPolyToRect(poly, rx0, rz0, rx1, rz1);
+      if (clipped.length >= 3) list.push(clipped);
+    };
+
+    // Runway 05/23 ribbon (real mapped centreline; 45 m width is an approximation, not tagged in OSM).
+    const runwayPolys: Pt[][] = [];
+    for (const q of ribbonQuads(RUNWAY.pts, RUNWAY.widthM * 0.5)) addClipped(runwayPolys, q);
+
+    // Verified aprons, taxiways and stand lead-in lines.
+    const apronPolys: Pt[][] = [];
+    const taxiPolys: Pt[][] = [];
+    const yellowPolys: Pt[][] = [];
+    for (const w of VERIFIED_AEROWAY) {
+      if (w.kind === 'apron') {
+        addClipped(apronPolys, w.pts);
+      } else if (w.kind === 'taxiway') {
+        const halfW =
+          w.id === 891069906 || w.id === 891069907
+            ? 6
+            : w.id === 891069904 || w.id === 1183757842
+              ? 5.5
+              : 4.5;
+        for (const q of ribbonQuads(w.pts, halfW)) addClipped(taxiPolys, q);
+        for (const q of ribbonQuads(w.pts, 0.11)) addClipped(yellowPolys, q);
+      } else if (w.kind === 'parking_position') {
+        for (const q of ribbonQuads(w.pts, 0.16)) addClipped(yellowPolys, q);
+      }
+    }
+
+    // Runway painted markings: edge lines, dashed centreline, threshold bars, aiming points & TDZ bars.
+    const whitePolys: Pt[][] = [];
+    const rwCum = cumulativeLength(RUNWAY.pts);
+    const rwLen = rwCum[rwCum.length - 1];
+    const addRwMark = (d0: number, d1: number, lat: number, width: number) => {
+      const q = runwayMarkQuad(RUNWAY.pts, rwCum, d0, d1, lat, width);
+      if (q) addClipped(whitePolys, q);
+    };
+    for (const lat of [-(RUNWAY.widthM * 0.5 - 1.3), RUNWAY.widthM * 0.5 - 1.3]) {
+      for (const q of ribbonQuads(offsetPolyline(RUNWAY.pts, lat), 0.16)) addClipped(whitePolys, q);
+    }
+    for (let d = 64; d < rwLen - 64; d += 46) addRwMark(d, d + 26, 0, 0.95);
+    for (const [start, end] of [
+      [6, 36],
+      [rwLen - 36, rwLen - 6],
+    ]) {
+      for (const lat of [-16.8, -14, -11.2, -8.4, -5.6, -2.8, 2.8, 5.6, 8.4, 11.2, 14, 16.8]) {
+        addRwMark(start, end, lat, 1.8);
+      }
+    }
+    for (const fromEnd of [0, 1]) {
+      const sign = fromEnd === 0 ? 1 : -1;
+      const base = fromEnd === 0 ? 0 : rwLen;
+      const aim0 = base + sign * 330;
+      const aim1 = base + sign * 380;
+      for (const lat of [-7, 7]) addRwMark(Math.min(aim0, aim1), Math.max(aim0, aim1), lat, 5.2);
+      for (const td of [150, 300, 450, 600, 750]) {
+        const d0 = base + sign * td;
+        const d1 = base + sign * (td + 22);
+        if (d0 < 70 || d0 > rwLen - 70 || d1 < 70 || d1 > rwLen - 70) continue;
+        for (const lat of [-10.5, -6.5, 6.5, 10.5]) addRwMark(Math.min(d0, d1), Math.max(d0, d1), lat, 1.8);
+      }
+    }
+
+    const addFlat = (polys: readonly (readonly Pt[])[], mat: THREE.Material, y: number, target: THREE.Group) => {
+      const geo = makeFlatGeometry(polys, y);
+      if (!geo) return;
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.receiveShadow = true;
+      target.add(mesh);
+    };
+    addFlat(runwayPolys, this.runwayAsphaltMat, 0.052, detailGroup);
+    addFlat(apronPolys, this.apronAsphaltMat, 0.066, detailGroup);
+    addFlat(taxiPolys, this.taxiwayAsphaltMat, 0.06, detailGroup);
+    addFlat(whitePolys, this.laneWhiteMat, 0.082, detailGroup);
+    addFlat(yellowPolys, this.hazardYellowMat, 0.084, detailGroup);
+
+    // Security fence around New Apron (OSM 980243734) with gaps at taxiway entrances / roads / buildings.
+    this.buildApronPerimeterFence(rect, chunk, clearance, detailGroup, bodies);
+
+    // Parked civil aircraft on verified apron stands (3 on New Apron, 1 on terminal apron).
+    const stands: { x: number; z: number; yaw: number; scale: number }[] = [
+      { x: -856, z: -1578, yaw: 0.73, scale: 1 },
+      { x: -832, z: -1602, yaw: 0.73, scale: 1 },
+      { x: -884, z: -1584, yaw: 0.73, scale: 0.92 },
+      { x: -1088, z: -1482, yaw: 0.78, scale: 0.86 },
+    ];
+    for (const st of stands) {
+      if (st.x < rx0 || st.x >= rx1 || st.z < rz0 || st.z >= rz1) continue;
+      if (!AIRSIDE_ZONE_POLYS.some((poly) => pointInPoly(st.x, st.z, poly))) continue;
+      const geosW: THREE.BufferGeometry[] = [];
+      const geosT: THREE.BufferGeometry[] = [];
+      const geosD: THREE.BufferGeometry[] = [];
+      this.addAircraftGeometry(geosW, geosT, geosD, st.x, st.z, st.yaw, st.scale);
+      const wMesh = mergeGeometries(geosW, false);
+      const tMesh = mergeGeometries(geosT, false);
+      const dMesh = mergeGeometries(geosD, false);
+      for (const g of [...geosW, ...geosT, ...geosD]) g.dispose();
+      if (wMesh) {
+        const m = new THREE.Mesh(wMesh, this.aircraftWhiteMat);
+        m.castShadow = true;
+        detailGroup.add(m);
+      }
+      if (tMesh) detailGroup.add(new THREE.Mesh(tMesh, this.aircraftAccentMat));
+      if (dMesh) detailGroup.add(new THREE.Mesh(dMesh, this.curbDarkMat));
+      bodies.push(this.physics.addStaticBox(st.x, 1.7, st.z, 2.0 * st.scale, 1.7, 10.5 * st.scale, st.yaw));
+    }
   }
 
-  // ==================== 5. RAJKOT OLD AIRPORT (c_-2_-2 & c_-1_-2) ====================
-  private buildOldAirport(
+  private addAircraftGeometry(
+    white: THREE.BufferGeometry[],
+    tail: THREE.BufferGeometry[],
+    dark: THREE.BufferGeometry[],
+    ax: number,
+    az: number,
+    ayaw: number,
+    s: number
+  ): void {
+    const sYaw = Math.sin(ayaw);
+    const cYaw = Math.cos(ayaw);
+    const add = (arr: THREE.BufferGeometry[], geo: THREE.BufferGeometry) => {
+      geo.rotateY(ayaw);
+      geo.translate(ax, 0, az);
+      arr.push(ensureAttribs(geo));
+    };
+    // Main fuselage + nose radome + tapered aft tail cone
+    add(white, new THREE.CylinderGeometry(1.45 * s, 1.45 * s, 18.5 * s, 14).rotateX(Math.PI / 2).translate(0, 2.35 * s, 0));
+    add(white, new THREE.ConeGeometry(1.45 * s, 4.6 * s, 14).rotateX(Math.PI / 2).translate(0, 2.25 * s, 11.55 * s));
+    add(white, new THREE.ConeGeometry(1.45 * s, 5.8 * s, 14).rotateX(-Math.PI / 2).translate(0, 2.55 * s, -12.1 * s));
+    // Swept main wings + horizontal tailplane
+    add(white, new THREE.BoxGeometry(12.2 * s, 0.32 * s, 3.4 * s).rotateY(-0.26).translate(6.1 * s, 1.85 * s, -1.2 * s));
+    add(white, new THREE.BoxGeometry(12.2 * s, 0.32 * s, 3.4 * s).rotateY(0.26).translate(-6.1 * s, 1.85 * s, -1.2 * s));
+    add(white, new THREE.BoxGeometry(8.6 * s, 0.24 * s, 2.0 * s).translate(0, 2.65 * s, -11.4 * s));
+    // Twin underwing turbofan nacelles, cockpit glazing & landing gear struts
+    for (const side of [-1, 1]) {
+      add(dark, new THREE.CylinderGeometry(0.66 * s, 0.58 * s, 2.7 * s, 12).rotateX(Math.PI / 2).translate(side * 4.4 * s, 1.25 * s, 0.2 * s));
+      add(dark, new THREE.BoxGeometry(0.18 * s, 1.15 * s, 0.22 * s).translate(side * 2.2 * s, 0.72 * s, -1.2 * s));
+    }
+    add(dark, new THREE.BoxGeometry(0.18 * s, 1.2 * s, 0.22 * s).translate(0, 0.72 * s, 9.8 * s));
+    add(dark, new THREE.BoxGeometry(1.65 * s, 0.45 * s, 1.6 * s).translate(0, 2.8 * s, 9.8 * s));
+    // Vertical stabiliser fin
+    const vTail = new THREE.BoxGeometry(0.3 * s, 4.4 * s, 3.2 * s);
+    vTail.rotateX(-0.22);
+    vTail.rotateY(ayaw);
+    vTail.translate(ax - sYaw * 11.2 * s, 4.7 * s, az - cYaw * 11.2 * s);
+    tail.push(ensureAttribs(vTail));
+  }
+
+  private buildApronPerimeterFence(
+    rect: [number, number, number, number],
+    chunk: OsmChunk,
+    clearance: RoadClearance,
+    detailGroup: THREE.Group,
+    bodies: CANNON.Body[]
+  ): void {
+    const [rx0, rz0, rx1, rz1] = rect;
+    const segs = getApronFenceSegments();
+    if (segs.length === 0) return;
+    const bedBoxes = chunk.buildings.map((b) => {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (const [x, z] of b.ring) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (z < minZ) minZ = z;
+        if (z > maxZ) maxZ = z;
+      }
+      return { minX, maxX, minZ, maxZ };
+    });
+    const concreteGeos: THREE.BufferGeometry[] = [];
+    const steelGeos: THREE.BufferGeometry[] = [];
+    for (const sg of segs) {
+      if (sg.x < rx0 || sg.x >= rx1 || sg.z < rz0 || sg.z >= rz1) continue;
+      if (clearance.overlapsRoad(sg.x, sg.z, 2.4)) continue;
+      if (
+        bedBoxes.some(
+          (bb) => sg.x > bb.minX - 0.8 && sg.x < bb.maxX + 0.8 && sg.z > bb.minZ - 0.8 && sg.z < bb.maxZ + 0.8
+        )
+      ) {
+        continue;
+      }
+      concreteGeos.push(transformedBox(sg.len, 0.35, 0.3, sg.x, 0.175, sg.z, sg.yaw));
+      steelGeos.push(transformedBox(sg.len, 1.6, 0.06, sg.x, 1.15, sg.z, sg.yaw));
+      steelGeos.push(transformedBox(sg.len, 0.09, 0.11, sg.x, 2.0, sg.z, sg.yaw));
+      steelGeos.push(transformedBox(0.14, 2.15, 0.14, sg.x, 1.075, sg.z, sg.yaw));
+      bodies.push(this.physics.addStaticBox(sg.x, 1.0, sg.z, 0.22, 1.0, sg.len * 0.5, sg.yaw));
+    }
+    if (concreteGeos.length > 0) {
+      const merged = mergeGeometries(concreteGeos, false);
+      for (const g of concreteGeos) g.dispose();
+      if (merged) {
+        const m = new THREE.Mesh(merged, this.concreteJerseyMat);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        detailGroup.add(m);
+      }
+    }
+    if (steelGeos.length > 0) {
+      const merged = mergeGeometries(steelGeos, false);
+      for (const g of steelGeos) g.dispose();
+      if (merged) detailGroup.add(new THREE.Mesh(merged, this.fencePanelMat));
+    }
+  }
+
+  // ==================== 6. VERIFIED RAILWAY YARD (live OSM railway=rail / platform data) ====================
+
+  private buildVerifiedRailway(
     chunkKey: string,
+    chunk: OsmChunk,
+    roads: RoadData[],
     clearance: RoadClearance,
     buildingsGroup: THREE.Group,
     detailGroup: THREE.Group,
     bodies: CANNON.Body[]
   ): void {
-    // Verified zero-building NE-SW runway corridor centered inside c_-2_-2 / c_-1_-2:
-    // Terminal building (891069910) sits at (-1006, -1419).
-    const rwCx = -1175;
-    const rwCz = -1725;
-    const rwYaw = 0.94; // NE-SW 05/23 runway (~54 deg)
+    const rect = chunkRect(chunkKey);
+    if (!rect) return;
+    const [rx0, rz0, rx1, rz1] = rect;
+    if (rx1 < 720 || rx0 > 1480 || rz1 < -2480 || rz0 > -1290) return;
 
-    if (chunkKey === 'c_-2_-2') {
-      const g = new THREE.Group();
-
-      // Main 920m × 38m runway strip + taxiway + terminal apron pad
-      const runway = new THREE.Mesh(new THREE.BoxGeometry(38, 0.08, 860), this.runwayAsphaltMat);
-      runway.position.set(rwCx, 0.05, rwCz);
-      runway.rotation.y = rwYaw;
-      runway.receiveShadow = true;
-
-      const apron = new THREE.Mesh(new THREE.BoxGeometry(115, 0.08, 72), this.runwayAsphaltMat);
-      apron.position.set(-1048, 0.055, -1490);
-      apron.rotation.y = rwYaw;
-      apron.receiveShadow = true;
-
-      const taxiway = new THREE.Mesh(new THREE.BoxGeometry(16, 0.075, 165), this.runwayAsphaltMat);
-      taxiway.position.set(-1112, 0.052, -1610);
-      taxiway.rotation.y = rwYaw - Math.PI * 0.5;
-      taxiway.receiveShadow = true;
-      g.add(runway, apron, taxiway);
-
-      // Runway centerline dashed stripes & threshold piano-key markings (merged)
-      const markGeos: THREE.BufferGeometry[] = [];
-      const cos = Math.cos(rwYaw);
-      const sin = Math.sin(rwYaw);
-      for (let d = -390; d <= 390; d += 28) {
-        const dash = new THREE.PlaneGeometry(1.1, 14);
-        dash.rotateX(-Math.PI / 2);
-        dash.rotateY(rwYaw);
-        dash.translate(rwCx + sin * d, 0.1, rwCz + cos * d);
-        markGeos.push(ensureAttribs(dash));
-      }
-      for (const endD of [-415, 415]) {
-        for (let k = -4; k <= 4; k++) {
-          if (k === 0) continue;
-          const bar = new THREE.PlaneGeometry(1.4, 18);
-          bar.rotateX(-Math.PI / 2);
-          bar.rotateY(rwYaw);
-          bar.translate(rwCx + sin * endD + cos * (k * 3.2), 0.1, rwCz + cos * endD - sin * (k * 3.2));
-          markGeos.push(ensureAttribs(bar));
+    // ---- 1. Broad-gauge tracks: ballast shoulder, sleepers & twin steel rails (clipped per chunk) ----
+    const ballastPolys: Pt[][] = [];
+    const railPolys: Pt[][] = [];
+    const sleepers: { x: number; z: number; yaw: number }[] = [];
+    for (const rail of VERIFIED_RAILS) {
+      const pts = rail.pts as Pt[];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const c = clipSegToRect(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], rx0, rz0, rx1, rz1);
+        if (!c) continue;
+        const [ax, az, bx, bz] = c;
+        const len = Math.hypot(bx - ax, bz - az);
+        if (len < 0.2) continue;
+        const ux = (bx - ax) / len;
+        const uz = (bz - az) / len;
+        const yaw = Math.atan2(ux, uz);
+        const nx = -uz;
+        const nz = ux;
+        const shoulder = clipPolyToRect(flatQuad(ax, az, bx, bz, 1.75), rx0, rz0, rx1, rz1);
+        if (shoulder.length >= 3) ballastPolys.push(shoulder);
+        for (const lat of [-0.85, 0.85]) {
+          const q: Pt[] = [
+            [ax + nx * lat + nx * 0.075, az + nz * lat + nz * 0.075],
+            [ax + nx * lat - nx * 0.075, az + nz * lat - nz * 0.075],
+            [bx + nx * lat - nx * 0.075, bz + nz * lat - nz * 0.075],
+            [bx + nx * lat + nx * 0.075, bz + nz * lat + nz * 0.075],
+          ];
+          const clipped = clipPolyToRect(q, rx0, rz0, rx1, rz1);
+          if (clipped.length >= 3) railPolys.push(clipped);
         }
-      }
-      const marksMerged = mergeGeometries(markGeos, false);
-      if (marksMerged) {
-        g.add(new THREE.Mesh(marksMerged, this.laneWhiteMat));
-      }
-
-      // Air Traffic Control Tower next to Rajkot Airport Terminal (-1052, -1462)
-      const atc = new THREE.Group();
-      atc.position.set(-1052, 0, -1462);
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 3.2, 18, 10), this.concreteJerseyMat);
-      shaft.position.y = 9;
-      shaft.castShadow = true;
-      const cab = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 3.4, 3.2, 10), this.terminalGlassMat);
-      cab.position.y = 19.6;
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.8, 0.5, 10), this.curbDarkMat);
-      cap.position.y = 21.4;
-      atc.add(shaft, cab, cap);
-      g.add(atc);
-      bodies.push(this.physics.addStaticBox(-1052, 10, -1462, 3.2, 10, 3.2));
-
-      // 3 Civil Regional Aircraft parked cleanly on apron (tapered nose/tail, cockpit glass, swept wings, engines)
-      const planeGeosWhite: THREE.BufferGeometry[] = [];
-      const planeGeosTail: THREE.BufferGeometry[] = [];
-      const planeGeosDark: THREE.BufferGeometry[] = [];
-      const bays: [number, number, number][] = [
-        [-1025, -1492, 0.94],
-        [-1065, -1518, 0.94],
-        [-1105, -1542, 0.94],
-      ];
-      for (const [ax, az, ayaw] of bays) {
-        const sYaw = Math.sin(ayaw);
-        const cYaw = Math.cos(ayaw);
-        const addWhite = (geo: THREE.BufferGeometry) => {
-          geo.rotateY(ayaw);
-          geo.translate(ax, 0, az);
-          planeGeosWhite.push(ensureAttribs(geo));
-        };
-        const addDark = (geo: THREE.BufferGeometry) => {
-          geo.rotateY(ayaw);
-          geo.translate(ax, 0, az);
-          planeGeosDark.push(ensureAttribs(geo));
-        };
-        // Main fuselage + nose radome + tapered aft tail cone
-        addWhite(new THREE.CylinderGeometry(1.45, 1.45, 18.5, 14).rotateX(Math.PI / 2).translate(0, 2.35, 0));
-        addWhite(new THREE.ConeGeometry(1.45, 4.6, 14).rotateX(Math.PI / 2).translate(0, 2.25, 11.55));
-        addWhite(new THREE.ConeGeometry(1.45, 5.8, 14).rotateX(-Math.PI / 2).translate(0, 2.55, -12.1));
-        // Swept main wings + winglets + horizontal tailplane
-        addWhite(new THREE.BoxGeometry(12.2, 0.32, 3.4).rotateY(-0.26).translate(6.1, 1.85, -1.2));
-        addWhite(new THREE.BoxGeometry(12.2, 0.32, 3.4).rotateY(0.26).translate(-6.1, 1.85, -1.2));
-        addWhite(new THREE.BoxGeometry(8.6, 0.24, 2.0).translate(0, 2.65, -11.4));
-        // Twin underwing turbofan nacelles + cockpit windscreen + landing gear struts
-        for (const side of [-1, 1]) {
-          addDark(new THREE.CylinderGeometry(0.66, 0.58, 2.7, 12).rotateX(Math.PI / 2).translate(side * 4.4, 1.25, 0.2));
-          addDark(new THREE.BoxGeometry(0.18, 1.15, 0.22).translate(side * 2.2, 0.72, -1.2));
-        }
-        addDark(new THREE.BoxGeometry(0.18, 1.2, 0.22).translate(0, 0.72, 9.8));
-        addDark(new THREE.BoxGeometry(1.65, 0.45, 1.6).translate(0, 2.8, 9.8));
-
-        const vTail = new THREE.BoxGeometry(0.3, 4.4, 3.2);
-        vTail.rotateX(-0.22);
-        vTail.rotateY(ayaw);
-        vTail.translate(ax - sYaw * 11.2, 4.7, az - cYaw * 11.2);
-        planeGeosTail.push(ensureAttribs(vTail));
-      }
-      const wMesh = mergeGeometries(planeGeosWhite, false);
-      const tMesh = mergeGeometries(planeGeosTail, false);
-      const dMesh = mergeGeometries(planeGeosDark, false);
-      if (wMesh) {
-        const m = new THREE.Mesh(wMesh, this.aircraftWhiteMat);
-        m.castShadow = true;
-        g.add(m);
-      }
-      if (tMesh) g.add(new THREE.Mesh(tMesh, this.aircraftAccentMat));
-      if (dMesh) g.add(new THREE.Mesh(dMesh, this.curbDarkMat));
-
-      // Airport perimeter wall: masonry concrete plinth + pillars + open vertical steel railing (never blocks view)
-      const fenceSpecs: { x1: number; z1: number; x2: number; z2: number }[] = [
-        { x1: -1455, z1: -1535, x2: -1455, z2: -1955 }, // West edge
-        { x1: -1455, z1: -1955, x2: -1005, z2: -1955 }, // North edge
-        { x1: -1005, z1: -1480, x2: -1395, z2: -1480 }, // South-side apron security fence (north of terminal road)
-      ];
-      const fBaseGeos: THREE.BufferGeometry[] = [];
-      const fRailGeos: THREE.BufferGeometry[] = [];
-      for (const f of fenceSpecs) {
-        const len = Math.hypot(f.x2 - f.x1, f.z2 - f.z1);
-        const segs = Math.ceil(len / 36);
-        for (let s = 0; s < segs; s++) {
-          const t0 = s / segs;
-          const t1 = (s + 1) / segs;
-          const mx = f.x1 + (f.x2 - f.x1) * ((t0 + t1) * 0.5);
-          const mz = f.z1 + (f.z2 - f.z1) * ((t0 + t1) * 0.5);
-          if (clearance.overlapsRoad(mx, mz, 2.5)) continue;
-          const subL = len / segs;
-          const yaw = Math.atan2(f.x2 - f.x1, f.z2 - f.z1);
-          // 0.95m concrete plinth + coping
-          const base = new THREE.BoxGeometry(0.32, 0.95, subL);
-          base.rotateY(yaw);
-          base.translate(mx, 0.48, mz);
-          fBaseGeos.push(ensureAttribs(base));
-          // Top horizontal steel bar + pickets
-          const topBar = new THREE.BoxGeometry(0.1, 0.08, subL);
-          topBar.rotateY(yaw);
-          topBar.translate(mx, 2.32, mz);
-          fRailGeos.push(ensureAttribs(topBar));
-          const ux = (f.x2 - f.x1) / Math.max(1, len);
-          const uz = (f.z2 - f.z1) / Math.max(1, len);
-          for (let d = -subL * 0.45; d <= subL * 0.45; d += 3.0) {
-            const post = new THREE.BoxGeometry(0.28, 2.4, 0.28);
-            post.rotateY(yaw);
-            post.translate(mx + ux * d, 1.2, mz + uz * d);
-            fBaseGeos.push(ensureAttribs(post));
-          }
-          bodies.push(this.physics.addStaticBox(mx, 1.25, mz, 0.3, 1.25, subL * 0.5, yaw));
-        }
-      }
-      const fMerged = mergeGeometries(fBaseGeos, false);
-      const rMerged = mergeGeometries(fRailGeos, false);
-      if (fMerged) {
-        const fm = new THREE.Mesh(fMerged, this.concreteJerseyMat);
-        fm.castShadow = true;
-        detailGroup.add(fm);
-      }
-      if (rMerged) detailGroup.add(new THREE.Mesh(rMerged, this.ironMat));
-
-      buildingsGroup.add(g);
-    }
-
-    if (chunkKey === 'c_-1_-2') {
-      // Runway northeast extension clear of surrounding eastern blocks in c_-1_-2
-      const eastFenceSpecs = [
-        { x1: -995, z1: -1955, x2: -740, z2: -1955 },
-        { x1: -740, z1: -1955, x2: -740, z2: -1640 },
-      ];
-      const fGeos: THREE.BufferGeometry[] = [];
-      for (const f of eastFenceSpecs) {
-        const len = Math.hypot(f.x2 - f.x1, f.z2 - f.z1);
-        const mx = (f.x1 + f.x2) * 0.5;
-        const mz = (f.z1 + f.z2) * 0.5;
-        if (clearance.overlapsRoad(mx, mz, 2.5)) continue;
-        const yaw = Math.atan2(f.x2 - f.x1, f.z2 - f.z1);
-        const fg = new THREE.BoxGeometry(0.35, 2.5, len);
-        fg.rotateY(yaw);
-        fg.translate(mx, 1.25, mz);
-        fGeos.push(ensureAttribs(fg));
-        bodies.push(this.physics.addStaticBox(mx, 1.25, mz, 0.3, 1.25, len * 0.5, yaw));
-      }
-      const fMerged = mergeGeometries(fGeos, false);
-      if (fMerged) detailGroup.add(new THREE.Mesh(fMerged, this.concreteJerseyMat));
-    }
-  }
-
-  // ==================== 6. RAILWAY TRACKS, GRAVEL BED, FENCES & LEVEL CROSSINGS ====================
-  private buildRailwayCorridor(
-    roads: RoadData[],
-    buildingsGroup: THREE.Group,
-    detailGroup: THREE.Group,
-    bodies: CANNON.Body[]
-  ): void {
-    // Aligned seamlessly between Platform 1 (+7m) and Platform 2 (+20m) of Rajkot Junction (1089, -1810, heading -0.22 rad)
-    const sx = 1089;
-    const sz = -1810;
-    const heading = -0.22;
-    const sin = Math.sin(heading);
-    const cos = Math.cos(heading);
-    // In Three.js rotation.y = heading: local +X maps along (+cos, -sin), local +Z maps along (+sin, +cos)
-    const rx = cos;
-    const rz = -sin;
-    const cx = sx + rx * 13.5; // Corridor centerline halfway between Track 1 (+7) and Track 2 (+20)
-    const cz = sz + rz * 13.5;
-
-    const trackLen = 460; // extends cleanly from Z=-2040 to -1580 across c_1_-2
-    const g = new THREE.Group();
-
-    // Separate crushed-stone ballast beds along Track 1 (local +7 relative to station = -6.5 rel corridor) & Track 2 (+20 = +6.5 rel corridor)
-    for (const tOff of [-6.5, 6.5]) {
-      const ballast = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.14, trackLen), this.ballastMat);
-      ballast.position.set(cx + rx * tOff, 0.06, cz + rz * tOff);
-      ballast.rotation.y = heading;
-      ballast.receiveShadow = true;
-      g.add(ballast);
-    }
-
-    const dummy = new THREE.Object3D();
-    // Instanced concrete sleepers across both broad-gauge tracks
-    const sleepers: { x: number; z: number }[] = [];
-    for (let d = -trackLen * 0.48; d <= trackLen * 0.48; d += 1.3) {
-      sleepers.push({ x: cx + sin * d - rx * 6.5, z: cz + cos * d - rz * 6.5 });
-      sleepers.push({ x: cx + sin * d + rx * 6.5, z: cz + cos * d + rz * 6.5 });
-    }
-    const slGeo = new THREE.BoxGeometry(2.3, 0.08, 0.24);
-    const slInst = new THREE.InstancedMesh(slGeo, this.concreteJerseyMat, sleepers.length);
-    sleepers.forEach((s, idx) => {
-      dummy.position.set(s.x, 0.13, s.z);
-      dummy.rotation.set(0, heading, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      slInst.setMatrixAt(idx, dummy.matrix);
-    });
-    detailGroup.add(slInst);
-
-    // Continuous 4 steel rails (2 broad-gauge lines centered cleanly in ballast bays)
-    for (const off of [-6.5 - 0.84, -6.5 + 0.84, 6.5 - 0.84, 6.5 + 0.84]) {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.15, trackLen), this.guardrailSteelMat);
-      rail.position.set(cx + rx * off, 0.19, cz + rz * off);
-      rail.rotation.y = heading;
-      g.add(rail);
-    }
-
-    // Check ground-level roads crossing track centerline -> build Level Crossing Boom Gates, else fence
-    const crossingPts: { x: number; z: number; w: number }[] = [];
-    for (const r of roads) {
-      if (r.bridge || r.points.length < 2) continue;
-      for (let i = 0; i < r.points.length - 1; i++) {
-        const [ax, az] = r.points[i];
-        const [bx, bz] = r.points[i + 1];
-        const mx = (ax + bx) * 0.5;
-        const mz = (az + bz) * 0.5;
-        const lat = Math.abs((mx - cx) * rx + (mz - cz) * rz);
-        const along = (mx - cx) * sin + (mz - cz) * cos;
-        if (lat < 14 && Math.abs(along) < trackLen * 0.48) {
-          crossingPts.push({ x: mx, z: mz, w: r.width });
+        const step = 1.35;
+        const n = Math.max(1, Math.floor(len / step));
+        const start = (len - (n - 1) * step) * 0.5;
+        for (let k = 0; k < n; k++) {
+          const d = start + k * step;
+          sleepers.push({ x: ax + ux * d, z: az + uz * d, yaw });
         }
       }
     }
 
-    const nearCrossing = (x: number, z: number): boolean =>
-      crossingPts.some((cp) => Math.hypot(x - cp.x, z - cp.z) < cp.w + 5);
-
-    // Outer railway boundary fence on east side (outside Track 2 +10m) & beyond Platform 1 north/south
-    const fenceGeos: THREE.BufferGeometry[] = [];
-    for (let d = -trackLen * 0.45; d <= trackLen * 0.45; d += 22) {
-      const tx = cx + sin * d;
-      const tz = cz + cos * d;
-      if (nearCrossing(tx, tz)) continue;
-      for (const sideOff of Math.abs(d) > 125 ? [-10.5, 10.5] : [10.5]) {
-        const fx = tx + rx * sideOff;
-        const fz = tz + rz * sideOff;
-        const fg = new THREE.BoxGeometry(0.24, 1.65, 20);
-        fg.rotateY(heading);
-        fg.translate(fx, 0.82, fz);
-        fenceGeos.push(ensureAttribs(fg));
-        bodies.push(this.physics.addStaticBox(fx, 0.82, fz, 0.25, 0.82, 9.8, heading));
-      }
+    const ballastGeo = makeFlatGeometry(ballastPolys, 0.056);
+    if (ballastGeo) {
+      const m = new THREE.Mesh(ballastGeo, this.ballastMat);
+      m.receiveShadow = true;
+      detailGroup.add(m);
     }
-    const fMerged = mergeGeometries(fenceGeos, false);
-    if (fMerged) detailGroup.add(new THREE.Mesh(fMerged, this.concreteJerseyMat));
-
-    // Level-crossing yellow-black gates positioned safely beside tracks at crossing approaches
-    if (crossingPts.length > 0) {
-      const gateGeo = new THREE.BoxGeometry(0.22, 1.3, 0.22);
-      const gateInst = new THREE.InstancedMesh(gateGeo, this.hazardYellowMat, crossingPts.length * 2);
-      const barGeo = new THREE.BoxGeometry(0.14, 0.14, 4.2);
-      barGeo.translate(0, 1.1, 2.1);
-      const barInst = new THREE.InstancedMesh(barGeo, this.hazardYellowMat, crossingPts.length * 2);
-      crossingPts.forEach((cp, idx) => {
-        for (const [k, side] of [-1, 1].entries()) {
-          const i = idx * 2 + k;
-          dummy.position.set(cp.x + rx * 10.2 * side, 0.65, cp.z + rz * 10.2 * side);
-          dummy.rotation.set(0, heading, 0);
-          dummy.scale.set(1, 1, 1);
-          dummy.updateMatrix();
-          gateInst.setMatrixAt(i, dummy.matrix);
-          dummy.position.set(cp.x + rx * 10.2 * side, 0.2, cp.z + rz * 10.2 * side);
-          dummy.rotation.set(0.75, heading, 0); // raised 43° so traffic clears tracks safely while visibly gated
-          dummy.updateMatrix();
-          barInst.setMatrixAt(i, dummy.matrix);
-        }
+    const railGeo = makeFlatGeometry(railPolys, 0.158);
+    if (railGeo) detailGroup.add(new THREE.Mesh(railGeo, this.railSteelMat));
+    if (sleepers.length > 0) {
+      const slGeo = new THREE.BoxGeometry(2.5, 0.075, 0.24);
+      const slInst = new THREE.InstancedMesh(slGeo, this.concreteJerseyMat, sleepers.length);
+      const dummy = new THREE.Object3D();
+      sleepers.forEach((s, idx) => {
+        dummy.position.set(s.x, 0.118, s.z);
+        dummy.rotation.set(0, s.yaw, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        slInst.setMatrixAt(idx, dummy.matrix);
       });
-      detailGroup.add(gateInst, barInst);
+      slInst.receiveShadow = true;
+      detailGroup.add(slInst);
     }
 
-    buildingsGroup.add(g);
+    // ---- 2. Mapped platforms (OSM 1177943054 Platform 2-3, 1177943055 Platform 1) ----
+    const platformPolys: Pt[][] = [];
+    for (const p of VERIFIED_PLATFORMS) {
+      const clipped = clipPolyToRect(p.pts as Pt[], rx0, rz0, rx1, rz1);
+      if (clipped.length >= 3) platformPolys.push(clipped);
+    }
+    if (platformPolys.length > 0) {
+      const slabGeo = makeSlabGeometry(platformPolys, 0.36);
+      if (slabGeo) {
+        const slab = new THREE.Mesh(slabGeo, this.platformMat);
+        slab.receiveShadow = true;
+        buildingsGroup.add(slab);
+      }
+    }
+
+    // ---- 3. Real at-grade road crossings detected from OSM roads crossing any rail way ----
+    const crossings: { x: number; z: number; rdx: number; rdz: number; width: number }[] = [];
+    for (const r of roads) {
+      if (r.points.length < 2 || r.bridge || r.layer < 0) continue;
+      if (
+        r.highway === 'footway' ||
+        r.highway === 'path' ||
+        r.highway === 'cycleway' ||
+        r.highway === 'pedestrian'
+      ) {
+        continue;
+      }
+      const hits: { x: number; z: number; dx: number; dz: number }[] = [];
+      for (let i = 0; i < r.points.length - 1; i++) {
+        const a = r.points[i] as Pt;
+        const b = r.points[i + 1] as Pt;
+        for (const rail of VERIFIED_RAILS) {
+          const rp = rail.pts as Pt[];
+          for (let j = 0; j < rp.length - 1; j++) {
+            const p = segIntersect(a, b, rp[j], rp[j + 1]);
+            if (p) hits.push({ x: p[0], z: p[1], dx: b[0] - a[0], dz: b[1] - a[1] });
+          }
+        }
+      }
+      if (hits.length === 0) continue;
+      const cx = hits.reduce((s, h) => s + h.x, 0) / hits.length;
+      const cz = hits.reduce((s, h) => s + h.z, 0) / hits.length;
+      let best = hits[0];
+      let bestD = Infinity;
+      for (const h of hits) {
+        const d = Math.hypot(h.x - cx, h.z - cz);
+        if (d < bestD) {
+          bestD = d;
+          best = h;
+        }
+      }
+      const dl = Math.hypot(best.dx, best.dz) || 1;
+      crossings.push({ x: cx, z: cz, rdx: best.dx / dl, rdz: best.dz / dl, width: r.width });
+    }
+
+    // Raised yellow-black level-crossing boom gates on both approaches of each detected crossing.
+    if (crossings.length > 0) {
+      const gateGeos: THREE.BufferGeometry[] = [];
+      for (const cp of crossings) {
+        const bounds = railCorridorBoundsAtZ(cp.z);
+        const halfSpan = Math.max(24, bounds ? (bounds.max - bounds.min) * 0.5 + 8 : 30);
+        const perpX = -cp.rdz;
+        const perpZ = cp.rdx;
+        const roadYaw = Math.atan2(cp.rdx, cp.rdz);
+        for (const side of [-1, 1]) {
+          const px = cp.x + cp.rdx * halfSpan * side;
+          const pz = cp.z + cp.rdz * halfSpan * side;
+          for (const edge of [-1, 1]) {
+            const qx = px + perpX * (cp.width * 0.5 + 0.8) * edge;
+            const qz = pz + perpZ * (cp.width * 0.5 + 0.8) * edge;
+            gateGeos.push(transformedBox(0.26, 2.0, 0.26, qx, 1.0, qz, roadYaw));
+            bodies.push(this.physics.addStaticBox(qx, 1.0, qz, 0.15, 1.0, 0.15, roadYaw));
+            const boomLen = cp.width + 1.6;
+            const boom = new THREE.BoxGeometry(0.16, 0.14, boomLen);
+            boom.translate(0, 0, -boomLen * 0.5 * edge);
+            boom.rotateX(0.92 * edge); // raised ~53° so traffic can clear the trackbed safely
+            boom.rotateY(roadYaw);
+            boom.translate(qx, 1.85, qz);
+            gateGeos.push(ensureAttribs(boom));
+          }
+        }
+      }
+      const mergedGates = mergeGeometries(gateGeos, false);
+      for (const g of gateGeos) g.dispose();
+      if (mergedGates) detailGroup.add(new THREE.Mesh(mergedGates, this.hazardYellowMat));
+    }
+
+    // ---- 4. Trackside boundary fencing (follows the real rail + platform envelope) ----
+    const bedBoxes = chunk.buildings.map((b) => {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (const [x, z] of b.ring) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (z < minZ) minZ = z;
+        if (z > maxZ) maxZ = z;
+      }
+      return { minX, maxX, minZ, maxZ };
+    });
+    const fenceConcrete: THREE.BufferGeometry[] = [];
+    const fenceSteel: THREE.BufferGeometry[] = [];
+    for (let z0 = -2400; z0 < -1320; z0 += 10) {
+      const z1 = z0 + 10;
+      const mz = z0 + 5;
+      if (mz < rz0 + 0.2 || mz >= rz1 - 0.2) continue;
+      const e0 = railCorridorBoundsAtZ(z0);
+      const e1 = railCorridorBoundsAtZ(z1);
+      if (!e0 || !e1) continue;
+      for (const side of [-1, 1]) {
+        const x0 = side < 0 ? e0.min - 2.8 : e0.max + 3.0;
+        const x1 = side < 0 ? e1.min - 2.8 : e1.max + 3.0;
+        const mx = (x0 + x1) * 0.5;
+        if (mx < rx0 + 0.5 || mx > rx1 - 0.5) continue;
+        if (clearance.overlapsRoad(mx, mz, 3.0)) continue;
+        if (crossings.some((cp) => Math.hypot(mx - cp.x, mz - cp.z) < 34)) continue;
+        if (
+          bedBoxes.some(
+            (bb) => mx > bb.minX - 1.2 && mx < bb.maxX + 1.2 && mz > bb.minZ - 0.5 && mz < bb.maxZ + 0.5
+          )
+        ) {
+          continue;
+        }
+        const len = Math.hypot(x1 - x0, z1 - z0);
+        const yaw = Math.atan2(x1 - x0, z1 - z0);
+        fenceConcrete.push(transformedBox(0.26, 0.3, len, mx, 0.15, mz, yaw));
+        fenceSteel.push(transformedBox(0.055, 1.5, len, mx, 1.05, mz, yaw));
+        fenceSteel.push(transformedBox(0.1, 0.1, len, mx, 1.83, mz, yaw));
+        fenceSteel.push(transformedBox(0.14, 2.0, 0.14, x0, 1.0, z0, yaw));
+        bodies.push(this.physics.addStaticBox(mx, 0.95, mz, 0.2, 0.95, len * 0.48, yaw));
+      }
+    }
+    if (fenceConcrete.length > 0) {
+      const merged = mergeGeometries(fenceConcrete, false);
+      for (const g of fenceConcrete) g.dispose();
+      if (merged) {
+        const m = new THREE.Mesh(merged, this.concreteJerseyMat);
+        m.receiveShadow = true;
+        detailGroup.add(m);
+      }
+    }
+    if (fenceSteel.length > 0) {
+      const merged = mergeGeometries(fenceSteel, false);
+      for (const g of fenceSteel) g.dispose();
+      if (merged) detailGroup.add(new THREE.Mesh(merged, this.fencePanelMat));
+    }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Module-level caches & railway/airport mark helpers
+// ---------------------------------------------------------------------------
+
+function transformedBox(
+  w: number,
+  h: number,
+  d: number,
+  x: number,
+  y: number,
+  z: number,
+  yaw = 0
+): THREE.BufferGeometry {
+  const g = new THREE.BoxGeometry(w, h, d);
+  if (yaw) g.rotateY(yaw);
+  g.translate(x, y, z);
+  return ensureAttribs(g);
+}
+
+function cumulativeLength(pts: readonly Pt[]): number[] {
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) {
+    cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  }
+  return cum;
+}
+
+function pointOnPolyline(
+  pts: readonly Pt[],
+  cum: readonly number[],
+  d: number
+): { x: number; z: number; nx: number; nz: number } {
+  const total = cum[cum.length - 1];
+  const dd = Math.max(0, Math.min(total, d));
+  let i = 0;
+  while (i < cum.length - 2 && cum[i + 1] < dd) i++;
+  const segLen = Math.max(1e-6, cum[i + 1] - cum[i]);
+  const t = (dd - cum[i]) / segLen;
+  const ax = pts[i][0];
+  const az = pts[i][1];
+  const bx = pts[i + 1][0];
+  const bz = pts[i + 1][1];
+  const ux = (bx - ax) / segLen;
+  const uz = (bz - az) / segLen;
+  return { x: ax + (bx - ax) * t, z: az + (bz - az) * t, nx: -uz, nz: ux };
+}
+
+function runwayMarkQuad(
+  pts: readonly Pt[],
+  cum: readonly number[],
+  d0: number,
+  d1: number,
+  lat: number,
+  width: number
+): Quad | null {
+  if (pts.length < 2) return null;
+  const a = pointOnPolyline(pts, cum, d0);
+  const b = pointOnPolyline(pts, cum, d1);
+  const hw = width * 0.5;
+  return [
+    [a.x + a.nx * (lat + hw), a.z + a.nz * (lat + hw)],
+    [a.x + a.nx * (lat - hw), a.z + a.nz * (lat - hw)],
+    [b.x + b.nx * (lat - hw), b.z + b.nz * (lat - hw)],
+    [b.x + b.nx * (lat + hw), b.z + b.nz * (lat + hw)],
+  ];
+}
+
+/** Envelope (min/max X) of all verified rail tracks and platform polygons at a given Z. */
+function railCorridorBoundsAtZ(z: number): { min: number; max: number } | null {
+  let min = Infinity;
+  let max = -Infinity;
+  const add = (x: number) => {
+    if (x < min) min = x;
+    if (x > max) max = x;
+  };
+  for (const r of VERIFIED_RAILS) {
+    const pts = r.pts as Pt[];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      if ((a[1] - z) * (b[1] - z) <= 0 && a[1] !== b[1]) {
+        add(a[0] + ((b[0] - a[0]) * (z - a[1])) / (b[1] - a[1]));
+      }
+    }
+  }
+  for (const p of VERIFIED_PLATFORMS) {
+    const pts = p.pts as Pt[];
+    const n = pts.length;
+    for (let i = 0; i < n; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % n];
+      if ((a[1] - z) * (b[1] - z) <= 0 && a[1] !== b[1]) {
+        add(a[0] + ((b[0] - a[0]) * (z - a[1])) / (b[1] - a[1]));
+      }
+    }
+  }
+  return min < max ? { min, max } : null;
+}
+
+let apronFenceCache: { x: number; z: number; yaw: number; len: number }[] | null = null;
+
+/** Precomputed 6 m security-fence panels around OSM New Apron (980243734), cut at taxiway/stand crossings. */
+function getApronFenceSegments(): { x: number; z: number; yaw: number; len: number }[] {
+  if (apronFenceCache) return apronFenceCache;
+  const apron = VERIFIED_AEROWAY.find((w) => w.id === 980243734)?.pts as Pt[] | undefined;
+  const segs: { x: number; z: number; yaw: number; len: number }[] = [];
+  if (apron && apron.length >= 4) {
+    for (let i = 0; i < apron.length - 1; i++) {
+      const a = apron[i];
+      const b = apron[i + 1];
+      const eLen = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (eLen < 4) continue;
+      const cuts: number[] = [];
+      for (const w of VERIFIED_AEROWAY) {
+        if (w.kind !== 'taxiway' && w.kind !== 'parking_position') continue;
+        const wp = w.pts as Pt[];
+        for (let j = 0; j < wp.length - 1; j++) {
+          const p = segIntersect(a, b, wp[j], wp[j + 1]);
+          if (p) cuts.push(Math.hypot(p[0] - a[0], p[1] - a[1]) / eLen);
+        }
+      }
+      cuts.sort((x, y) => x - y);
+      const gapT = 13 / eLen;
+      const spans: [number, number][] = [];
+      let cursor = 0.015;
+      for (const c of cuts) {
+        const c0 = Math.max(0, c - gapT);
+        const c1 = Math.min(1, c + gapT);
+        if (c0 > cursor + 0.01) spans.push([cursor, c0]);
+        cursor = Math.max(cursor, c1);
+      }
+      if (cursor < 0.985) spans.push([cursor, 0.985]);
+      for (const [t0, t1] of spans) {
+        const x0 = a[0] + (b[0] - a[0]) * t0;
+        const z0 = a[1] + (b[1] - a[1]) * t0;
+        const x1 = a[0] + (b[0] - a[0]) * t1;
+        const z1 = a[1] + (b[1] - a[1]) * t1;
+        const spanLen = Math.hypot(x1 - x0, z1 - z0);
+        if (spanLen < 2) continue;
+        const n = Math.max(1, Math.round(spanLen / 6));
+        const yaw = Math.atan2(x1 - x0, z1 - z0);
+        for (let k = 0; k < n; k++) {
+          const f = (k + 0.5) / n;
+          segs.push({ x: x0 + (x1 - x0) * f, z: z0 + (z1 - z0) * f, yaw, len: spanLen / n });
+        }
+      }
+    }
+  }
+  apronFenceCache = segs;
+  return segs;
 }
