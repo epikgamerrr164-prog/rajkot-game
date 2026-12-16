@@ -1,663 +1,1633 @@
-import type { Mission, PoiData } from '../types/world';
-import type { MissionState } from '../missions/MissionSystem';
-import type { GraphicsExtraOptions, GraphicsQuality, SimulationDensity } from '../graphics/GraphicsConfig';
-import type { NavTarget } from './MinimapAndNav';
-import type { CameraMode, PlayerStance } from '../player/PlayerController';
+import type { GraphicsQuality } from '../graphics/GraphicsConfig';
+import type { WeatherType } from '../environment/WeatherSystem';
+import type { PoiData } from '../types/world';
 import type { CityShop, ShopItem } from '../world/ShopSystem';
-import type { AudioVolumes } from '../audio/SoundEngine';
-import type { NpcInteractPrompt } from '../simulation/PedestrianManager';
+import type { VehicleTelemetry } from '../vehicles/VehicleManager';
+import type { MapLayerFilters } from './InteractiveMap';
+import {
+  ACTION_LABELS,
+  DEFAULT_KEY_BINDINGS,
+  formatKeyCode,
+  type BindableAction,
+  type DensityOption,
+  type GameLanguage,
+  type PersistedGameSettings,
+  type ShadowQualityOption,
+  type TextureQualityOption,
+} from '../state/GameSettings';
+import type { SaveSlotId, SaveSlotSummary } from '../state/SaveSystem';
+import {
+  DEFAULT_OUTFIT,
+  OUTFIT_PRESETS,
+  OUTFIT_SLOT_DEFS,
+  normalizeOutfit,
+  outfitEquals,
+  type OutfitColors,
+  type OutfitSlot,
+} from '../player/OutfitConfig';
+import { CharacterPreview } from './CharacterPreview';
 
-export interface HudCallbacks {
-  onStartMission: (id: string) => void;
-  onCancelMission: () => void;
-  onSelectNavTarget: (target: NavTarget) => void;
-  onClearNav: () => void;
-  onCycleTime: () => void;
-  onCycleWeather: () => void;
-  onToggleExpandWorld: () => void;
-  onChangeQuality: (q: GraphicsQuality) => void;
-  onChangeExtraGraphics: (opts: GraphicsExtraOptions) => void;
-  onChangeSensitivity: (s: number) => void;
-  onChangeDensity: (d: SimulationDensity) => void;
-  onChangeAudioVolumes: (v: AudioVolumes) => void;
-  onTalkNpc: () => void;
-  onMapOpened: () => void;
-  onToggleCamera: () => void;
-  onToggleMute: () => void;
-  onBuyShopItem: (shop: CityShop, item: ShopItem) => boolean;
-  onSaveGame: () => void;
-  onLoadGame: () => void;
-  onClearSave: () => void;
+export type UIMode = 'loading' | 'menu' | 'playing' | 'paused';
+export type PauseSection = 'none' | 'pause' | 'map' | 'missions' | 'character' | 'settings' | 'saves' | 'credits' | 'shop';
+
+export interface HUDMissionEntry {
+  id: string;
+  title: string;
+  description: string;
+  rewardRupees: number;
+  waypointsCount: number;
+  currentStage: number;
+  completed: boolean;
+  active: boolean;
 }
 
+export interface HUDCallbacks {
+  onNewGame: () => void;
+  onContinueGame: () => void;
+  onFreeRoam: () => void;
+  onResumeGame: () => void;
+  onReturnToMainMenu: () => void;
+  onRequestPause: () => void;
+
+  onSettingsChanged: (settings: PersistedGameSettings) => void;
+  onPresetSelected: (preset: GraphicsQuality) => void;
+  onToggleFullscreen: () => void;
+  onSetWeather: (weather: WeatherType | 'auto') => void;
+  onSetTimeHours: (hours: number) => void;
+
+  onExpandMap: () => void;
+  onFocusLandmark: (poi: PoiData) => void;
+  onClearWaypoint: () => void;
+  onMapFiltersChanged: (filters: MapLayerFilters) => void;
+  onMapZoom: (factor: number) => void;
+  onMapCenterPlayer: () => void;
+
+  onStartMission: (id: string) => void;
+  onCancelMission: () => void;
+
+  onOutfitChange: (outfit: OutfitColors) => void;
+  onOutfitSave: (outfit: OutfitColors) => void;
+
+  onSaveSlot: (slotId: SaveSlotId) => void;
+  onLoadSlot: (slotId: SaveSlotId) => void;
+  onDeleteSlot: (slotId: SaveSlotId) => void;
+
+  onBuyShopItem: (shop: CityShop, item: ShopItem) => boolean;
+  onModalStateChanged: (isModalOpen: boolean) => void;
+}
+
+export interface HUDUpdatePayload {
+  mode: UIMode;
+  fps: number;
+  frameMs: number;
+  renderScale: number;
+  drawCalls: number;
+  triangles: number;
+  preset: GraphicsQuality;
+  timeStr: string;
+  weatherLabel: string;
+  streetName: string;
+  locationLabel: string;
+  rupees: number;
+  health: number;
+  stamina: number;
+  objectiveTitle: string;
+  objectiveDetail: string;
+  hasActiveObjective: boolean;
+  interactionPrompt: string;
+  coords: { x: number; y: number; z: number };
+  builtChunks: number;
+  totalChunks: number;
+  trafficCount: number;
+  pedestrianCount: number;
+  vehicleLabel: string | null;
+  telemetry: VehicleTelemetry;
+  muted: boolean;
+  headlightsOn: boolean;
+  sirenOn: boolean;
+  hasEmergencySiren: boolean;
+}
+
+const LOADING_TIPS = [
+  'Use W A S D to move or drive, Shift to sprint, and Space for Jump / Handbrake.',
+  'Press [F] near any parked Maruti, Thar, Activa, Royal Enfield, or Auto-Rickshaw to drive.',
+  'Press [ESC] anytime for the Pause Menu, Full City Map, 3D Character Studio, and Save Slots.',
+  'Click anywhere on the Full City Map [M] to drop an amber GPS waypoint synced with your minimap.',
+  'Press [Q] to greet Rajkot citizens along Race Course, Yagnik Road, and busy markets.',
+  'Press [F3] during gameplay to toggle the live Developer Performance Overlay.',
+];
+
 export class HUD {
-  private readonly streetEl: HTMLElement;
-  private readonly districtEl: HTMLElement;
-  private readonly timeEl: HTMLElement;
-  private readonly fpsEl: HTMLElement;
-  private readonly walletEl: HTMLElement;
-  private readonly weatherBtn: HTMLButtonElement;
-  private readonly speedEl: HTMLElement;
-  private readonly vehicleLabelEl: HTMLElement;
-  private readonly gearEl: HTMLElement;
-  private readonly rpmBarEl: HTMLElement;
-  private readonly camModeEl: HTMLElement;
-  private readonly muteBtn: HTMLButtonElement;
-  private readonly missionBodyEl: HTMLElement;
-  private readonly controlsEl: HTMLElement;
-  private readonly minimapCanvas: HTMLCanvasElement;
-  private readonly minimapDistEl: HTMLElement;
-  private readonly navModalEl: HTMLElement;
-  private readonly navListEl: HTMLElement;
-  private readonly interactiveMapCanvas: HTMLCanvasElement;
-  private readonly mapHoverEl: HTMLElement;
-  private readonly settingsModalEl: HTMLElement;
-  private readonly shopPromptEl: HTMLElement;
-  private readonly npcPromptEl: HTMLElement;
-  private readonly shopModalEl: HTMLElement;
-  private readonly shopTitleEl: HTMLElement;
-  private readonly shopItemsEl: HTMLElement;
-  private readonly saveStatusEl: HTMLElement;
-  private readonly toastEl: HTMLElement;
-  private readonly expandBtn: HTMLButtonElement;
-  private readonly sensLabelEl: HTMLElement;
-  private readonly qualityButtons = new Map<GraphicsQuality, HTMLButtonElement>();
+  private readonly root: HTMLElement;
+  private readonly cb: HUDCallbacks;
+
+  private settings: PersistedGameSettings;
+  private outfit: OutfitColors;
+  private saveSlots: SaveSlotSummary[] = [];
+  private pois: PoiData[] = [];
+  private expandedMapDone = false;
+  private missions: HUDMissionEntry[] = [];
+  private mapFilters: MapLayerFilters = {
+    roads: true,
+    streetNames: true,
+    landmarks: true,
+    shops: true,
+    vehicles: true,
+    buildings: true,
+  };
+
+  private uiMode: UIMode = 'loading';
+  private activeSection: PauseSection = 'none';
+  private settingsTab: 'graphics' | 'audio' | 'controls' = 'graphics';
+  private savesMode: 'save' | 'load' = 'load';
+  private returnToPauseOnClose = true;
+  private debugVisible = false;
+  private listeningAction: BindableAction | null = null;
+  private tipIndex = 0;
+  private tipTimer = 0;
+
+  // DOM refs
+  private loadingScreen!: HTMLElement;
+  private loadingFill!: HTMLElement;
+  private loadingPct!: HTMLElement;
+  private loadingStage!: HTMLElement;
+  private loadingTip!: HTMLElement;
+
+  private mainMenuScreen!: HTMLElement;
+  private continueBtn!: HTMLButtonElement;
+  private continueMeta!: HTMLElement;
+  private menuLangBtn!: HTMLButtonElement;
+  private menuMuteBtn!: HTMLButtonElement;
+
+  private gameplayHud!: HTMLElement;
+  private cityTitleGu!: HTMLElement;
+  private sublineEl!: HTMLElement;
+  private walletEl!: HTMLElement;
+  private objectiveBox!: HTMLElement;
+  private objectiveKicker!: HTMLElement;
+  private objectiveText!: HTMLElement;
+  private hpFill!: HTMLElement;
+  private staminaFill!: HTMLElement;
+  private promptEl!: HTMLElement;
+  private toastEl!: HTMLElement;
+  private dialogueEl!: HTMLElement;
+  private debugOverlay!: HTMLElement;
+
+  private vehicleCard!: HTMLElement;
+  private vehSpeedEl!: HTMLElement;
+  private vehGearEl!: HTMLElement;
+  private vehNameEl!: HTMLElement;
+  private vehFlagsEl!: HTMLElement;
+  private vehFuelText!: HTMLElement;
+  private vehFuelFill!: HTMLElement;
+
+  private minimapCanvas!: HTMLCanvasElement;
+  private gpsCanvas!: HTMLCanvasElement;
+  private gpsHoverEl!: HTMLElement;
+
+  private pauseScreen!: HTMLElement;
+  private mapScreen!: HTMLElement;
+  private mapSearchInput!: HTMLInputElement;
+  private mapSelect!: HTMLSelectElement;
+  private mapExpandBtn!: HTMLButtonElement;
+  private mapFilterBar!: HTMLElement;
+
+  private missionsScreen!: HTMLElement;
+  private missionsList!: HTMLElement;
+
+  private charScreen!: HTMLElement;
+  private charPreview: CharacterPreview | null = null;
+  private charControlsEl!: HTMLElement;
+
+  private settingsScreen!: HTMLElement;
+  private settingsBody!: HTMLElement;
+
+  private savesScreen!: HTMLElement;
+  private savesTitle!: HTMLElement;
+  private savesList!: HTMLElement;
+
+  private creditsScreen!: HTMLElement;
+  private shopScreen!: HTMLElement;
+  private shopTitle!: HTMLElement;
+  private shopList!: HTMLElement;
+
+  private confirmScreen!: HTMLElement;
+  private confirmMessage!: HTMLElement;
+  private confirmAction: (() => void) | null = null;
 
   private toastTimer = 0;
-  private callbacks: HudCallbacks;
-  private pois: PoiData[] = [];
-  private shops: CityShop[] = [];
-  private nearbyShop: CityShop | null = null;
-  private activeShop: CityShop | null = null;
-  private currentRupees = 500;
-  private ownedItems = new Set<string>();
-  private navOpen = false;
-  private navFullscreen = false;
-  private settingsOpen = false;
-  private shopOpen = false;
-  private controlsVisible = true;
+  private dialogueTimer = 0;
 
   constructor(
-    root: HTMLElement,
-    callbacks: HudCallbacks,
-    initialQuality: GraphicsQuality,
-    initialSensitivity: number,
-    initialExtras: GraphicsExtraOptions,
-    initialDensity: SimulationDensity,
-    initialAudio: AudioVolumes
+    container: HTMLElement,
+    initialSettings: PersistedGameSettings,
+    initialOutfit: OutfitColors,
+    callbacks: HUDCallbacks
   ) {
-    this.callbacks = callbacks;
+    this.root = container;
+    this.settings = JSON.parse(JSON.stringify(initialSettings)) as PersistedGameSettings;
+    this.outfit = normalizeOutfit(initialOutfit);
+    this.cb = callbacks;
+    this.buildDom();
+    this.bindGlobalKeyCapture();
+    this.setLoadingProgress(0.02, 'Initializing 3D engine & shaders...');
+    this.setMode('loading');
+  }
 
-    const container = document.createElement('div');
-    container.className = 'hud-root';
-    container.innerHTML = `
-      <div class="hud-card hud-top-left">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
-          <div class="hud-title">RAJKOT 3D OPEN WORLD</div>
-          <div id="hud-wallet" style="font-size:13px;font-weight:700;color:#4ade80;background:rgba(34,197,94,0.14);border:1px solid rgba(34,197,94,0.38);padding:1px 8px;border-radius:6px;">₹500</div>
-        </div>
-        <div class="hud-sub" id="hud-street">Loading Central Rajkot...</div>
-        <div class="hud-sub" id="hud-district" style="color:#94a3b8;font-size:11px;">District: Central Rajkot</div>
-      </div>
+  private isDualLang(): boolean {
+    return this.settings.language === 'en_gu';
+  }
 
-      <div class="hud-card hud-top-right">
-        <div style="font-size:14px;font-weight:700;color:#ffe8a3;" id="hud-time">09:30 · Day · Clear Sky</div>
-        <div style="font-size:11px;color:#94a3b8;" id="hud-fps">60 FPS · ${initialQuality}</div>
-        <div style="pointer-events:auto;margin-top:2px;">
-          <button class="mission-btn" id="btn-cam">Cam: 3rd (V)</button>
-          <button class="mission-btn" id="btn-mute">Sound (N)</button>
-          <button class="mission-btn" id="btn-time">Time (T)</button>
-          <button class="mission-btn" id="btn-weather">Weather (O)</button>
-          <button class="mission-btn" id="btn-nav">Map (M)</button>
-          <button class="mission-btn" id="btn-settings">Menu (G)</button>
-          <button class="mission-btn" id="btn-expand">Expand 10×10 km</button>
-        </div>
-      </div>
-
-      <div class="hud-bottom-left">
-        <div class="hud-card mission-panel">
-          <div style="font-size:12px;font-weight:700;color:#ffd166;margin-bottom:4px;">MISSIONS & EXPLORATION</div>
-          <div id="hud-mission-body" style="font-size:11.5px;color:#e2e8f0;"></div>
-        </div>
-        <div class="hud-card" id="hud-controls-card">
-          <div class="hud-controls">
-            <b>Click View</b> Look (<b>ESC</b> Release) · <b>WASD</b> Move/Drive · <b>Alt</b> Walk · <b>Shift</b> Sprint · <b>Ctrl/X</b> Crouch · <b>Space</b> Jump/Brake<br/>
-            <b>F</b> Vehicle · <b>E</b> Horn · <b>Q</b> Talk NPC · <b>B</b> Shop · <b>V</b> Cam · <b>O</b> Weather · <b>M</b> Map · <b>F5/F9</b> Save/Load · <b>N</b> Mute · <b>H</b> Help
-          </div>
-          <div class="osm-credit" style="margin-top:4px;">Map Data © OpenStreetMap contributors (ODbL 1.0)</div>
-        </div>
-      </div>
-
-      <div class="hud-bottom-right">
-        <div class="hud-card speedometer" style="min-width:190px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span style="font-size:11px;color:#94a3b8;" id="hud-veh-label">On Foot</span>
-            <span style="font-size:11px;font-weight:700;color:#ffd166;background:rgba(255,209,102,0.14);padding:1px 7px;border-radius:4px;" id="hud-gear">Standing</span>
-          </div>
-          <div style="display:flex;align-items:baseline;justify-content:flex-end;gap:6px;margin-top:4px;">
-            <div class="speed-val" id="hud-speed">0</div>
-            <div class="speed-unit">KM/H</div>
-          </div>
-          <div style="height:5px;background:rgba(255,255,255,0.1);border-radius:999px;overflow:hidden;margin-top:6px;">
-            <div id="hud-rpm-bar" style="height:100%;width:12%;background:linear-gradient(90deg,#38bdf8,#f59e0b,#ef4444);transition:width 0.1s linear;"></div>
-          </div>
-        </div>
-        <div class="minimap-wrap" id="minimap-wrap" title="Click to open GPS Landmarks (M)">
-          <canvas id="minimap-canvas" width="210" height="210"></canvas>
-          <div class="minimap-label">
-            <span>N ↑ Heading</span>
-            <span id="minimap-dist">Free Roam</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="nav-modal" id="nav-modal" style="display:none;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-          <div>
-            <h3 style="margin:0;">Rajkot Interactive Map & GPS</h3>
-            <div style="font-size:11px;color:#94a3b8;">Click anywhere on the map or pick a landmark to set GPS · Drag to pan · Scroll to zoom</div>
-          </div>
-          <div>
-            <button class="mission-btn" id="btn-map-fullscreen">Full Screen</button>
-            <button class="mission-btn" id="btn-clear-nav">Clear Route</button>
-            <button class="mission-btn" id="btn-close-nav">Close (M)</button>
-          </div>
-        </div>
-        <div class="map-layout">
-          <div class="map-canvas-pane">
-            <canvas id="interactive-map-canvas"></canvas>
-            <div class="map-overlay-bar">
-              <div class="map-hover-pill" id="map-hover-pill">Click anywhere on the map to set GPS destination</div>
-              <div class="map-zoom-btns">
-                <button class="mission-btn" id="btn-map-center" style="margin:0;">Center</button>
-                <button class="mission-btn" id="btn-map-zoom-in" style="margin:0;">+</button>
-                <button class="mission-btn" id="btn-map-zoom-out" style="margin:0;">−</button>
-              </div>
+  private buildDom(): void {
+    this.root.innerHTML = `
+      <!-- 1. LOADING SCREEN -->
+      <div id="screen-loading" class="screen-overlay loading-screen">
+        <svg class="loading-skyline" viewBox="0 0 1200 220" preserveAspectRatio="none">
+          <path d="M0,220 L0,165 L60,165 L60,120 L115,120 L115,155 L160,155 L160,92 L225,92 L225,148 L290,148 L290,104 L355,104 L355,160 L430,160 L430,72 L495,72 L495,138 L575,138 L575,112 L645,112 L645,158 L710,158 L710,82 L790,82 L790,145 L865,145 L865,118 L945,118 L945,152 L1020,152 L1020,96 L1095,96 L1095,155 L1200,155 L1200,220 Z" fill="#e7af5d"/>
+        </svg>
+        <div class="loading-inner">
+          <div class="brand-lockup">
+            ${this.svgLogo(56)}
+            <div>
+              <div class="brand-title">RAJKOT</div>
+              <div class="brand-sub">OPEN WORLD · GUJARAT · રાજકોટ</div>
             </div>
           </div>
-          <div class="map-sidebar">
-            <input id="nav-search" type="text" placeholder="Search landmarks..." style="width:100%;padding:7px 10px;border-radius:6px;border:1px solid rgba(255,255,255,0.2);background:rgba(0,0,0,0.4);color:#fff;margin-bottom:8px;font-size:12px;" />
-            <div class="nav-list" id="nav-list"></div>
-          </div>
-        </div>
-      </div>
-
-      <div class="nav-modal" id="settings-modal" style="display:none;width:min(430px,92vw);height:auto;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-          <h3 style="margin:0;">Graphics, Camera & Save</h3>
-          <button class="mission-btn" id="btn-close-settings">Close</button>
-        </div>
-        <div style="font-size:12px;color:#cbd5e1;margin-bottom:6px;">Graphics Preset (Shadows, AO, MSAA, Reflections)</div>
-        <div style="display:flex;gap:6px;margin-bottom:10px;" id="quality-btn-row"></div>
-        <div style="display:flex;flex-wrap:wrap;gap:10px;font-size:11.5px;color:#cbd5e1;margin-bottom:12px;">
-          <label style="display:flex;align-items:center;gap:4px;cursor:pointer;">
-            <input type="checkbox" id="opt-adaptive" ${initialExtras.adaptiveRes ? 'checked' : ''}/> Adaptive Res
-          </label>
-          <label style="display:flex;align-items:center;gap:4px;cursor:pointer;">
-            <input type="checkbox" id="opt-mblur" ${initialExtras.motionBlur ? 'checked' : ''}/> Motion Blur
-          </label>
-          <label style="display:flex;align-items:center;gap:4px;cursor:pointer;">
-            <input type="checkbox" id="opt-dof" ${initialExtras.depthOfField ? 'checked' : ''}/> Depth of Field
-          </label>
-        </div>
-        <div style="font-size:12px;color:#cbd5e1;display:flex;justify-content:space-between;margin-bottom:4px;">
-          <span>Mouse Camera Sensitivity</span>
-          <b id="sens-val">${initialSensitivity.toFixed(2)}x</b>
-        </div>
-        <input id="sens-slider" type="range" min="0.25" max="2.5" step="0.05" value="${initialSensitivity}" style="width:100%;cursor:pointer;margin-bottom:10px;" />
-        <div style="border-top:1px solid rgba(255,255,255,0.12);padding-top:8px;margin-bottom:10px;">
-          <div style="font-size:11.5px;color:#ffd166;font-weight:700;margin-bottom:4px;">City Crowd & Traffic Density</div>
-          <div style="display:flex;justify-content:space-between;font-size:11px;color:#cbd5e1;"><span>Pedestrians</span><b id="ped-dens-val">${Math.round(initialDensity.pedestrian * 100)}%</b></div>
-          <input id="ped-dens-slider" type="range" min="0.25" max="1.5" step="0.05" value="${initialDensity.pedestrian}" style="width:100%;cursor:pointer;margin-bottom:6px;" />
-          <div style="display:flex;justify-content:space-between;font-size:11px;color:#cbd5e1;"><span>Traffic</span><b id="traf-dens-val">${Math.round(initialDensity.traffic * 100)}%</b></div>
-          <input id="traf-dens-slider" type="range" min="0.25" max="1.5" step="0.05" value="${initialDensity.traffic}" style="width:100%;cursor:pointer;" />
-        </div>
-        <div style="border-top:1px solid rgba(255,255,255,0.12);padding-top:8px;margin-bottom:10px;">
-          <div style="font-size:11.5px;color:#ffd166;font-weight:700;margin-bottom:4px;">Audio Volume Mixers</div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;font-size:11px;color:#cbd5e1;">
-            <label>Master <input id="vol-master" type="range" min="0" max="1" step="0.05" value="${initialAudio.master}" style="width:100%;"/></label>
-            <label>Engines/Horns <input id="vol-engines" type="range" min="0" max="1" step="0.05" value="${initialAudio.engines}" style="width:100%;"/></label>
-            <label>Crowd/City <input id="vol-crowd" type="range" min="0" max="1" step="0.05" value="${initialAudio.crowd}" style="width:100%;"/></label>
-            <label>Rain/Weather <input id="vol-weather" type="range" min="0" max="1" step="0.05" value="${initialAudio.weather}" style="width:100%;"/></label>
-          </div>
-        </div>
-        <div style="border-top:1px solid rgba(255,255,255,0.12);padding-top:10px;">
-          <div style="font-size:12px;color:#cbd5e1;display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-            <span>City Progress (Save & Load)</span>
-            <small id="save-status" style="color:#94a3b8;">Ready</small>
-          </div>
-          <div style="display:flex;gap:6px;">
-            <button class="mission-btn" id="btn-save-game" style="flex:1;">Save (F5)</button>
-            <button class="mission-btn" id="btn-load-game" style="flex:1;">Load (F9)</button>
-            <button class="mission-btn" id="btn-clear-save">Reset Save</button>
-          </div>
-        </div>
-      </div>
-
-      <div class="shop-prompt" id="npc-prompt" style="display:none;bottom:174px;border-color:#38bdf8;"></div>
-      <div class="shop-prompt" id="shop-prompt" style="display:none;"></div>
-
-      <div class="nav-modal" id="shop-modal" style="display:none;width:min(460px,92vw);height:auto;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
           <div>
-            <h3 style="margin:0;" id="shop-title">Rajkot Shop</h3>
-            <div style="font-size:11px;color:#4ade80;" id="shop-wallet-line">Wallet: ₹500</div>
+            <div class="loading-stage-row">
+              <span id="loading-stage">Preparing city assets...</span>
+              <span id="loading-pct" class="loading-pct">0%</span>
+            </div>
+            <div class="progress-track" style="margin-top:8px;">
+              <div id="loading-fill" class="progress-fill"></div>
+            </div>
           </div>
-          <button class="mission-btn" id="btn-close-shop">Close (B)</button>
+          <div id="loading-tip" class="loading-tip">${LOADING_TIPS[0]}</div>
         </div>
-        <div class="nav-list" id="shop-items" style="max-height:320px;"></div>
       </div>
 
-      <div class="toast" id="hud-toast" style="opacity:0;"></div>
+      <!-- 2. MAIN MENU -->
+      <div id="screen-main-menu" class="screen-overlay main-menu hidden">
+        <div class="menu-left-col">
+          <div>
+            <div class="brand-lockup">
+              ${this.svgLogo(48)}
+              <div>
+                <div class="brand-title" style="font-size:38px;">RAJKOT</div>
+                <div class="brand-sub">રાજકોટ · LIVE 3D CITY</div>
+              </div>
+            </div>
+
+            <nav class="menu-nav-list" aria-label="Main Menu">
+              <button id="btn-menu-continue" class="menu-nav-btn primary">
+                <span>Continue Game <small style="display:block;font-size:11px;color:#cbd5e1;font-weight:400;" id="menu-continue-meta">No saved slot yet</small></span>
+                <span class="menu-btn-meta">RESUME</span>
+              </button>
+              <button id="btn-menu-new" class="menu-nav-btn">
+                <span>New Game</span>
+                <span class="menu-btn-meta">RACE COURSE</span>
+              </button>
+              <button id="btn-menu-freeroam" class="menu-nav-btn">
+                <span>Free Roam</span>
+                <span class="menu-btn-meta">EXPLORE</span>
+              </button>
+              <button id="btn-menu-load" class="menu-nav-btn">
+                <span>Load Game</span>
+                <span class="menu-btn-meta">SLOTS</span>
+              </button>
+              <button id="btn-menu-settings" class="menu-nav-btn">
+                <span>Settings</span>
+                <span class="menu-btn-meta">GRAPHICS · AUDIO · INPUT</span>
+              </button>
+              <button id="btn-menu-credits" class="menu-nav-btn">
+                <span>Credits</span>
+                <span class="menu-btn-meta">ATTRIBUTIONS</span>
+              </button>
+            </nav>
+          </div>
+
+          <div class="menu-footer-row">
+            <button id="btn-menu-lang" class="ui-btn">Language: EN + ગુજરાતી</button>
+            <button id="btn-menu-mute" class="ui-btn">Audio: On</button>
+          </div>
+        </div>
+
+        <div class="menu-right-badge">
+          <strong>Live 3D Rajkot Background</strong>
+          <span>Race Course · Kalawad Rd · Yagnik Rd · OSM 2×2 to 10×10 km</span>
+        </div>
+      </div>
+
+      <!-- 3. MINIMAL GAMEPLAY HUD -->
+      <div id="hud-gameplay" class="hud-layer hidden">
+        <div class="hud-top-left">
+          <div class="hud-city-title">
+            RAJKOT <span id="hud-city-gu" class="hud-city-gu">રાજકોટ</span>
+          </div>
+          <div id="hud-subline" class="hud-subline">Race Course Ring · 10:30 AM · Clear</div>
+          <div id="hud-wallet" class="hud-wallet">₹1,250</div>
+        </div>
+
+        <div id="hud-objective" class="hud-top-right">
+          <div class="hud-objective-card">
+            <div id="hud-obj-kicker" class="hud-objective-kicker">CURRENT OBJECTIVE</div>
+            <div id="hud-obj-text" class="hud-objective-text">Explore Rajkot · [M] Map</div>
+          </div>
+        </div>
+
+        <div class="hud-bottom-left">
+          <div class="minimap-circle-frame">
+            <canvas id="minimap-canvas" width="168" height="168"></canvas>
+          </div>
+          <div class="vitals-stack" title="Health (teal) & Stamina (amber)">
+            <div class="vital-track"><div id="hp-fill" class="vital-fill-hp"></div></div>
+            <div class="vital-track"><div id="stamina-fill" class="vital-fill-stamina"></div></div>
+          </div>
+        </div>
+
+        <div class="hud-bottom-right">
+          <div id="hud-vehicle-card" class="hud-vehicle-card hidden">
+            <div class="veh-top-row">
+              <div><span id="veh-speed" class="veh-speed-val">0</span><span class="veh-speed-unit">KM/H</span></div>
+              <div id="veh-gear" class="veh-gear-badge">N</div>
+            </div>
+            <div class="veh-meta-row">
+              <span id="veh-name">Maruti Swift</span>
+              <span id="veh-flags">Lights Off</span>
+            </div>
+            <div class="veh-meta-row">
+              <span>Fuel</span>
+              <span id="veh-fuel-text">95%</span>
+            </div>
+            <div class="veh-fuel-track"><div id="veh-fuel-fill" class="veh-fuel-fill" style="width:95%;"></div></div>
+          </div>
+        </div>
+
+        <div id="hud-prompt" class="hud-prompt-pill hidden"></div>
+        <div id="hud-toast" class="hud-toast hidden"></div>
+        <div id="hud-dialogue" class="hud-toast hidden" style="top:auto;bottom:145px;border-color:rgba(102,168,140,0.65);"></div>
+      </div>
+
+      <!-- 4. DEVELOPER DEBUG OVERLAY (F3) -->
+      <div id="hud-debug" class="debug-overlay hidden"></div>
+
+      <!-- 5. PAUSE MENU (ESC) -->
+      <div id="screen-pause" class="pause-overlay hidden">
+        <div class="pause-shell">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <div>
+              <div style="font-size:22px;font-weight:800;letter-spacing:0.12em;">PAUSED</div>
+              <div style="font-size:12px;color:var(--amber);">રમત થોભાવી છે · Rajkot</div>
+            </div>
+            <button id="btn-pause-close" class="ui-btn">ESC</button>
+          </div>
+          <button data-pause="resume" class="menu-nav-btn primary"><span>Resume Game</span><span class="menu-btn-meta">PLAY</span></button>
+          <button data-pause="map" class="menu-nav-btn"><span>Full City Map</span><span class="menu-btn-meta">M</span></button>
+          <button data-pause="missions" class="menu-nav-btn"><span>Missions</span><span class="menu-btn-meta">J</span></button>
+          <button data-pause="character" class="menu-nav-btn"><span>Character & Outfit</span><span class="menu-btn-meta">K</span></button>
+          <button data-pause="settings" class="menu-nav-btn"><span>Settings</span><span class="menu-btn-meta">OPTIONS</span></button>
+          <button data-pause="save" class="menu-nav-btn"><span>Save Game</span><span class="menu-btn-meta">SLOTS</span></button>
+          <button data-pause="load" class="menu-nav-btn"><span>Load Game</span><span class="menu-btn-meta">SLOTS</span></button>
+          <button data-pause="mainmenu" class="menu-nav-btn" style="border-color:rgba(224,93,93,0.35);"><span>Return to Main Menu</span><span class="menu-btn-meta" style="color:#fca5a5;">EXIT</span></button>
+        </div>
+      </div>
+
+      <!-- 6. FULL-SCREEN CITY MAP -->
+      <div id="screen-map" class="modal-overlay hidden">
+        <div class="modal-card map-modal-card">
+          <div class="modal-header">
+            <div class="modal-title">RAJKOT CITY GPS MAP <span>રાજકોટ નકશો</span></div>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <button id="btn-map-expand" class="ui-btn amber">Expand 10×10 km</button>
+              <button id="btn-map-close" class="ui-btn">Close [M / ESC]</button>
+            </div>
+          </div>
+          <div class="map-toolbar">
+            <input id="map-search" class="ui-input" placeholder="Search Rajkot street or landmark..." style="width:240px;" />
+            <select id="map-poi-select" class="ui-select" style="max-width:240px;"></select>
+            <button id="btn-map-center" class="ui-btn">Center Player</button>
+            <button id="btn-map-clear-wp" class="ui-btn">Clear Waypoint</button>
+            <button id="btn-map-zoom-in" class="ui-btn">+</button>
+            <button id="btn-map-zoom-out" class="ui-btn">−</button>
+            <div id="map-filter-bar" style="display:flex;gap:6px;flex-wrap:wrap;margin-left:auto;"></div>
+          </div>
+          <div class="map-stage">
+            <canvas id="gps-canvas"></canvas>
+            <div id="map-hover-pill" class="map-hover-pill">Hover roads or landmarks · Click to set GPS waypoint</div>
+            <div class="map-legend">
+              <div class="legend-item"><span class="legend-dot" style="background:#f59e0b;"></span>Highways & Waypoint</div>
+              <div class="legend-item"><span class="legend-dot" style="background:#66a88c;"></span>Parks & Shops</div>
+              <div class="legend-item"><span class="legend-dot" style="background:#22c55e;"></span>Player</div>
+              <div class="legend-item"><span class="legend-dot" style="background:#e2e8f0;"></span>Cars</div>
+              <div class="legend-item"><span class="legend-dot" style="background:#fb7185;"></span>Two-Wheelers</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 7. MISSIONS MODAL -->
+      <div id="screen-missions" class="modal-overlay hidden">
+        <div class="modal-card">
+          <div class="modal-header">
+            <div class="modal-title">RAJKOT MISSIONS <span>મિશન</span></div>
+            <button id="btn-missions-close" class="ui-btn">Close [ESC]</button>
+          </div>
+          <div id="missions-list" class="modal-body missions-grid"></div>
+        </div>
+      </div>
+
+      <!-- 8. CHARACTER 3D STUDIO MODAL -->
+      <div id="screen-character" class="modal-overlay hidden">
+        <div class="modal-card">
+          <div class="modal-header">
+            <div class="modal-title">CHARACTER & WARDROBE <span>પાત્ર અને પોશાક</span></div>
+            <div style="display:flex;gap:8px;">
+              <button id="btn-char-reset" class="ui-btn">Reset Default</button>
+              <button id="btn-char-save" class="ui-btn amber">Save Outfit</button>
+              <button id="btn-char-close" class="ui-btn">Close [ESC]</button>
+            </div>
+          </div>
+          <div class="modal-body">
+            <div class="char-layout">
+              <div id="char-preview-mount" class="char-stage-panel">
+                <div class="char-stage-hint">
+                  <span>Drag to rotate · Scroll to zoom</span>
+                  <button id="btn-char-angle" class="ui-btn" style="padding:4px 10px;font-size:11px;">Reset Angle</button>
+                </div>
+              </div>
+              <div id="char-controls" style="display:flex;flex-direction:column;gap:14px;"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 9. SETTINGS MODAL -->
+      <div id="screen-settings" class="modal-overlay hidden">
+        <div class="modal-card">
+          <div class="modal-header">
+            <div class="modal-title">SETTINGS <span>સેટિંગ્સ</span></div>
+            <button id="btn-settings-close" class="ui-btn">Close [ESC]</button>
+          </div>
+          <div class="tab-strip">
+            <button class="tab-btn active" data-stab="graphics">Graphics & World</button>
+            <button class="tab-btn" data-stab="audio">Audio</button>
+            <button class="tab-btn" data-stab="controls">Controls & Language</button>
+          </div>
+          <div id="settings-body" class="modal-body"></div>
+        </div>
+      </div>
+
+      <!-- 10. SAVE / LOAD SLOTS MODAL -->
+      <div id="screen-saves" class="modal-overlay hidden">
+        <div class="modal-card">
+          <div class="modal-header">
+            <div id="saves-title" class="modal-title">SAVE / LOAD GAME <span>સેવ સ્લોટ</span></div>
+            <button id="btn-saves-close" class="ui-btn">Close [ESC]</button>
+          </div>
+          <div id="saves-list" class="modal-body slots-grid"></div>
+        </div>
+      </div>
+
+      <!-- 11. CREDITS MODAL -->
+      <div id="screen-credits" class="modal-overlay hidden">
+        <div class="modal-card compact">
+          <div class="modal-header">
+            <div class="modal-title">CREDITS & DATA LICENSING <span>શ્રેય</span></div>
+            <button id="btn-credits-close" class="ui-btn">Close</button>
+          </div>
+          <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;font-size:13px;line-height:1.65;color:#d6e1e6;">
+            <p><strong style="color:var(--amber);">RAJKOT 3D OPEN WORLD</strong> — Built with Three.js, TypeScript, WebGL & cannon-es physics.</p>
+            <p><strong>Map & Building Footprints:</strong> OpenStreetMap contributors (ODbL 1.0) & Overture Maps Foundation (CDLA-Permissive 2.0).</p>
+            <p><strong>3D Assets & Audio:</strong> Local CC0 / Apache-2.0 / MIT GLB rigs and vehicles paired with procedural Web Audio synthesis.</p>
+            <p style="color:var(--text-muted);">Local geographic landmarks include Race Course Ring Road, Kalawad Road, Yagnik Road, KKV Hall, Aji Dam & Rajkot Old Airport.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 12. INTERACTIVE SHOP MODAL -->
+      <div id="screen-shop" class="modal-overlay hidden">
+        <div class="modal-card compact">
+          <div class="modal-header">
+            <div id="shop-title" class="modal-title">RAJKOT MARKET</div>
+            <button id="btn-shop-close" class="ui-btn">Close [ESC]</button>
+          </div>
+          <div id="shop-list" class="modal-body" style="display:flex;flex-direction:column;gap:10px;"></div>
+        </div>
+      </div>
+
+      <!-- 13. CONFIRMATION DIALOG -->
+      <div id="screen-confirm" class="modal-overlay hidden" style="z-index:50;">
+        <div class="modal-card confirm-box">
+          <div class="modal-title" style="font-size:16px;">Confirm Action</div>
+          <div id="confirm-message" style="font-size:13px;color:#dbe2e5;line-height:1.5;">Are you sure?</div>
+          <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:6px;">
+            <button id="btn-confirm-cancel" class="ui-btn">Cancel</button>
+            <button id="btn-confirm-ok" class="ui-btn amber">Confirm</button>
+          </div>
+        </div>
+      </div>
     `;
 
-    root.appendChild(container);
+    this.loadingScreen = this.q('#screen-loading');
+    this.loadingFill = this.q('#loading-fill');
+    this.loadingPct = this.q('#loading-pct');
+    this.loadingStage = this.q('#loading-stage');
+    this.loadingTip = this.q('#loading-tip');
 
-    this.streetEl = document.getElementById('hud-street')!;
-    this.districtEl = document.getElementById('hud-district')!;
-    this.timeEl = document.getElementById('hud-time')!;
-    this.fpsEl = document.getElementById('hud-fps')!;
-    this.walletEl = document.getElementById('hud-wallet')!;
-    this.weatherBtn = document.getElementById('btn-weather') as HTMLButtonElement;
-    this.speedEl = document.getElementById('hud-speed')!;
-    this.vehicleLabelEl = document.getElementById('hud-veh-label')!;
-    this.gearEl = document.getElementById('hud-gear')!;
-    this.rpmBarEl = document.getElementById('hud-rpm-bar')!;
-    this.camModeEl = document.getElementById('btn-cam')!;
-    this.muteBtn = document.getElementById('btn-mute') as HTMLButtonElement;
-    this.missionBodyEl = document.getElementById('hud-mission-body')!;
-    this.controlsEl = document.getElementById('hud-controls-card')!;
-    this.minimapCanvas = document.getElementById('minimap-canvas') as HTMLCanvasElement;
-    this.minimapDistEl = document.getElementById('minimap-dist')!;
-    this.navModalEl = document.getElementById('nav-modal')!;
-    this.navListEl = document.getElementById('nav-list')!;
-    this.interactiveMapCanvas = document.getElementById('interactive-map-canvas') as HTMLCanvasElement;
-    this.mapHoverEl = document.getElementById('map-hover-pill')!;
-    this.settingsModalEl = document.getElementById('settings-modal')!;
-    this.shopPromptEl = document.getElementById('shop-prompt')!;
-    this.npcPromptEl = document.getElementById('npc-prompt')!;
-    this.shopModalEl = document.getElementById('shop-modal')!;
-    this.shopTitleEl = document.getElementById('shop-title')!;
-    this.shopItemsEl = document.getElementById('shop-items')!;
-    this.saveStatusEl = document.getElementById('save-status')!;
-    this.toastEl = document.getElementById('hud-toast')!;
-    this.expandBtn = document.getElementById('btn-expand') as HTMLButtonElement;
-    this.sensLabelEl = document.getElementById('sens-val')!;
+    this.mainMenuScreen = this.q('#screen-main-menu');
+    this.continueBtn = this.q('#btn-menu-continue') as HTMLButtonElement;
+    this.continueMeta = this.q('#menu-continue-meta');
+    this.menuLangBtn = this.q('#btn-menu-lang') as HTMLButtonElement;
+    this.menuMuteBtn = this.q('#btn-menu-mute') as HTMLButtonElement;
 
-    const qRow = document.getElementById('quality-btn-row')!;
-    for (const q of ['LOW', 'MEDIUM', 'HIGH', 'ULTRA'] as GraphicsQuality[]) {
-      const b = document.createElement('button');
-      b.className = 'mission-btn';
-      b.style.flex = '1';
-      b.textContent = q;
-      b.addEventListener('click', () => {
-        this.highlightQuality(q);
-        this.callbacks.onChangeQuality(q);
-      });
-      qRow.appendChild(b);
-      this.qualityButtons.set(q, b);
-    }
-    this.highlightQuality(initialQuality);
+    this.gameplayHud = this.q('#hud-gameplay');
+    this.cityTitleGu = this.q('#hud-city-gu');
+    this.sublineEl = this.q('#hud-subline');
+    this.walletEl = this.q('#hud-wallet');
+    this.objectiveBox = this.q('#hud-objective');
+    this.objectiveKicker = this.q('#hud-obj-kicker');
+    this.objectiveText = this.q('#hud-obj-text');
+    this.hpFill = this.q('#hp-fill');
+    this.staminaFill = this.q('#stamina-fill');
+    this.promptEl = this.q('#hud-prompt');
+    this.toastEl = this.q('#hud-toast');
+    this.dialogueEl = this.q('#hud-dialogue');
+    this.debugOverlay = this.q('#hud-debug');
 
-    const optAdaptive = document.getElementById('opt-adaptive') as HTMLInputElement;
-    const optMblur = document.getElementById('opt-mblur') as HTMLInputElement;
-    const optDof = document.getElementById('opt-dof') as HTMLInputElement;
-    const pushExtras = () =>
-      this.callbacks.onChangeExtraGraphics({
-        adaptiveRes: optAdaptive.checked,
-        motionBlur: optMblur.checked,
-        depthOfField: optDof.checked,
-      });
-    optAdaptive.addEventListener('change', pushExtras);
-    optMblur.addEventListener('change', pushExtras);
-    optDof.addEventListener('change', pushExtras);
+    this.vehicleCard = this.q('#hud-vehicle-card');
+    this.vehSpeedEl = this.q('#veh-speed');
+    this.vehGearEl = this.q('#veh-gear');
+    this.vehNameEl = this.q('#veh-name');
+    this.vehFlagsEl = this.q('#veh-flags');
+    this.vehFuelText = this.q('#veh-fuel-text');
+    this.vehFuelFill = this.q('#veh-fuel-fill');
 
-    const sensSlider = document.getElementById('sens-slider') as HTMLInputElement;
-    sensSlider.addEventListener('input', () => {
-      const val = parseFloat(sensSlider.value);
-      this.sensLabelEl.textContent = `${val.toFixed(2)}x`;
-      this.callbacks.onChangeSensitivity(val);
+    this.minimapCanvas = this.q('#minimap-canvas') as HTMLCanvasElement;
+    this.gpsCanvas = this.q('#gps-canvas') as HTMLCanvasElement;
+    this.gpsHoverEl = this.q('#map-hover-pill');
+
+    this.pauseScreen = this.q('#screen-pause');
+    this.mapScreen = this.q('#screen-map');
+    this.mapSearchInput = this.q('#map-search') as HTMLInputElement;
+    this.mapSelect = this.q('#map-poi-select') as HTMLSelectElement;
+    this.mapExpandBtn = this.q('#btn-map-expand') as HTMLButtonElement;
+    this.mapFilterBar = this.q('#map-filter-bar');
+
+    this.missionsScreen = this.q('#screen-missions');
+    this.missionsList = this.q('#missions-list');
+
+    this.charScreen = this.q('#screen-character');
+    this.charControlsEl = this.q('#char-controls');
+
+    this.settingsScreen = this.q('#screen-settings');
+    this.settingsBody = this.q('#settings-body');
+
+    this.savesScreen = this.q('#screen-saves');
+    this.savesTitle = this.q('#saves-title');
+    this.savesList = this.q('#saves-list');
+
+    this.creditsScreen = this.q('#screen-credits');
+    this.shopScreen = this.q('#screen-shop');
+    this.shopTitle = this.q('#shop-title');
+    this.shopList = this.q('#shop-list');
+
+    this.confirmScreen = this.q('#screen-confirm');
+    this.confirmMessage = this.q('#confirm-message');
+
+    this.wireEvents();
+    this.renderMapFilterBar();
+  }
+
+  private q(selector: string): HTMLElement {
+    const el = this.root.querySelector<HTMLElement>(selector);
+    if (!el) throw new Error(`Missing UI element: ${selector}`);
+    return el;
+  }
+
+  private svgLogo(size: number): string {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+      <rect x="2" y="2" width="60" height="60" rx="14" fill="#101518" stroke="#e7af5d" stroke-width="2.5"/>
+      <circle cx="32" cy="24" r="9" fill="#e7af5d" fill-opacity="0.22" stroke="#e7af5d" stroke-width="2"/>
+      <path d="M14 48 L22 31 L29 39 L35 28 L43 38 L50 48 Z" fill="#e7af5d"/>
+      <path d="M12 52 H52" stroke="#66a88c" stroke-width="2.5" stroke-linecap="round"/>
+    </svg>`;
+  }
+
+  private wireEvents(): void {
+    // Main Menu buttons
+    this.continueBtn.addEventListener('click', () => this.cb.onContinueGame());
+    this.q('#btn-menu-new').addEventListener('click', () => this.cb.onNewGame());
+    this.q('#btn-menu-freeroam').addEventListener('click', () => this.cb.onFreeRoam());
+    this.q('#btn-menu-load').addEventListener('click', () => this.openSavesModal('load', false));
+    this.q('#btn-menu-settings').addEventListener('click', () => this.openSettingsModal(false));
+    this.q('#btn-menu-credits').addEventListener('click', () => this.openSection('credits', false));
+
+    this.menuLangBtn.addEventListener('click', () => {
+      this.settings.language = this.settings.language === 'en_gu' ? 'en' : 'en_gu';
+      this.refreshLangLabels();
+      this.cb.onSettingsChanged(this.settings);
     });
-    const pedSlider = document.getElementById('ped-dens-slider') as HTMLInputElement;
-    const trafSlider = document.getElementById('traf-dens-slider') as HTMLInputElement;
-    const pushDensity = () => {
-      const d = { pedestrian: parseFloat(pedSlider.value), traffic: parseFloat(trafSlider.value) };
-      document.getElementById('ped-dens-val')!.textContent = `${Math.round(d.pedestrian * 100)}%`;
-      document.getElementById('traf-dens-val')!.textContent = `${Math.round(d.traffic * 100)}%`;
-      this.callbacks.onChangeDensity(d);
-    };
-    pedSlider.addEventListener('input', pushDensity);
-    trafSlider.addEventListener('input', pushDensity);
-
-    const vm = document.getElementById('vol-master') as HTMLInputElement;
-    const ve = document.getElementById('vol-engines') as HTMLInputElement;
-    const vc = document.getElementById('vol-crowd') as HTMLInputElement;
-    const vw = document.getElementById('vol-weather') as HTMLInputElement;
-    const pushVol = () => this.callbacks.onChangeAudioVolumes({
-      master: parseFloat(vm.value), engines: parseFloat(ve.value),
-      crowd: parseFloat(vc.value), weather: parseFloat(vw.value),
+    this.menuMuteBtn.addEventListener('click', () => {
+      const next = this.settings.audio.master > 0.01 ? 0 : 0.72;
+      this.settings.audio.master = next;
+      this.menuMuteBtn.textContent = next > 0 ? 'Audio: On' : 'Audio: Muted';
+      this.cb.onSettingsChanged(this.settings);
     });
-    for (const s of [vm, ve, vc, vw]) s.addEventListener('input', pushVol);
-    this.npcPromptEl.addEventListener('click', () => this.callbacks.onTalkNpc());
 
-    document.getElementById('btn-cam')!.addEventListener('click', () => this.callbacks.onToggleCamera());
-    this.muteBtn.addEventListener('click', () => this.callbacks.onToggleMute());
-    document.getElementById('btn-time')!.addEventListener('click', () => this.callbacks.onCycleTime());
-    this.weatherBtn.addEventListener('click', () => this.callbacks.onCycleWeather());
-    document.getElementById('btn-nav')!.addEventListener('click', () => this.toggleNavModal());
-    document.getElementById('btn-settings')!.addEventListener('click', () => this.toggleSettingsModal());
-    document.getElementById('btn-close-settings')!.addEventListener('click', () => this.toggleSettingsModal(false));
-    document.getElementById('btn-save-game')!.addEventListener('click', () => this.callbacks.onSaveGame());
-    document.getElementById('btn-load-game')!.addEventListener('click', () => this.callbacks.onLoadGame());
-    document.getElementById('btn-clear-save')!.addEventListener('click', () => this.callbacks.onClearSave());
-    document.getElementById('minimap-wrap')!.addEventListener('click', () => this.toggleNavModal());
-    document.getElementById('btn-close-nav')!.addEventListener('click', () => this.toggleNavModal(false));
-    document.getElementById('btn-map-fullscreen')!.addEventListener('click', () => {
-      this.navFullscreen = !this.navFullscreen;
-      this.navModalEl.classList.toggle('fullscreen', this.navFullscreen);
-      document.getElementById('btn-map-fullscreen')!.textContent = this.navFullscreen ? 'Compact' : 'Full Screen';
-      this.callbacks.onMapOpened();
-    });
-    document.getElementById('btn-clear-nav')!.addEventListener('click', () => {
-      this.callbacks.onClearNav();
-      this.toggleNavModal(false);
-    });
-    document.getElementById('btn-close-shop')!.addEventListener('click', () => this.toggleShopModal(false));
-    this.shopPromptEl.addEventListener('click', () => {
-      if (this.nearbyShop) this.openShop(this.nearbyShop);
-    });
-    this.expandBtn.addEventListener('click', () => this.callbacks.onToggleExpandWorld());
-
-    const searchInput = document.getElementById('nav-search') as HTMLInputElement;
-    searchInput.addEventListener('input', () => this.renderNavList(searchInput.value));
-
-    window.addEventListener('keydown', (e) => {
-      if (e.target instanceof HTMLInputElement) return;
-      if (e.code === 'KeyM') this.toggleNavModal();
-      if (e.code === 'KeyG') this.toggleSettingsModal();
-      if (e.code === 'KeyB') {
-        if (this.shopOpen) {
-          this.toggleShopModal(false);
-        } else if (this.nearbyShop) {
-          if (this.nearbyShop.isOpenNow === false) {
-            this.showToast(`${this.nearbyShop.name} is closed right now (Hours: ${this.nearbyShop.openHour}:00–${Math.floor(this.nearbyShop.closeHour)}:${this.nearbyShop.closeHour % 1 ? '30' : '00'})`);
-          } else {
-            this.openShop(this.nearbyShop);
-          }
-        } else {
-          this.showToast('Walk near a green Rajkot Shop marker to shop (check minimap)');
+    // Pause buttons
+    this.q('#btn-pause-close').addEventListener('click', () => this.cb.onResumeGame());
+    this.pauseScreen.querySelectorAll<HTMLButtonElement>('[data-pause]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const action = btn.dataset.pause;
+        if (action === 'resume') this.cb.onResumeGame();
+        else if (action === 'map') this.openSection('map', true);
+        else if (action === 'missions') this.openSection('missions', true);
+        else if (action === 'character') this.openSection('character', true);
+        else if (action === 'settings') this.openSettingsModal(true);
+        else if (action === 'save') this.openSavesModal('save', true);
+        else if (action === 'load') this.openSavesModal('load', true);
+        else if (action === 'mainmenu') {
+          this.askConfirm(
+            'Return to the Main Menu? Autosave will preserve your current progress.',
+            () => {
+              this.closeAllModals();
+              this.cb.onReturnToMainMenu();
+            }
+          );
         }
-      }
-      if (e.code === 'KeyQ' && !e.repeat) {
-        this.callbacks.onTalkNpc();
-      }
-      if (e.code === 'KeyH') {
-        this.controlsVisible = !this.controlsVisible;
-        this.controlsEl.style.display = this.controlsVisible ? 'block' : 'none';
-      }
+      });
+    });
+
+    // Map toolbar & close
+    this.q('#btn-map-close').addEventListener('click', () => this.closeSubModal());
+    this.q('#btn-map-expand').addEventListener('click', () => this.cb.onExpandMap());
+    this.q('#btn-map-center').addEventListener('click', () => this.cb.onMapCenterPlayer());
+    this.q('#btn-map-clear-wp').addEventListener('click', () => this.cb.onClearWaypoint());
+    this.q('#btn-map-zoom-in').addEventListener('click', () => this.cb.onMapZoom(1.3));
+    this.q('#btn-map-zoom-out').addEventListener('click', () => this.cb.onMapZoom(1 / 1.3));
+    this.mapSearchInput.addEventListener('input', () => this.filterPoiDropdown());
+    this.mapSelect.addEventListener('change', () => {
+      const poi = this.pois.find((p) => p.id === this.mapSelect.value);
+      if (poi) this.cb.onFocusLandmark(poi);
+    });
+
+    // Missions close
+    this.q('#btn-missions-close').addEventListener('click', () => this.closeSubModal());
+
+    // Character Studio controls
+    this.q('#btn-char-close').addEventListener('click', () => this.closeSubModal());
+    this.q('#btn-char-angle').addEventListener('click', () => this.charPreview?.resetView());
+    this.q('#btn-char-reset').addEventListener('click', () => {
+      this.outfit = { ...DEFAULT_OUTFIT };
+      this.charPreview?.setOutfit(this.outfit);
+      this.cb.onOutfitChange(this.outfit);
+      this.renderCharacterControls();
+      this.showToast('Reset character outfit to default');
+    });
+    this.q('#btn-char-save').addEventListener('click', () => {
+      this.cb.onOutfitSave(this.outfit);
+      this.showToast('Character outfit saved');
+    });
+
+    // Settings tabs & close
+    this.q('#btn-settings-close').addEventListener('click', () => this.closeSubModal());
+    this.settingsScreen.querySelectorAll<HTMLButtonElement>('[data-stab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.settingsTab = (btn.dataset.stab as 'graphics' | 'audio' | 'controls') ?? 'graphics';
+        this.settingsScreen.querySelectorAll('[data-stab]').forEach((b) =>
+          b.classList.toggle('active', b === btn)
+        );
+        this.renderSettingsBody();
+      });
+    });
+
+    // Saves, Credits, Shop, Confirm
+    this.q('#btn-saves-close').addEventListener('click', () => this.closeSubModal());
+    this.q('#btn-credits-close').addEventListener('click', () => this.closeSubModal());
+    this.q('#btn-shop-close').addEventListener('click', () => this.closeSubModal());
+    this.q('#btn-confirm-cancel').addEventListener('click', () => this.closeConfirm());
+    this.q('#btn-confirm-ok').addEventListener('click', () => {
+      const fn = this.confirmAction;
+      this.closeConfirm();
+      fn?.();
     });
   }
 
-  private highlightQuality(active: GraphicsQuality): void {
-    for (const [q, btn] of this.qualityButtons.entries()) {
-      btn.style.background =
-        q === active ? 'rgba(56, 189, 248, 0.35)' : 'rgba(255, 209, 102, 0.14)';
-      btn.style.borderColor =
-        q === active ? 'rgba(56, 189, 248, 0.9)' : 'rgba(255, 209, 102, 0.45)';
-    }
+  private bindGlobalKeyCapture(): void {
+    window.addEventListener('keydown', (e) => {
+      if (!this.listeningAction) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const action = this.listeningAction;
+      this.listeningAction = null;
+      if (e.code !== 'Escape') {
+        this.settings.controls.bindings[action] = e.code;
+        this.cb.onSettingsChanged(this.settings);
+        this.showToast(`Bound ${ACTION_LABELS[action].en} → ${formatKeyCode(e.code)}`);
+      }
+      this.renderSettingsBody();
+    }, true);
   }
 
   public getMinimapCanvas(): HTMLCanvasElement {
     return this.minimapCanvas;
   }
 
-  public getInteractiveMapCanvas(): HTMLCanvasElement {
-    return this.interactiveMapCanvas;
+  public getMapCanvas(): HTMLCanvasElement {
+    return this.gpsCanvas;
   }
 
   public getMapHoverEl(): HTMLElement {
-    return this.mapHoverEl;
+    return this.gpsHoverEl;
   }
 
-  public isMapOpen(): boolean {
-    return this.navOpen;
+  public getActiveSection(): PauseSection {
+    return this.activeSection;
+  }
+
+  public getMode(): UIMode {
+    return this.uiMode;
+  }
+
+  public isGameplayPausedByUI(): boolean {
+    return this.uiMode !== 'playing' || (this.activeSection !== 'none' && this.activeSection !== 'pause' ? true : this.activeSection !== 'none');
+  }
+
+  public isDebugVisible(): boolean {
+    return this.debugVisible;
+  }
+
+  public toggleDebugOverlay(): boolean {
+    this.debugVisible = !this.debugVisible;
+    this.debugOverlay.classList.toggle('hidden', !this.debugVisible);
+    return this.debugVisible;
+  }
+
+  public setLoadingProgress(fraction: number, stage: string): void {
+    const pct = Math.round(Math.max(0, Math.min(1, fraction)) * 100);
+    this.loadingFill.style.width = `${pct}%`;
+    this.loadingPct.textContent = `${pct}%`;
+    this.loadingStage.textContent = stage;
+  }
+
+  public setMode(mode: UIMode): void {
+    this.uiMode = mode;
+    this.loadingScreen.classList.toggle('hidden', mode !== 'loading');
+    this.mainMenuScreen.classList.toggle('hidden', mode !== 'menu');
+    this.gameplayHud.classList.toggle('hidden', mode !== 'playing' && mode !== 'paused');
+
+    if (mode !== 'paused') {
+      this.pauseScreen.classList.add('hidden');
+    }
+    if (mode === 'playing') {
+      this.closeAllModals(false);
+    } else if (mode === 'paused' && this.activeSection === 'none') {
+      this.openSection('pause', true);
+    }
+    this.refreshLangLabels();
+    this.cb.onModalStateChanged(mode !== 'playing' || this.activeSection !== 'none');
+  }
+
+  public openSection(section: PauseSection, fromPause = true): void {
+    this.returnToPauseOnClose = fromPause;
+    this.activeSection = section;
+
+    this.pauseScreen.classList.toggle('hidden', section !== 'pause');
+    this.mapScreen.classList.toggle('hidden', section !== 'map');
+    this.missionsScreen.classList.toggle('hidden', section !== 'missions');
+    this.charScreen.classList.toggle('hidden', section !== 'character');
+    this.settingsScreen.classList.toggle('hidden', section !== 'settings');
+    this.savesScreen.classList.toggle('hidden', section !== 'saves');
+    this.creditsScreen.classList.toggle('hidden', section !== 'credits');
+    this.shopScreen.classList.toggle('hidden', section !== 'shop');
+
+    if (section === 'character') {
+      if (!this.charPreview) {
+        const mount = this.q('#char-preview-mount');
+        this.charPreview = new CharacterPreview(mount, this.outfit);
+      }
+      this.charPreview.setOutfit(this.outfit);
+      this.charPreview.setActive(true);
+      this.renderCharacterControls();
+    } else {
+      this.charPreview?.setActive(false);
+    }
+
+    if (section === 'settings') this.renderSettingsBody();
+    if (section === 'missions') this.renderMissionsList();
+    if (section === 'saves') this.renderSavesList();
+
+    this.cb.onModalStateChanged(this.uiMode !== 'playing' || section !== 'none');
+  }
+
+  public openSettingsModal(fromPause: boolean): void {
+    this.openSection('settings', fromPause);
+  }
+
+  public openSavesModal(mode: 'save' | 'load', fromPause: boolean): void {
+    this.savesMode = mode;
+    this.savesTitle.innerHTML =
+      mode === 'save'
+        ? 'SAVE GAME <span>રમત સેવ કરો</span>'
+        : 'LOAD GAME <span>રમત લોડ કરો</span>';
+    this.openSection('saves', fromPause);
+  }
+
+  public closeSubModal(): void {
+    this.listeningAction = null;
+    if (this.uiMode === 'paused' || this.returnToPauseOnClose) {
+      if (this.uiMode === 'paused') {
+        this.openSection('pause', true);
+        return;
+      }
+    }
+    this.closeAllModals(true);
+  }
+
+  public closeAllModals(notify = true): void {
+    this.listeningAction = null;
+    this.activeSection = 'none';
+    this.charPreview?.setActive(false);
+    this.pauseScreen.classList.add('hidden');
+    this.mapScreen.classList.add('hidden');
+    this.missionsScreen.classList.add('hidden');
+    this.charScreen.classList.add('hidden');
+    this.settingsScreen.classList.add('hidden');
+    this.savesScreen.classList.add('hidden');
+    this.creditsScreen.classList.add('hidden');
+    this.shopScreen.classList.add('hidden');
+    this.confirmScreen.classList.add('hidden');
+    if (notify) {
+      this.cb.onModalStateChanged(this.uiMode !== 'playing');
+    }
+  }
+
+  public handleEscape(): void {
+    if (!this.confirmScreen.classList.contains('hidden')) {
+      this.closeConfirm();
+      return;
+    }
+    if (this.listeningAction) {
+      this.listeningAction = null;
+      this.renderSettingsBody();
+      return;
+    }
+    if (this.uiMode === 'menu') {
+      if (this.activeSection !== 'none') this.closeAllModals(true);
+      return;
+    }
+    if (this.uiMode === 'playing') {
+      this.cb.onRequestPause();
+      return;
+    }
+    if (this.uiMode === 'paused') {
+      if (this.activeSection !== 'pause' && this.activeSection !== 'none') {
+        this.openSection('pause', true);
+      } else {
+        this.cb.onResumeGame();
+      }
+    }
+  }
+
+  public setSaveSlots(slots: SaveSlotSummary[]): void {
+    this.saveSlots = slots;
+    const latest = slots
+      .filter((s) => s.data !== null)
+      .sort((a, b) => Date.parse(b.data!.savedAt) - Date.parse(a.data!.savedAt))[0];
+
+    if (latest && latest.data) {
+      this.continueBtn.disabled = false;
+      const dt = new Date(latest.data.savedAt);
+      const timeTxt = Number.isNaN(dt.getTime()) ? '' : dt.toLocaleString();
+      this.continueMeta.textContent = `${latest.label} · ${latest.data.locationName || 'Rajkot'} · ₹${latest.data.rupees} · ${timeTxt}`;
+    } else {
+      this.continueBtn.disabled = true;
+      this.continueMeta.textContent = 'No save data found yet';
+    }
+    if (this.activeSection === 'saves') {
+      this.renderSavesList();
+    }
   }
 
   public setPois(pois: PoiData[]): void {
-    this.pois = pois;
-    if (this.navOpen) {
-      const searchInput = document.getElementById('nav-search') as HTMLInputElement;
-      this.renderNavList(searchInput?.value || '');
+    this.pois = [...pois];
+    this.filterPoiDropdown();
+  }
+
+  public isMapExpanded(): boolean {
+    return this.expandedMapDone;
+  }
+
+  public setMapExpanded(expanded: boolean): void {
+    this.expandedMapDone = expanded;
+    this.mapExpandBtn.textContent = expanded ? '10×10 km Map Active' : 'Expand 10×10 km';
+    this.mapExpandBtn.disabled = expanded;
+  }
+
+  public setMissions(list: HUDMissionEntry[]): void {
+    this.missions = list;
+    if (this.activeSection === 'missions') {
+      this.renderMissionsList();
     }
   }
 
-  public setShops(shops: CityShop[]): void {
-    this.shops = shops;
-  }
-
-  public setWalletAndInventory(rupees: number, owned: string[]): void {
-    this.currentRupees = rupees;
-    this.ownedItems = new Set(owned);
-    this.walletEl.textContent = `₹${rupees}`;
-    const line = document.getElementById('shop-wallet-line');
-    if (line) line.textContent = `Wallet: ₹${rupees}`;
-    if (this.shopOpen && this.activeShop) {
-      this.renderShopItems(this.activeShop);
+  public setOutfit(outfit: OutfitColors): void {
+    this.outfit = normalizeOutfit(outfit);
+    this.charPreview?.setOutfit(this.outfit);
+    if (this.activeSection === 'character') {
+      this.renderCharacterControls();
     }
   }
 
-  public setSaveStatus(status: string): void {
-    this.saveStatusEl.textContent = status;
-  }
-
-  public setNearbyShop(shop: CityShop | null): void {
-    this.nearbyShop = shop;
-    if (shop && !this.shopOpen) {
-      this.shopPromptEl.textContent =
-        shop.isOpenNow === false
-          ? `${shop.name} — Closed right now`
-          : `${shop.name} — Press B or Click to Shop`;
-      this.shopPromptEl.style.display = 'block';
-    } else {
-      this.shopPromptEl.style.display = 'none';
+  public setSettings(settings: PersistedGameSettings): void {
+    this.settings = JSON.parse(JSON.stringify(settings)) as PersistedGameSettings;
+    this.refreshLangLabels();
+    if (this.activeSection === 'settings') {
+      this.renderSettingsBody();
     }
   }
 
-  public setNearbyNpc(npc: NpcInteractPrompt | null): void {
-    if (npc && !this.shopOpen && !this.navOpen && !this.settingsOpen) {
-      this.npcPromptEl.textContent = `${npc.name} (${npc.roleLabel}) — Press Q to Talk`;
-      this.npcPromptEl.style.display = 'block';
-    } else {
-      this.npcPromptEl.style.display = 'none';
-    }
-  }
-
-  public openShop(shop: CityShop): void {
-    this.activeShop = shop;
-    this.shopTitleEl.textContent = `${shop.name} (${shop.gujaratiName})`;
-    this.renderShopItems(shop);
-    this.toggleShopModal(true);
-  }
-
-  public toggleShopModal(force?: boolean): void {
-    this.shopOpen = force ?? !this.shopOpen;
-    this.shopModalEl.style.display = this.shopOpen ? 'flex' : 'none';
-    if (this.shopOpen) {
-      this.shopPromptEl.style.display = 'none';
-      if (document.pointerLockElement) document.exitPointerLock();
-    }
-  }
-
-  public isShopOpen(): boolean {
-    return this.shopOpen;
-  }
-
-  private renderShopItems(shop: CityShop): void {
-    document.getElementById('shop-wallet-line')!.textContent = `Wallet: ₹${this.currentRupees}`;
-    this.shopItemsEl.innerHTML = '';
+  public openShopModal(shop: CityShop): void {
+    this.shopTitle.innerHTML = `${shop.name.toUpperCase()} <span>${shop.gujaratiName}</span>`;
+    this.shopList.innerHTML = '';
     for (const item of shop.items) {
-      const owned = item.effect !== 'sprint_boost' && item.effect !== 'vehicle_tune' && this.ownedItems.has(item.id);
-      const canAfford = this.currentRupees >= item.price;
       const row = document.createElement('div');
-      row.className = 'nav-item';
-      row.style.cursor = 'default';
+      row.className = 'setting-row';
       row.innerHTML = `
-        <div style="padding-right:8px;">
-          <div><b>${item.name}</b> <span style="color:#4ade80;font-weight:700;">₹${item.price}</span></div>
-          <div style="font-size:11px;color:#94a3b8;margin-top:2px;">${item.description}</div>
+        <div>
+          <label>${item.name}</label>
+          <small>${item.description}</small>
         </div>
-        <button class="mission-btn" style="margin:0;white-space:nowrap;${
-          owned || !canAfford ? 'opacity:0.55;cursor:not-allowed;' : ''
-        }">${owned ? 'Owned' : `Buy ₹${item.price}`}</button>
+        <div class="setting-control">
+          <span style="color:var(--amber);font-weight:700;font-family:var(--font-mono);">₹${item.price}</span>
+          <button class="ui-btn amber">Buy</button>
+        </div>
       `;
-      const btn = row.querySelector('button')!;
+      row.querySelector('button')!.addEventListener('click', () => {
+        this.cb.onBuyShopItem(shop, item);
+      });
+      this.shopList.appendChild(row);
+    }
+    this.openSection('shop', false);
+  }
+
+  public showToast(msg: string, duration = 2.8): void {
+    this.toastEl.textContent = msg;
+    this.toastEl.classList.remove('hidden');
+    this.toastTimer = duration;
+  }
+
+  public showDialogue(speaker: string, line: string, duration = 3.8): void {
+    this.dialogueEl.innerHTML = `<strong style="color:var(--teal);">${speaker}:</strong> ${line}`;
+    this.dialogueEl.classList.remove('hidden');
+    this.dialogueTimer = duration;
+  }
+
+  public update(dt: number, p: HUDUpdatePayload): void {
+    if (this.uiMode === 'loading') {
+      this.tipTimer += dt;
+      if (this.tipTimer > 4.2) {
+        this.tipTimer = 0;
+        this.tipIndex = (this.tipIndex + 1) % LOADING_TIPS.length;
+        this.loadingTip.textContent = LOADING_TIPS[this.tipIndex];
+      }
+    }
+
+    if (this.toastTimer > 0) {
+      this.toastTimer -= dt;
+      if (this.toastTimer <= 0) this.toastEl.classList.add('hidden');
+    }
+    if (this.dialogueTimer > 0) {
+      this.dialogueTimer -= dt;
+      if (this.dialogueTimer <= 0) this.dialogueEl.classList.add('hidden');
+    }
+
+    // Minimal HUD updates
+    this.cityTitleGu.classList.toggle('hidden', !this.isDualLang());
+    this.sublineEl.textContent = `${p.streetName || p.locationLabel} · ${p.timeStr} · ${p.weatherLabel}`;
+    this.walletEl.textContent = `₹${p.rupees.toLocaleString('en-IN')}`;
+
+    this.objectiveBox.classList.toggle('hidden', !p.hasActiveObjective);
+    if (p.hasActiveObjective) {
+      this.objectiveKicker.textContent = p.objectiveTitle || (this.isDualLang() ? 'CURRENT OBJECTIVE · વર્તમાન લક્ષ્ય' : 'CURRENT OBJECTIVE');
+      this.objectiveText.textContent = p.objectiveDetail;
+    }
+
+    this.hpFill.style.width = `${Math.max(0, Math.min(100, p.health))}%`;
+    this.staminaFill.style.width = `${Math.max(0, Math.min(100, p.stamina))}%`;
+
+    if (p.interactionPrompt) {
+      this.promptEl.textContent = p.interactionPrompt;
+      this.promptEl.classList.remove('hidden');
+    } else {
+      this.promptEl.classList.add('hidden');
+    }
+
+    if (p.vehicleLabel) {
+      this.vehicleCard.classList.remove('hidden');
+      this.vehSpeedEl.textContent = String(Math.round(p.telemetry.speedKmh));
+      this.vehGearEl.textContent = p.telemetry.gearLabel;
+      this.vehNameEl.textContent = p.vehicleLabel;
+      const sirenTxt = p.hasEmergencySiren ? (p.sirenOn ? ' · Siren ON' : ' · Siren [U]') : '';
+      this.vehFlagsEl.textContent = `${p.headlightsOn ? 'Lights ON' : 'Lights Auto'}${sirenTxt}`;
+      this.vehFuelText.textContent = `${p.telemetry.fuel}%`;
+      this.vehFuelFill.style.width = `${p.telemetry.fuel}%`;
+    } else {
+      this.vehicleCard.classList.add('hidden');
+    }
+
+    if (this.debugVisible) {
+      this.debugOverlay.innerHTML =
+        `<strong>DEBUG [F3]</strong> | ${p.fps.toFixed(0)} FPS (${p.frameMs.toFixed(1)} ms) | ` +
+        `Scale ${Math.round(p.renderScale * 100)}% | Preset ${p.preset} | ` +
+        `Calls ${p.drawCalls} | Tris ${(p.triangles / 1000).toFixed(1)}k<br>` +
+        `Pos (${p.coords.x.toFixed(1)}, ${p.coords.y.toFixed(1)}, ${p.coords.z.toFixed(1)}) | ` +
+        `Sectors ${p.builtChunks}/${p.totalChunks} | Traffic ${p.trafficCount} | NPCs ${p.pedestrianCount}`;
+    }
+  }
+
+  private refreshLangLabels(): void {
+    this.menuLangBtn.textContent =
+      this.settings.language === 'en_gu' ? 'Language: EN + ગુજરાતી' : 'Language: English';
+    this.menuMuteBtn.textContent = this.settings.audio.master > 0.01 ? 'Audio: On' : 'Audio: Muted';
+  }
+
+  private filterPoiDropdown(): void {
+    const q = this.mapSearchInput.value.trim().toLowerCase();
+    const list = this.pois.filter((p) => !q || p.name.toLowerCase().includes(q));
+    this.mapSelect.innerHTML = '<option value="">Jump to Landmark...</option>';
+    for (const poi of list.slice(0, 80)) {
+      const opt = document.createElement('option');
+      opt.value = poi.id;
+      opt.textContent = poi.name;
+      this.mapSelect.appendChild(opt);
+    }
+  }
+
+  private renderMapFilterBar(): void {
+    const items: { key: keyof MapLayerFilters; label: string }[] = [
+      { key: 'roads', label: 'Roads' },
+      { key: 'streetNames', label: 'Street Names' },
+      { key: 'landmarks', label: 'Landmarks' },
+      { key: 'shops', label: 'Shops' },
+      { key: 'vehicles', label: 'Vehicles' },
+      { key: 'buildings', label: 'Buildings' },
+    ];
+    this.mapFilterBar.innerHTML = '';
+    for (const item of items) {
+      const btn = document.createElement('button');
+      btn.className = `map-filter-chip ${this.mapFilters[item.key] ? 'active' : ''}`;
+      btn.textContent = item.label;
       btn.addEventListener('click', () => {
-        if (!owned) {
-          this.callbacks.onBuyShopItem(shop, item);
+        this.mapFilters[item.key] = !this.mapFilters[item.key];
+        btn.classList.toggle('active', this.mapFilters[item.key]);
+        this.cb.onMapFiltersChanged({ ...this.mapFilters });
+      });
+      this.mapFilterBar.appendChild(btn);
+    }
+  }
+
+  private renderMissionsList(): void {
+    this.missionsList.innerHTML = '';
+    for (const m of this.missions) {
+      const card = document.createElement('div');
+      card.className = `mission-card ${m.active ? 'filled' : ''}`;
+      const statusText = m.completed
+        ? 'Completed'
+        : m.active
+          ? `In Progress (${m.currentStage + 1}/${m.waypointsCount})`
+          : 'Available';
+      card.innerHTML = `
+        <div>
+          <div class="slot-head">
+            <div class="slot-name">${m.title}</div>
+            <div class="slot-tag">₹${m.rewardRupees}</div>
+          </div>
+          <div class="slot-meta" style="margin-top:6px;">${m.description}</div>
+          <div class="slot-meta" style="margin-top:6px;color:${m.completed ? 'var(--teal)' : 'var(--amber)'};">
+            Status: ${statusText} · ${m.waypointsCount} Stops
+          </div>
+        </div>
+        <div class="slot-actions">
+          ${m.active
+            ? '<button class="ui-btn danger">Cancel Mission</button>'
+            : `<button class="ui-btn amber">${m.completed ? 'Replay Mission' : 'Start Mission'}</button>`
+          }
+        </div>
+      `;
+      card.querySelector('button')!.addEventListener('click', () => {
+        if (m.active) {
+          this.cb.onCancelMission();
+        } else {
+          this.cb.onStartMission(m.id);
+          this.closeAllModals(true);
         }
       });
-      this.shopItemsEl.appendChild(row);
+      this.missionsList.appendChild(card);
     }
   }
 
-  public setExpandButtonState(label: string, disabled = false): void {
-    this.expandBtn.textContent = label;
-    this.expandBtn.disabled = disabled;
-    if (disabled) this.expandBtn.style.opacity = '0.6';
-  }
+  private renderCharacterControls(): void {
+    const el = this.charControlsEl;
+    el.innerHTML = '';
 
-  public showToast(msg: string): void {
-    this.toastEl.textContent = msg;
-    this.toastEl.style.opacity = '1';
-    window.clearTimeout(this.toastTimer);
-    this.toastTimer = window.setTimeout(() => {
-      this.toastEl.style.opacity = '0';
-    }, 3400);
-  }
-
-  public toggleSettingsModal(force?: boolean): void {
-    this.settingsOpen = force ?? !this.settingsOpen;
-    this.settingsModalEl.style.display = this.settingsOpen ? 'block' : 'none';
-    if (this.settingsOpen && document.pointerLockElement) {
-      document.exitPointerLock();
+    // Presets
+    const presetCard = document.createElement('div');
+    presetCard.className = 'setting-row';
+    presetCard.style.flexDirection = 'column';
+    presetCard.style.alignItems = 'flex-start';
+    presetCard.innerHTML = '<label>Style Presets</label><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;"></div>';
+    const pWrap = presetCard.querySelector('div')!;
+    for (const preset of OUTFIT_PRESETS) {
+      const b = document.createElement('button');
+      b.className = `ui-btn ${outfitEquals(this.outfit, preset.colors) ? 'amber' : ''}`;
+      b.style.padding = '5px 10px';
+      b.style.fontSize = '12px';
+      b.textContent = preset.name;
+      b.addEventListener('click', () => {
+        this.outfit = { ...preset.colors };
+        this.charPreview?.setOutfit(this.outfit);
+        this.cb.onOutfitChange(this.outfit);
+        this.renderCharacterControls();
+      });
+      pWrap.appendChild(b);
     }
-  }
+    el.appendChild(presetCard);
 
-  public toggleNavModal(force?: boolean): void {
-    this.navOpen = force ?? !this.navOpen;
-    this.navModalEl.style.display = this.navOpen ? 'flex' : 'none';
-    if (this.navOpen) {
-      if (document.pointerLockElement) document.exitPointerLock();
-      const searchInput = document.getElementById('nav-search') as HTMLInputElement;
-      searchInput.value = '';
-      this.renderNavList('');
-      this.callbacks.onMapOpened();
+    // Garment toggles
+    const toggleCard = document.createElement('div');
+    toggleCard.className = 'setting-row';
+    toggleCard.style.flexWrap = 'wrap';
+    toggleCard.innerHTML = '<label>Garment Accents</label><div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px;"></div>';
+    const tWrap = toggleCard.querySelector('div')!;
+    const toggles: { key: 'contrastSleeves' | 'washedDenim' | 'contrastToes'; label: string }[] = [
+      { key: 'contrastSleeves', label: 'Contrast Sleeves' },
+      { key: 'washedDenim', label: 'Washed Denim' },
+      { key: 'contrastToes', label: 'Contrast Toe Cap' },
+    ];
+    for (const tg of toggles) {
+      const lbl = document.createElement('label');
+      lbl.style.display = 'flex';
+      lbl.style.alignItems = 'center';
+      lbl.style.gap = '6px';
+      lbl.style.cursor = 'pointer';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = this.outfit[tg.key];
+      cb.addEventListener('change', () => {
+        this.outfit = { ...this.outfit, [tg.key]: cb.checked };
+        this.charPreview?.setOutfit(this.outfit);
+        this.cb.onOutfitChange(this.outfit);
+      });
+      lbl.append(cb, document.createTextNode(tg.label));
+      tWrap.appendChild(lbl);
     }
-  }
+    el.appendChild(toggleCard);
 
-  private renderNavList(filter: string): void {
-    const q = filter.trim().toLowerCase();
-    this.navListEl.innerHTML = '';
-
-    for (const shop of this.shops) {
-      if (q && !shop.name.toLowerCase().includes(q) && !shop.category.toLowerCase().includes(q)) {
-        continue;
+    // 5 Swatch rows
+    for (const slotDef of OUTFIT_SLOT_DEFS) {
+      const card = document.createElement('div');
+      card.className = 'setting-row';
+      card.style.flexDirection = 'column';
+      card.style.alignItems = 'flex-start';
+      card.innerHTML = `<label>${slotDef.label} <small style="display:inline;margin-left:6px;">${slotDef.hint}</small></label><div class="swatch-row"></div>`;
+      const row = card.querySelector('.swatch-row')!;
+      for (const sw of slotDef.swatches) {
+        const dot = document.createElement('button');
+        dot.className = `swatch-dot ${this.outfit[slotDef.id] === sw.hex ? 'selected' : ''}`;
+        dot.style.background = sw.hex;
+        dot.title = sw.name;
+        dot.addEventListener('click', () => {
+          this.outfit = { ...this.outfit, [slotDef.id as OutfitSlot]: sw.hex };
+          this.charPreview?.setOutfit(this.outfit);
+          this.cb.onOutfitChange(this.outfit);
+          this.renderCharacterControls();
+        });
+        row.appendChild(dot);
       }
-      const row = document.createElement('div');
-      row.className = 'nav-item';
-      row.style.borderColor = 'rgba(34, 197, 94, 0.35)';
-      row.innerHTML = `
-        <span><b style="color:#86efac;">★ ${shop.name}</b> <small style="color:#94a3b8;">(Shop)</small></span>
-        <span style="color:#4ade80;font-size:11px;">GPS →</span>
-      `;
-      row.addEventListener('click', () => {
-        this.callbacks.onSelectNavTarget({ name: shop.name, x: shop.x, z: shop.z });
-      });
-      this.navListEl.appendChild(row);
-    }
-
-    const sorted = this.pois
-      .filter((p) => !q || p.name.toLowerCase().includes(q) || p.category.toLowerCase().includes(q))
-      .slice(0, 40);
-
-    for (const poi of sorted) {
-      const row = document.createElement('div');
-      row.className = 'nav-item';
-      row.innerHTML = `
-        <span><b>${poi.name}</b> <small style="color:#94a3b8;">(${poi.category})</small></span>
-        <span style="color:#38bdf8;font-size:11px;">Set GPS →</span>
-      `;
-      row.addEventListener('click', () => {
-        this.callbacks.onSelectNavTarget({ name: poi.name, x: poi.x, z: poi.z });
-      });
-      this.navListEl.appendChild(row);
+      el.appendChild(card);
     }
   }
 
-  public updateMissions(missions: Mission[], state: MissionState): void {
-    if (state.active) {
-      const wp = state.active.waypoints[state.waypointIndex];
-      const timer = state.active.timeLimitSec
-        ? ` · <b style="color:#fb7185;">${Math.ceil(state.timeRemaining)}s</b>`
-        : '';
-      this.missionBodyEl.innerHTML = `
-        <div><b>${state.active.title}</b> (${state.waypointIndex + 1}/${state.active.waypoints.length})${timer}</div>
-        <div style="color:#cbd5e1;margin-top:2px;">Target: ${wp.name}</div>
-        <button class="mission-btn" id="btn-abort-mission">Abort Mission</button>
-      `;
-      document
-        .getElementById('btn-abort-mission')!
-        .addEventListener('click', () => this.callbacks.onCancelMission());
+  private renderSettingsBody(): void {
+    const body = this.settingsBody;
+    body.innerHTML = '';
+
+    if (this.settingsTab === 'graphics') {
+      const g = this.settings.graphics;
+      const grid = document.createElement('div');
+      grid.className = 'settings-grid';
+
+      // Preset pills
+      const presetRow = this.makeSettingRow('Graphics Preset', 'RTX 4050 6GB optimized defaults');
+      const sel = document.createElement('select');
+      sel.className = 'ui-select';
+      (['LOW', 'MEDIUM', 'HIGH', 'ULTRA'] as GraphicsQuality[]).forEach((q) => {
+        const opt = document.createElement('option');
+        opt.value = q;
+        opt.textContent = q;
+        opt.selected = g.preset === q;
+        sel.appendChild(opt);
+      });
+      sel.addEventListener('change', () => this.cb.onPresetSelected(sel.value as GraphicsQuality));
+      presetRow.querySelector('.setting-control')!.appendChild(sel);
+      grid.appendChild(presetRow);
+
+      // Render scale
+      grid.appendChild(this.makeSliderRow(
+        'Resolution & Render Scale',
+        `${Math.round(g.renderScale * 100)}% native pixel resolution`,
+        0.65,
+        1.25,
+        0.05,
+        g.renderScale,
+        `${Math.round(g.renderScale * 100)}%`,
+        (val) => {
+          g.renderScale = val;
+          g.adaptiveRes = false;
+          this.cb.onSettingsChanged(this.settings);
+        }
+      ));
+
+      // Fullscreen toggle
+      const fsRow = this.makeSettingRow('Display Mode', document.fullscreenElement ? 'Fullscreen Active' : 'Windowed Mode');
+      const fsBtn = document.createElement('button');
+      fsBtn.className = 'ui-btn amber';
+      fsBtn.textContent = document.fullscreenElement ? 'Exit Fullscreen' : 'Enter Fullscreen';
+      fsBtn.addEventListener('click', () => {
+        this.cb.onToggleFullscreen();
+        setTimeout(() => this.renderSettingsBody(), 120);
+      });
+      fsRow.querySelector('.setting-control')!.appendChild(fsBtn);
+      grid.appendChild(fsRow);
+
+      // Shadow quality
+      grid.appendChild(this.makeSelectRow(
+        'Shadow Quality',
+        'Sun & dynamic shadow map resolution',
+        [
+          { v: 'off', l: 'Off' },
+          { v: 'low', l: 'Low (1024)' },
+          { v: 'medium', l: 'Medium (2048)' },
+          { v: 'high', l: 'High (3072)' },
+        ],
+        g.shadowQuality,
+        (v) => { g.shadowQuality = v as ShadowQualityOption; this.cb.onSettingsChanged(this.settings); }
+      ));
+
+      // Texture quality
+      grid.appendChild(this.makeSelectRow(
+        'Texture Quality',
+        'Anisotropic filtering detail',
+        [
+          { v: 'low', l: 'Low (1x)' },
+          { v: 'medium', l: 'Medium (2x)' },
+          { v: 'high', l: 'High (4x)' },
+          { v: 'ultra', l: 'Ultra (8x)' },
+        ],
+        g.textureQuality,
+        (v) => { g.textureQuality = v as TextureQualityOption; this.cb.onSettingsChanged(this.settings); }
+      ));
+
+      // Anti-aliasing & Reflections & AO & Adaptive
+      grid.appendChild(this.makeToggleRow('Anti-Aliasing (MSAA)', 'Smooth jagged building & vehicle edges', g.antiAliasing, (c) => {
+        g.antiAliasing = c;
+        this.cb.onSettingsChanged(this.settings);
+      }));
+      grid.appendChild(this.makeToggleRow('Reflections', 'Sky/wet-road IBL environment intensity', g.reflections, (c) => {
+        g.reflections = c;
+        this.cb.onSettingsChanged(this.settings);
+      }));
+      grid.appendChild(this.makeToggleRow('Ambient Occlusion (GTAO)', 'Contact darkening (heavier GPU load)', g.ambientOcclusion, (c) => {
+        g.ambientOcclusion = c;
+        this.cb.onSettingsChanged(this.settings);
+      }));
+      grid.appendChild(this.makeToggleRow('Adaptive Resolution', 'Auto-balance render scale toward 60 FPS', g.adaptiveRes, (c) => {
+        g.adaptiveRes = c;
+        this.cb.onSettingsChanged(this.settings);
+      }));
+
+      // Render Distance
+      grid.appendChild(this.makeSliderRow(
+        'Render Distance',
+        '3D building & fog horizon distance',
+        180,
+        480,
+        20,
+        g.renderDistance,
+        `${Math.round(g.renderDistance)} m`,
+        (val) => { g.renderDistance = val; this.cb.onSettingsChanged(this.settings); }
+      ));
+
+      // Traffic & Ped Density
+      grid.appendChild(this.makeSelectRow(
+        'Traffic Density',
+        'Active AI cars, autos & buses around you',
+        [{ v: 'low', l: 'Low' }, { v: 'medium', l: 'Medium' }, { v: 'high', l: 'High' }],
+        g.trafficDensity,
+        (v) => { g.trafficDensity = v as DensityOption; this.cb.onSettingsChanged(this.settings); }
+      ));
+      grid.appendChild(this.makeSelectRow(
+        'Pedestrian Density',
+        'Active rigged citizens walking on footpaths',
+        [{ v: 'low', l: 'Low' }, { v: 'medium', l: 'Medium' }, { v: 'high', l: 'High' }],
+        g.pedestrianDensity,
+        (v) => { g.pedestrianDensity = v as DensityOption; this.cb.onSettingsChanged(this.settings); }
+      ));
+
+      // Environment Quick Controls (keeps gameplay HUD clutter-free)
+      grid.appendChild(this.makeSelectRow(
+        'Dynamic Weather',
+        'Live Rajkot weather state',
+        [{ v: 'auto', l: 'Dynamic Cycle' }, { v: 'clear', l: 'Clear Sun' }, { v: 'cloudy', l: 'Overcast' }, { v: 'rain', l: 'Monsoon Rain' }, { v: 'storm', l: 'Thunderstorm' }],
+        'auto',
+        (v) => this.cb.onSetWeather(v as WeatherType | 'auto')
+      ));
+      grid.appendChild(this.makeSliderRow(
+        'Time of Day',
+        'Preview morning, noon, sunset or night',
+        0,
+        23.5,
+        0.5,
+        10.5,
+        'Cycle',
+        (val) => this.cb.onSetTimeHours(val)
+      ));
+
+      body.appendChild(grid);
       return;
     }
 
-    this.missionBodyEl.innerHTML = `<div style="color:#cbd5e1;margin-bottom:4px;">Select an activity (${state.completedIds.size}/${missions.length} done):</div>`;
-    for (const m of missions) {
-      const done = state.completedIds.has(m.id);
+    if (this.settingsTab === 'audio') {
+      const a = this.settings.audio;
+      const grid = document.createElement('div');
+      grid.className = 'settings-grid';
+      const channels: { key: keyof typeof a; title: string; sub: string }[] = [
+        { key: 'master', title: 'Master Volume', sub: 'Overall Web Audio mix level' },
+        { key: 'music', title: 'Music Volume', sub: 'Main menu ambient score' },
+        { key: 'engines', title: 'Vehicle Sounds', sub: 'Engines, horns, tires & gears' },
+        { key: 'crowd', title: 'Environmental & City', sub: 'Market chatter, footsteps, birds' },
+        { key: 'weather', title: 'Weather & Thunder', sub: 'Monsoon rain & wind ambience' },
+      ];
+      for (const ch of channels) {
+        grid.appendChild(this.makeSliderRow(
+          ch.title,
+          ch.sub,
+          0,
+          1,
+          0.02,
+          a[ch.key],
+          `${Math.round(a[ch.key] * 100)}%`,
+          (v) => {
+            a[ch.key] = v;
+            this.cb.onSettingsChanged(this.settings);
+          }
+        ));
+      }
+      body.appendChild(grid);
+      return;
+    }
+
+    // Controls & Language Tab
+    const c = this.settings.controls;
+    const grid = document.createElement('div');
+    grid.className = 'settings-grid';
+
+    grid.appendChild(this.makeSelectRow(
+      'Interface Language',
+      'English or bilingual English + ગુજરાતી labels',
+      [{ v: 'en_gu', l: 'English + ગુજરાતી' }, { v: 'en', l: 'English Only' }],
+      this.settings.language,
+      (v) => {
+        this.settings.language = v as GameLanguage;
+        this.cb.onSettingsChanged(this.settings);
+      }
+    ));
+
+    grid.appendChild(this.makeSliderRow(
+      'Mouse / Look Sensitivity',
+      'On-foot look rotation speed',
+      0.3,
+      2.5,
+      0.1,
+      c.mouseSensitivity,
+      `${c.mouseSensitivity.toFixed(1)}x`,
+      (v) => { c.mouseSensitivity = v; this.cb.onSettingsChanged(this.settings); }
+    ));
+
+    grid.appendChild(this.makeSliderRow(
+      'Vehicle Camera Sensitivity',
+      'Driving orbit & cockpit camera speed',
+      0.3,
+      2.5,
+      0.1,
+      c.cameraSensitivity,
+      `${c.cameraSensitivity.toFixed(1)}x`,
+      (v) => { c.cameraSensitivity = v; this.cb.onSettingsChanged(this.settings); }
+    ));
+
+    grid.appendChild(this.makeToggleRow('Invert Mouse Y-Axis', 'Flip vertical camera pitch', c.invertMouseY, (chk) => {
+      c.invertMouseY = chk;
+      this.cb.onSettingsChanged(this.settings);
+    }));
+
+    const pads = typeof navigator.getGamepads === 'function'
+      ? Array.from(navigator.getGamepads() ?? []).filter(Boolean)
+      : [];
+    const padStatus = pads.length > 0 && pads[0]
+      ? `Connected: ${pads[0].id.slice(0, 34)}`
+      : 'No controller detected (plug in Xbox/PS pad)';
+    grid.appendChild(this.makeToggleRow('Controller / Gamepad Support', padStatus, c.controllerEnabled, (chk) => {
+      c.controllerEnabled = chk;
+      this.cb.onSettingsChanged(this.settings);
+    }));
+
+    body.appendChild(grid);
+
+    // Key Bindings table
+    const kbHead = document.createElement('div');
+    kbHead.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin:18px 0 10px;';
+    kbHead.innerHTML = `<strong style="font-size:14px;">Key Bindings <span style="color:var(--text-muted);font-weight:400;font-size:12px;">Click any key to rebind · ESC cancels</span></strong>`;
+    const resetKb = document.createElement('button');
+    resetKb.className = 'ui-btn';
+    resetKb.textContent = 'Reset Default Keys';
+    resetKb.addEventListener('click', () => {
+      this.settings.controls.bindings = { ...DEFAULT_KEY_BINDINGS };
+      this.cb.onSettingsChanged(this.settings);
+      this.renderSettingsBody();
+    });
+    kbHead.appendChild(resetKb);
+    body.appendChild(kbHead);
+
+    const kbGrid = document.createElement('div');
+    kbGrid.className = 'settings-grid';
+    (Object.keys(DEFAULT_KEY_BINDINGS) as BindableAction[]).forEach((action) => {
+      const lbl = ACTION_LABELS[action];
+      const row = this.makeSettingRow(lbl.en, this.isDualLang() ? lbl.gu : action);
       const btn = document.createElement('button');
-      btn.className = 'mission-btn';
-      btn.textContent = `${done ? '✓ ' : ''}${m.title}`;
-      btn.title = m.description;
-      btn.addEventListener('click', () => this.callbacks.onStartMission(m.id));
-      this.missionBodyEl.appendChild(btn);
+      const isListening = this.listeningAction === action;
+      btn.className = `keybind-btn ${isListening ? 'listening' : ''}`;
+      btn.textContent = isListening ? 'PRESS KEY...' : formatKeyCode(c.bindings[action]);
+      btn.addEventListener('click', () => {
+        this.listeningAction = action;
+        this.renderSettingsBody();
+      });
+      row.querySelector('.setting-control')!.appendChild(btn);
+      kbGrid.appendChild(row);
+    });
+    body.appendChild(kbGrid);
+  }
+
+  private renderSavesList(): void {
+    const list = this.savesList;
+    list.innerHTML = '';
+
+    for (const slot of this.saveSlots) {
+      const card = document.createElement('div');
+      card.className = `slot-card ${slot.data ? 'filled' : ''}`;
+      const d = slot.data;
+      const metaHtml = d
+        ? `<div><strong>Location:</strong> ${d.locationName || 'Rajkot City'}</div>
+           <div><strong>Saved:</strong> ${new Date(d.savedAt).toLocaleString()}</div>
+           <div><strong>Cash:</strong> ₹${d.rupees} · <strong>Missions:</strong> ${d.completedMissions.length} done</div>`
+        : '<div>Empty save slot</div>';
+
+      card.innerHTML = `
+        <div>
+          <div class="slot-head">
+            <div class="slot-name">${slot.label}</div>
+            <div class="slot-tag">${slot.isAutosave ? 'AUTO' : d ? 'SAVED' : 'EMPTY'}</div>
+          </div>
+          <div class="slot-meta" style="margin-top:8px;">${metaHtml}</div>
+        </div>
+        <div class="slot-actions"></div>
+      `;
+      const actions = card.querySelector('.slot-actions')!;
+
+      if (this.savesMode === 'save') {
+        if (!slot.isAutosave) {
+          const saveBtn = document.createElement('button');
+          saveBtn.className = 'ui-btn amber';
+          saveBtn.textContent = d ? 'Overwrite' : 'Save Here';
+          saveBtn.addEventListener('click', () => {
+            if (d) {
+              this.askConfirm(`Overwrite ${slot.label} (${d.locationName || 'Rajkot'})?`, () => this.cb.onSaveSlot(slot.slotId));
+            } else {
+              this.cb.onSaveSlot(slot.slotId);
+            }
+          });
+          actions.appendChild(saveBtn);
+        } else {
+          const autoNote = document.createElement('span');
+          autoNote.style.cssText = 'font-size:11px;color:var(--text-muted);align-self:center;';
+          autoNote.textContent = 'Updated automatically every 30s';
+          actions.appendChild(autoNote);
+        }
+      } else {
+        const loadBtn = document.createElement('button');
+        loadBtn.className = 'ui-btn amber';
+        loadBtn.textContent = 'Load Slot';
+        loadBtn.disabled = !d;
+        loadBtn.addEventListener('click', () => this.cb.onLoadSlot(slot.slotId));
+        actions.appendChild(loadBtn);
+      }
+
+      if (d) {
+        const delBtn = document.createElement('button');
+        delBtn.className = 'ui-btn danger';
+        delBtn.textContent = 'Delete';
+        delBtn.addEventListener('click', () => {
+          this.askConfirm(`Permanently delete ${slot.label}?`, () => this.cb.onDeleteSlot(slot.slotId));
+        });
+        actions.appendChild(delBtn);
+      }
+      list.appendChild(card);
     }
   }
 
-  public updateFrame(params: {
-    street: string;
-    district: string;
-    timeStr: string;
-    weatherLabel: string;
-    nightFactor: number;
-    fps: number;
-    quality: GraphicsQuality;
-    speedKmh: number;
-    vehicleLabel: string;
-    gearOrStance: string | PlayerStance;
-    rpmNorm: number;
-    isBraking: boolean;
-    cameraMode: CameraMode;
-    muted: boolean;
-    navDistMeters: number | null;
-    navName: string | null;
-  }): void {
-    this.streetEl.textContent = params.street;
-    this.districtEl.textContent = params.district;
-    const phase =
-      params.nightFactor > 0.65 ? 'Night' : params.nightFactor > 0.2 ? 'Sunset' : 'Day';
-    this.timeEl.textContent = `${params.timeStr} · ${phase} · ${params.weatherLabel}`;
-    this.weatherBtn.textContent = `${params.weatherLabel.split(' ')[0]} (O)`;
-    this.fpsEl.textContent = `${params.fps} FPS · ${params.quality}`;
-    this.speedEl.textContent = String(params.speedKmh);
-    this.speedEl.style.color = params.isBraking ? '#fb7185' : '#38bdf8';
-    this.vehicleLabelEl.textContent = params.vehicleLabel;
-    this.gearEl.textContent = params.gearOrStance;
-    this.rpmBarEl.style.width = `${Math.round(Math.max(0.08, params.rpmNorm) * 100)}%`;
-    this.camModeEl.textContent = params.cameraMode === 'first' ? 'Cam: 1st (V)' : 'Cam: 3rd (V)';
-    this.muteBtn.textContent = params.muted ? 'Muted (N)' : 'Sound (N)';
-    this.minimapDistEl.textContent =
-      params.navDistMeters !== null && params.navName
-        ? `${Math.round(params.navDistMeters)}m → ${params.navName.slice(0, 14)}`
-        : 'Free Roam';
+  private askConfirm(msg: string, onOk: () => void): void {
+    this.confirmMessage.textContent = msg;
+    this.confirmAction = onOk;
+    this.confirmScreen.classList.remove('hidden');
+  }
+
+  private closeConfirm(): void {
+    this.confirmAction = null;
+    this.confirmScreen.classList.add('hidden');
+  }
+
+  private makeSettingRow(label: string, sub: string): HTMLElement {
+    const row = document.createElement('div');
+    row.className = 'setting-row';
+    row.innerHTML = `<div><label>${label}</label><small>${sub}</small></div><div class="setting-control"></div>`;
+    return row;
+  }
+
+  private makeToggleRow(label: string, sub: string, checked: boolean, onChange: (v: boolean) => void): HTMLElement {
+    const row = this.makeSettingRow(label, sub);
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = checked;
+    cb.style.width = '18px';
+    cb.style.height = '18px';
+    cb.style.accentColor = '#e7af5d';
+    cb.addEventListener('change', () => onChange(cb.checked));
+    row.querySelector('.setting-control')!.appendChild(cb);
+    return row;
+  }
+
+  private makeSelectRow(
+    label: string,
+    sub: string,
+    options: { v: string; l: string }[],
+    value: string,
+    onChange: (v: string) => void
+  ): HTMLElement {
+    const row = this.makeSettingRow(label, sub);
+    const sel = document.createElement('select');
+    sel.className = 'ui-select';
+    for (const o of options) {
+      const opt = document.createElement('option');
+      opt.value = o.v;
+      opt.textContent = o.l;
+      opt.selected = o.v === value;
+      sel.appendChild(opt);
+    }
+    sel.addEventListener('change', () => onChange(sel.value));
+    row.querySelector('.setting-control')!.appendChild(sel);
+    return row;
+  }
+
+  private makeSliderRow(
+    label: string,
+    sub: string,
+    min: number,
+    max: number,
+    step: number,
+    value: number,
+    displayText: string,
+    onChange: (v: number) => void
+  ): HTMLElement {
+    const row = this.makeSettingRow(label, sub);
+    const ctrl = row.querySelector('.setting-control')!;
+    const input = document.createElement('input');
+    input.type = 'range';
+    input.min = String(min);
+    input.max = String(max);
+    input.step = String(step);
+    input.value = String(value);
+    const badge = document.createElement('span');
+    badge.style.cssText = 'min-width:44px;text-align:right;font-family:var(--font-mono);font-size:12px;color:var(--amber);';
+    badge.textContent = displayText;
+    input.addEventListener('input', () => {
+      const n = Number(input.value);
+      onChange(n);
+      if (displayText.endsWith('%')) badge.textContent = `${Math.round((max <= 1.5 && min >= 0 ? n : n) * (max <= 1.25 ? 100 : 1))}%`;
+      else if (displayText.endsWith('m')) badge.textContent = `${Math.round(n)} m`;
+      else if (displayText.endsWith('x')) badge.textContent = `${n.toFixed(1)}x`;
+      else badge.textContent = `${Math.floor(n).toString().padStart(2, '0')}:${n % 1 >= 0.5 ? '30' : '00'}`;
+    });
+    ctrl.append(input, badge);
+    return row;
   }
 }

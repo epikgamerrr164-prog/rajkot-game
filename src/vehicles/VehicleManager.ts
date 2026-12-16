@@ -7,11 +7,13 @@ import type { SoundEngine, EngineAudioProfile } from '../audio/SoundEngine';
 import type { CameraMode } from '../player/PlayerController';
 import { Transmission } from './Transmission';
 import type { VehicleAssets, VehicleAssetInstance } from './VehicleAssets';
+import { DEFAULT_KEY_BINDINGS, type KeyBindings } from '../state/GameSettings';
 
 export interface VehicleTelemetry {
   speedKmh: number;
   rpmNorm: number;
   gearLabel: string;
+  fuel: number;
   isBraking: boolean;
   isReversing: boolean;
 }
@@ -98,6 +100,11 @@ export class VehicleManager {
   private camDistance = 7.4;
   private currentCamDist = 7.4;
   private sensitivity = 1.0;
+  private invertMouseY = false;
+  private controllerEnabled = true;
+  private inputEnabled = true;
+  private bindings: KeyBindings = { ...DEFAULT_KEY_BINDINGS };
+  private readonly vehicleFuel = new WeakMap<DrivableVehicle, number>();
   private lastMouseMoveTime = 0;
   private isDragging = false;
   private readonly camPosSmoothed = new THREE.Vector3();
@@ -135,8 +142,10 @@ export class VehicleManager {
 
     window.addEventListener('keydown', (e) => {
       if (
+        !this.inputEnabled ||
         e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
       ) {
         return;
       }
@@ -157,24 +166,22 @@ export class VehicleManager {
     window.addEventListener('blur', () => { this.keys.clear(); this.isDragging = false; });
 
     domElement.addEventListener('mousedown', (e) => {
+      if (!this.inputEnabled) return;
       if (e.button === 0 || e.button === 2) this.isDragging = true;
     });
     window.addEventListener('mouseup', () => {
       this.isDragging = false;
     });
     window.addEventListener('mousemove', (e) => {
-      if (!this.activeVehicle) return;
+      if (!this.activeVehicle || !this.inputEnabled) return;
       if (document.pointerLockElement === this.domElement || this.isDragging) {
-        const scale = 0.0026 * this.sensitivity;
-        this.camOrbitYaw -= e.movementX * scale;
-        this.camPitch = THREE.MathUtils.clamp(this.camPitch + e.movementY * scale * 0.8, 0.04, 1.05);
-        this.lastMouseMoveTime = performance.now();
+        this.orbitBy(e.movementX, e.movementY);
       }
     });
     window.addEventListener(
       'wheel',
       (e) => {
-        if (!this.activeVehicle) return;
+        if (!this.activeVehicle || !this.inputEnabled) return;
         this.camDistance = THREE.MathUtils.clamp(this.camDistance + e.deltaY * 0.006, 4.2, 16.0);
       },
       { passive: true }
@@ -183,9 +190,9 @@ export class VehicleManager {
     // Run motorcycle & 3-wheeler stabilization on every physics substep
     this.physics.world.addEventListener('preStep', () => {
       let steer = 0;
-      if (this.activeVehicle) {
-        if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) steer += 1;
-        if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) steer -= 1;
+      if (this.activeVehicle && this.inputEnabled) {
+        if (this.keys.has(this.bindings.left) || this.keys.has('ArrowLeft')) steer += 1;
+        if (this.keys.has(this.bindings.right) || this.keys.has('ArrowRight')) steer -= 1;
       }
       for (const v of this.vehicles) {
         if (v.kind === 'motorcycle') {
@@ -201,6 +208,45 @@ export class VehicleManager {
     this.sensitivity = THREE.MathUtils.clamp(sens, 0.25, 3.0);
   }
 
+  public setInputEnabled(enabled: boolean): void {
+    this.inputEnabled = enabled;
+    if (!enabled) {
+      this.keys.clear();
+      this.isDragging = false;
+    }
+  }
+
+  public setInvertMouseY(invert: boolean): void {
+    this.invertMouseY = invert;
+  }
+
+  public setControllerEnabled(enabled: boolean): void {
+    this.controllerEnabled = enabled;
+  }
+
+  public setKeyBindings(bindings: KeyBindings): void {
+    this.bindings = { ...bindings };
+  }
+
+  public orbitBy(dx: number, dy: number): void {
+    const scale = 0.0026 * this.sensitivity;
+    const ySign = this.invertMouseY ? -1 : 1;
+    this.camOrbitYaw -= dx * scale;
+    this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * ySign * scale * 0.8, 0.04, 1.05);
+    this.lastMouseMoveTime = performance.now();
+  }
+
+  public getActiveFuel(): number {
+    if (!this.activeVehicle) return 100;
+    return this.vehicleFuel.get(this.activeVehicle) ?? 100;
+  }
+
+  public setActiveFuel(fuel: number): void {
+    if (this.activeVehicle) {
+      this.vehicleFuel.set(this.activeVehicle, THREE.MathUtils.clamp(fuel, 8, 100));
+    }
+  }
+
   public setCameraMode(mode: CameraMode): void {
     if (this.activeVehicle && mode !== this.cameraMode) this.modeBlend = 0;
     this.cameraMode = mode;
@@ -212,14 +258,16 @@ export class VehicleManager {
   public getTelemetry(): VehicleTelemetry {
     const active = this.activeVehicle;
     if (!active) {
-      return { speedKmh: 0, rpmNorm: 0, gearLabel: 'N', isBraking: false, isReversing: false };
+      return { speedKmh: 0, rpmNorm: 0, gearLabel: 'N', fuel: 100, isBraking: false, isReversing: false };
     }
+    const fuel = Math.round(this.vehicleFuel.get(active) ?? 100);
     const speedKmh = this.getSpeedKmh();
     if (this.lastReversing) {
       return {
         speedKmh,
         rpmNorm: Math.min(1, 0.25 + speedKmh / 45),
         gearLabel: 'R',
+        fuel,
         isBraking: this.lastBraking,
         isReversing: true,
       };
@@ -231,6 +279,7 @@ export class VehicleManager {
       speedKmh,
       rpmNorm,
       gearLabel: gear === 0 ? 'N' : String(gear),
+      fuel,
       isBraking: this.lastBraking,
       isReversing: false,
     };
@@ -1238,12 +1287,27 @@ export class VehicleManager {
     let steerInput = 0;
     let handbrake = false;
 
-    if (active) {
-      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) rawThrottle += 1;
-      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) rawThrottle -= 1;
-      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) steerInput += 1;
-      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) steerInput -= 1;
-      handbrake = this.keys.has('Space');
+    if (active && this.inputEnabled) {
+      if (this.keys.has(this.bindings.forward) || this.keys.has('ArrowUp')) rawThrottle += 1;
+      if (this.keys.has(this.bindings.backward) || this.keys.has('ArrowDown')) rawThrottle -= 1;
+      if (this.keys.has(this.bindings.left) || this.keys.has('ArrowLeft')) steerInput += 1;
+      if (this.keys.has(this.bindings.right) || this.keys.has('ArrowRight')) steerInput -= 1;
+      handbrake = this.keys.has(this.bindings.jump) || this.keys.has('Space');
+      if (this.controllerEnabled && navigator.getGamepads) {
+        const pads = navigator.getGamepads();
+        const pad = pads?.[0];
+        if (pad) {
+          const sx = Math.abs(pad.axes[0] ?? 0) > 0.14 ? (pad.axes[0] ?? 0) : 0;
+          const rt = pad.buttons[7]?.value ?? 0;
+          const lt = pad.buttons[6]?.value ?? 0;
+          if (Math.abs(sx) > 0) steerInput = THREE.MathUtils.clamp(steerInput - sx, -1, 1);
+          if (rt > 0.08 || lt > 0.08) rawThrottle = THREE.MathUtils.clamp(rawThrottle + rt - lt, -1, 1);
+          if (pad.buttons[0]?.pressed || pad.buttons[1]?.pressed) handbrake = true;
+          const rx = Math.abs(pad.axes[2] ?? 0) > 0.16 ? (pad.axes[2] ?? 0) : 0;
+          const ry = Math.abs(pad.axes[3] ?? 0) > 0.16 ? (pad.axes[3] ?? 0) : 0;
+          if (rx !== 0 || ry !== 0) this.orbitBy(rx * 18, ry * 14);
+        }
+      }
 
       // Snappy throttle & responsive speed-mapped steering
       active.throttleState += (rawThrottle - active.throttleState) * (1 - Math.exp(-6 * dt));
@@ -1319,6 +1383,14 @@ export class VehicleManager {
       }
       const skid = active.vehicle.wheelInfos.some(w => w.raycastResult.hasHit && w.skidInfo < 0.75);
       if (speedKmh > 12 && skid) this.sound.playSkid(Math.min(1, speedKmh / 60));
+
+      let fuel = this.vehicleFuel.get(active) ?? 92;
+      if (Math.abs(rawThrottle) > 0.08) {
+        fuel = Math.max(8, fuel - dt * 0.16);
+      } else {
+        fuel = Math.min(100, fuel + dt * 0.02);
+      }
+      this.vehicleFuel.set(active, fuel);
 
       this.lastBraking = isBraking;
       this.lastReversing = isReversing;

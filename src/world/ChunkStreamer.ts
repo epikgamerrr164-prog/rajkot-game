@@ -28,13 +28,22 @@ export class ChunkStreamer {
     this.onNewChunksBuilt = onNewChunksBuilt;
   }
 
-  public async initStarter2x2(): Promise<void> {
+  public async initStarter2x2(
+    onProgress?: (fraction: number, detail: string) => void
+  ): Promise<void> {
+    onProgress?.(0.08, 'Loading Rajkot OSM manifest & road network...');
     const starterChunks = await this.mapLoader.loadStarterArea();
+    const total = Math.max(1, starterChunks.length);
+    let done = 0;
     for (const chunk of starterChunks) {
+      onProgress?.(0.2 + (done / total) * 0.55, `Building sector ${done + 1}/${total} (${chunk.meta.district})...`);
       this.cityBuilder.buildDistrict(chunk, true);
       this.builtKeys.add(chunk.meta.district);
+      done++;
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
     }
     this.onNewChunksBuilt?.();
+    onProgress?.(0.78, 'Central Rajkot 2x2 km road & building sectors ready');
   }
 
   public enableFull10kmStreaming(playerX: number, playerZ: number): void {

@@ -4,6 +4,7 @@ export type EngineAudioProfile = 'car' | 'sport' | 'suv' | 'scooter' | 'motorcyc
 
 export interface AudioVolumes {
   master: number;
+  music: number;
   engines: number;
   crowd: number;
   weather: number;
@@ -18,6 +19,7 @@ export function loadSavedAudioVolumes(): AudioVolumes {
       const p = JSON.parse(raw) as Partial<AudioVolumes>;
       return {
         master: Math.max(0, Math.min(1, p.master ?? 0.85)),
+        music: Math.max(0, Math.min(1, p.music ?? 0.52)),
         engines: Math.max(0, Math.min(1, p.engines ?? 0.85)),
         crowd: Math.max(0, Math.min(1, p.crowd ?? 0.85)),
         weather: Math.max(0, Math.min(1, p.weather ?? 0.85)),
@@ -26,7 +28,7 @@ export function loadSavedAudioVolumes(): AudioVolumes {
   } catch {
     // ignore
   }
-  return { master: 0.85, engines: 0.85, crowd: 0.85, weather: 0.85 };
+  return { master: 0.85, music: 0.52, engines: 0.85, crowd: 0.85, weather: 0.85 };
 }
 
 export function saveAudioVolumes(v: AudioVolumes): void {
@@ -41,8 +43,13 @@ export class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private engineBusGain: GainNode | null = null;
+  private musicBusGain: GainNode | null = null;
   private crowdBusGain: GainNode | null = null;
   private weatherBusGain: GainNode | null = null;
+  private menuMusicMixGain: GainNode | null = null;
+  private menuMusicActive = false;
+  private menuNoteTimer = 0.2;
+  private menuNoteIndex = 0;
   private noiseBuffer: AudioBuffer | null = null;
 
   private volumes: AudioVolumes = loadSavedAudioVolumes();
@@ -81,6 +88,7 @@ export class SoundEngine {
   public setVolumes(next: Partial<AudioVolumes>): AudioVolumes {
     this.volumes = {
       master: Math.max(0, Math.min(1, next.master ?? this.volumes.master)),
+      music: Math.max(0, Math.min(1, next.music ?? this.volumes.music)),
       engines: Math.max(0, Math.min(1, next.engines ?? this.volumes.engines)),
       crowd: Math.max(0, Math.min(1, next.crowd ?? this.volumes.crowd)),
       weather: Math.max(0, Math.min(1, next.weather ?? this.volumes.weather)),
@@ -89,6 +97,7 @@ export class SoundEngine {
     if (this.ctx) {
       const now = this.ctx.currentTime;
       this.masterGain?.gain.setTargetAtTime(this.muted ? 0 : 0.52 * this.volumes.master, now, 0.04);
+      this.musicBusGain?.gain.setTargetAtTime(this.volumes.music, now, 0.04);
       this.engineBusGain?.gain.setTargetAtTime(this.volumes.engines, now, 0.04);
       this.crowdBusGain?.gain.setTargetAtTime(this.volumes.crowd, now, 0.04);
       this.weatherBusGain?.gain.setTargetAtTime(this.volumes.weather, now, 0.04);
@@ -128,6 +137,30 @@ export class SoundEngine {
       this.engineBusGain = ctx.createGain();
       this.engineBusGain.gain.value = this.volumes.engines;
       this.engineBusGain.connect(this.masterGain);
+
+      this.musicBusGain = ctx.createGain();
+      this.musicBusGain.gain.value = this.volumes.music;
+      this.musicBusGain.connect(this.masterGain);
+
+      this.menuMusicMixGain = ctx.createGain();
+      this.menuMusicMixGain.gain.value = this.menuMusicActive ? 1 : 0;
+      this.menuMusicMixGain.connect(this.musicBusGain);
+
+      // Warm ambient pad drone for Main Menu
+      [146.83, 220.0, 293.66].forEach((freq, idx) => {
+        const padOsc = ctx.createOscillator();
+        const padFilter = ctx.createBiquadFilter();
+        const padGain = ctx.createGain();
+        padOsc.type = idx === 1 ? 'triangle' : 'sine';
+        padOsc.frequency.value = freq;
+        padFilter.type = 'lowpass';
+        padFilter.frequency.value = 540;
+        padGain.gain.value = idx === 0 ? 0.055 : 0.028;
+        padOsc.connect(padFilter);
+        padFilter.connect(padGain);
+        padGain.connect(this.menuMusicMixGain!);
+        padOsc.start();
+      });
 
       this.crowdBusGain = ctx.createGain();
       this.crowdBusGain.gain.value = this.volumes.crowd;
@@ -583,6 +616,42 @@ export class SoundEngine {
         this.playAmbientCreature(nightFactor > 0.55);
       }
     }
+  }
+
+  public setMenuMusicPlaying(active: boolean): void {
+    this.menuMusicActive = active;
+    if (this.menuMusicMixGain && this.ctx) {
+      this.menuMusicMixGain.gain.setTargetAtTime(active ? 1 : 0, this.ctx.currentTime, 0.35);
+    }
+  }
+
+  public updateMenuMusic(dt: number): void {
+    if (!this.menuMusicActive || !this.ctx || !this.menuMusicMixGain || this.muted || this.ctx.state !== 'running') {
+      return;
+    }
+    this.menuNoteTimer -= dt;
+    if (this.menuNoteTimer > 0) return;
+    this.menuNoteTimer = 1.65;
+    // Gentle warm Rajasthani/Gujarati pentatonic dusk motif (D4-F#4-A4-B4-D5-E5)
+    const motif = [293.66, 369.99, 440.0, 493.88, 587.33, 493.88, 440.0, 369.99];
+    const freq = motif[this.menuNoteIndex % motif.length];
+    this.menuNoteIndex++;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const lp = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, now);
+    lp.type = 'lowpass';
+    lp.frequency.value = 1150;
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.06, now + 0.14);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 1.5);
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(this.menuMusicMixGain);
+    osc.start(now);
+    osc.stop(now + 1.55);
   }
 
   private playAmbientCreature(isNight: boolean): void {

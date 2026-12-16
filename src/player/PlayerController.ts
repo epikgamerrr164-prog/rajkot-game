@@ -5,6 +5,7 @@ import { COLLISION_GROUPS } from '../physics/PhysicsWorld';
 import type { SoundEngine } from '../audio/SoundEngine';
 import { CharacterRig, type CharacterDebugInfo, type FootstepKind } from './CharacterRig';
 import { DEFAULT_OUTFIT, type OutfitColors } from './OutfitConfig';
+import { DEFAULT_KEY_BINDINGS, type KeyBindings } from '../state/GameSettings';
 
 export type CameraMode = 'third' | 'first';
 export type PlayerStance = 'Standing' | 'Sprinting' | 'Crouching' | 'Airborne';
@@ -50,7 +51,17 @@ export class PlayerController {
   private camDistance = 5.8;
   private currentCamDist = 5.8;
   private sensitivity = 1.0;
+  private invertMouseY = false;
+  private controllerEnabled = true;
+  private inputEnabled = true;
+  private bindings: KeyBindings = { ...DEFAULT_KEY_BINDINGS };
   private cameraMode: CameraMode = 'third';
+
+  private health = 100;
+  private stamina = 100;
+  private sprintExhausted = false;
+  private prevPadJump = false;
+  private prevPadCrouch = false;
 
   private charYaw = 0;
   private turnRate = 0;
@@ -380,15 +391,20 @@ export class PlayerController {
     this.wasGrounded = this.isGrounded;
     this.checkGround();
 
-    // Landing detection (after a jump / fall)
+    // Landing detection & fall impact health
     if (!this.wasGrounded && this.isGrounded) {
       const horiz = Math.hypot(this.body.velocity.x, this.body.velocity.z);
       if (this.airDuration > 0.16 || this.fallSpeed > 3.0) {
         this.sound.playFootstep(this.isCrouching ? 0.8 : 1.25, this.isCrouching);
         this.rig.notifyLand(this.fallSpeed, horiz);
+        if (this.fallSpeed > 13.5) {
+          this.applyDamage((this.fallSpeed - 13.5) * 6.5);
+        }
       }
       this.airDuration = 0;
       this.fallSpeed = 0;
+    } else if (this.isGrounded && this.health < 100) {
+      this.health = Math.min(100, this.health + 1.4 * dt);
     }
     if (!this.isGrounded) {
       this.airDuration += dt;
@@ -404,13 +420,48 @@ export class PlayerController {
 
     let moveF = 0;
     let moveR = 0;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveF += 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveF -= 1;
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveR += 1;
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveR -= 1;
+    let wantSprint = false;
+    if (this.inputEnabled) {
+      if (this.keys.has(this.bindings.forward) || this.keys.has('ArrowUp')) moveF += 1;
+      if (this.keys.has(this.bindings.backward) || this.keys.has('ArrowDown')) moveF -= 1;
+      if (this.keys.has(this.bindings.right) || this.keys.has('ArrowRight')) moveR += 1;
+      if (this.keys.has(this.bindings.left) || this.keys.has('ArrowLeft')) moveR -= 1;
+      wantSprint = this.keys.has(this.bindings.sprint) || this.keys.has('ShiftRight');
+
+      if (this.controllerEnabled && navigator.getGamepads) {
+        const pad = navigator.getGamepads()?.[0];
+        if (pad) {
+          const lx = Math.abs(pad.axes[0] ?? 0) > 0.16 ? (pad.axes[0] ?? 0) : 0;
+          const ly = Math.abs(pad.axes[1] ?? 0) > 0.16 ? (pad.axes[1] ?? 0) : 0;
+          if (Math.abs(ly) > 0) moveF = THREE.MathUtils.clamp(moveF - ly, -1, 1);
+          if (Math.abs(lx) > 0) moveR = THREE.MathUtils.clamp(moveR + lx, -1, 1);
+          if (pad.buttons[10]?.pressed || pad.buttons[7]?.value > 0.4) wantSprint = true;
+          const jumpBtn = Boolean(pad.buttons[0]?.pressed);
+          if (jumpBtn && !this.prevPadJump) this.jumpBufferTime = performance.now();
+          this.prevPadJump = jumpBtn;
+          const crouchBtn = Boolean(pad.buttons[1]?.pressed);
+          if (crouchBtn && !this.prevPadCrouch) this.isCrouching = !this.isCrouching;
+          this.prevPadCrouch = crouchBtn;
+          const rx = Math.abs(pad.axes[2] ?? 0) > 0.16 ? (pad.axes[2] ?? 0) : 0;
+          const ry = Math.abs(pad.axes[3] ?? 0) > 0.16 ? (pad.axes[3] ?? 0) : 0;
+          if (rx !== 0 || ry !== 0) this.orbitBy(rx * 18, ry * 14);
+        }
+      }
+    }
+
+    const movingInput = Math.hypot(moveF, moveR) > 0.05;
+    if (this.stamina <= 0.5) this.sprintExhausted = true;
+    else if (this.stamina >= 18) this.sprintExhausted = false;
 
     const isSprinting =
-      !this.isCrouching && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'));
+      !this.isCrouching && wantSprint && movingInput && !this.sprintExhausted && this.stamina > 0;
+    if (isSprinting) {
+      this.stamina = Math.max(0, this.stamina - 14 * dt);
+    } else {
+      const regen = movingInput ? 18 : 26;
+      this.stamina = Math.min(100, this.stamina + regen * dt);
+    }
+
     const targetSpeed = this.isCrouching
       ? this.crouchSpeed
       : isSprinting
@@ -481,7 +532,12 @@ export class PlayerController {
     const now = performance.now();
     const hasBufferedJump = now - this.jumpBufferTime < 130;
     const canJump = this.isGrounded || now - this.lastGroundTime < 140;
-    if ((this.keys.has('Space') || hasBufferedJump) && canJump && this.jumpCooldown <= 0) {
+    if (
+      this.inputEnabled &&
+      (this.keys.has(this.bindings.jump) || hasBufferedJump) &&
+      canJump &&
+      this.jumpCooldown <= 0
+    ) {
       if (this.isCrouching) this.isCrouching = false;
       this.body.velocity.y = this.jumpVelocity;
       this.isGrounded = false;
@@ -715,7 +771,56 @@ export class PlayerController {
     this.yaw -= dx * scale;
     const minPitch = this.cameraMode === 'first' ? -1.1 : -0.18;
     const maxPitch = this.cameraMode === 'first' ? 1.1 : 1.22;
-    this.pitch = THREE.MathUtils.clamp(this.pitch + dy * scale * 0.85, minPitch, maxPitch);
+    const ySign = this.invertMouseY ? -1 : 1;
+    this.pitch = THREE.MathUtils.clamp(this.pitch + dy * ySign * scale * 0.85, minPitch, maxPitch);
+  }
+
+  public setInputEnabled(enabled: boolean): void {
+    this.inputEnabled = enabled;
+    if (!enabled) {
+      this.keys.clear();
+      this.isDragging = false;
+      if (document.pointerLockElement === this.domElement) {
+        try {
+          document.exitPointerLock();
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  public isInputEnabled(): boolean {
+    return this.inputEnabled;
+  }
+
+  public setInvertMouseY(invert: boolean): void {
+    this.invertMouseY = invert;
+  }
+
+  public setControllerEnabled(enabled: boolean): void {
+    this.controllerEnabled = enabled;
+  }
+
+  public setKeyBindings(bindings: KeyBindings): void {
+    this.bindings = { ...bindings };
+  }
+
+  public getHealth(): number {
+    return Math.round(this.health);
+  }
+
+  public getStamina(): number {
+    return Math.round(this.stamina);
+  }
+
+  public setVitals(health: number, stamina: number): void {
+    this.health = THREE.MathUtils.clamp(health, 1, 100);
+    this.stamina = THREE.MathUtils.clamp(stamina, 0, 100);
+  }
+
+  public applyDamage(amount: number): void {
+    this.health = THREE.MathUtils.clamp(this.health - Math.max(0, amount), 5, 100);
   }
 
   public snapBehind(yawRad: number): void {
@@ -832,7 +937,9 @@ export class PlayerController {
       ) {
         return;
       }
+      if (!this.inputEnabled) return;
       if (
+        e.code === this.bindings.jump ||
         e.code === 'Space' ||
         e.code === 'ArrowUp' ||
         e.code === 'ArrowDown' ||
@@ -842,10 +949,10 @@ export class PlayerController {
         e.preventDefault();
       }
       this.keys.add(e.code);
-      if (e.code === 'Space') {
+      if (e.code === this.bindings.jump) {
         this.jumpBufferTime = performance.now();
       }
-      if (e.code === 'ControlLeft' || e.code === 'KeyX') {
+      if (e.code === this.bindings.crouch || e.code === 'ControlLeft') {
         if (this.active && !e.repeat) this.isCrouching = !this.isCrouching;
       }
       if (e.code === 'KeyC') {
@@ -863,6 +970,7 @@ export class PlayerController {
     });
 
     this.domElement.addEventListener('click', () => {
+      if (!this.inputEnabled) return;
       if (document.pointerLockElement !== this.domElement) {
         try {
           this.domElement.requestPointerLock();
@@ -873,12 +981,14 @@ export class PlayerController {
     });
 
     this.domElement.addEventListener('mousedown', (e) => {
+      if (!this.inputEnabled) return;
       if (e.button === 0 || e.button === 2) this.isDragging = true;
     });
     window.addEventListener('mouseup', () => {
       this.isDragging = false;
     });
     window.addEventListener('mousemove', (e) => {
+      if (!this.inputEnabled) return;
       if (document.pointerLockElement === this.domElement || this.isDragging) {
         this.orbitBy(e.movementX, e.movementY);
       }
@@ -886,7 +996,7 @@ export class PlayerController {
     window.addEventListener(
       'wheel',
       (e) => {
-        if (this.cameraMode === 'third' && this.active) {
+        if (this.inputEnabled && this.cameraMode === 'third' && this.active) {
           this.camDistance = Math.max(3.0, Math.min(15.0, this.camDistance + e.deltaY * 0.006));
         }
       },

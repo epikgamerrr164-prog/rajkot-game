@@ -131,10 +131,16 @@ export class MinimapAndNav {
     const w = this.canvas.width;
     const h = this.canvas.height;
     const ctx = this.ctx;
-    const scale = 0.28; // pixels per meter (~375m radius visible)
+    const radius = Math.min(w, h) * 0.5 - 2;
+    const scale = 0.28; // pixels per meter (~340m radius visible)
 
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = '#0f172a';
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(w * 0.5, h * 0.5, radius, 0, Math.PI * 2);
+    ctx.clip();
+
+    ctx.fillStyle = '#101518';
     ctx.fillRect(0, 0, w, h);
 
     ctx.save();
@@ -142,13 +148,13 @@ export class MinimapAndNav {
     // Rotate map so player's facing direction is up
     ctx.rotate(headingRad);
 
-    // World-space radius needed to cover the rotated square viewport plus padding
-    const viewRange = Math.hypot(w, h) * 0.5 / scale + 60;
+    // World-space radius needed to cover the circular viewport plus padding
+    const viewRange = radius / scale + 60;
     const minBX = px - viewRange;
     const maxBX = px + viewRange;
     const minBZ = pz - viewRange;
     const maxBZ = pz + viewRange;
-    const clipR = Math.hypot(w, h) * 0.5 + 24;
+    const clipR = radius + 24;
 
     // 1. Parks & Water (O(1) spatial cell query from full-city overview data)
     for (const area of this.mapLoader.getAreasInBounds(minBX, maxBX, minBZ, maxBZ)) {
@@ -221,10 +227,10 @@ export class MinimapAndNav {
         ctx.lineTo((rx - px) * scale, (rz - pz) * scale);
       }
       ctx.lineTo((this.target.x - px) * scale, (this.target.z - pz) * scale);
-      ctx.strokeStyle = 'rgba(11, 18, 32, 0.85)';
+      ctx.strokeStyle = 'rgba(16, 21, 24, 0.9)';
       ctx.lineWidth = 5.4;
       ctx.stroke();
-      ctx.strokeStyle = '#38bdf8';
+      ctx.strokeStyle = '#e7af5d';
       ctx.lineWidth = 3;
       ctx.stroke();
     }
@@ -247,38 +253,61 @@ export class MinimapAndNav {
       ctx.fill();
     }
 
-    // 6. Mission / GPS Target Marker (clamped to minimap edge)
+    // 6. Mission / GPS Target Marker (clamped to circular minimap rim)
     const marker = missionPoint || this.target;
     if (marker) {
       const mx = (marker.x - px) * scale;
       const mz = (marker.z - pz) * scale;
-      const clampedDist = Math.min(w * 0.43, Math.hypot(mx, mz));
+      const clampedDist = Math.min(radius - 9, Math.hypot(mx, mz));
       const ang = Math.atan2(mz, mx);
       const drawX = Math.cos(ang) * clampedDist;
       const drawZ = Math.sin(ang) * clampedDist;
 
-      ctx.fillStyle = '#ffd166';
+      ctx.fillStyle = '#f59e0b';
       ctx.beginPath();
       ctx.arc(drawX, drawZ, 5.5, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = '#0f172a';
+      ctx.strokeStyle = '#101518';
       ctx.lineWidth = 1.5;
       ctx.stroke();
     }
 
     ctx.restore();
+    ctx.restore();
+
+    // Subtle circular ring + rotating North badge
+    ctx.save();
+    ctx.strokeStyle = 'rgba(229, 180, 106, 0.55)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(w * 0.5, h * 0.5, radius - 1, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const nx = w * 0.5 + Math.sin(headingRad) * (radius - 9);
+    const ny = h * 0.5 - Math.cos(headingRad) * (radius - 9);
+    ctx.fillStyle = '#101518';
+    ctx.beginPath();
+    ctx.arc(nx, ny, 7.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#e7af5d';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#f59e0b';
+    ctx.font = 'bold 8px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('N', nx, ny + 0.5);
 
     // 7. Player directional arrow at center
-    ctx.save();
     ctx.translate(w * 0.5, h * 0.5);
-    ctx.fillStyle = '#38bdf8';
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.5;
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#101518';
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.moveTo(0, -8);
-    ctx.lineTo(6, 6);
+    ctx.lineTo(5.5, 6);
     ctx.lineTo(0, 3);
-    ctx.lineTo(-6, 6);
+    ctx.lineTo(-5.5, 6);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();

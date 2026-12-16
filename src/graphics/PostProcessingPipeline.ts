@@ -83,6 +83,7 @@ export class PostProcessingPipeline {
     depthOfField: false,
   };
   private renderScale = 1.0;
+  private manualRenderScale: number | null = null;
   private perfTimer = 0;
   private perfFrames = 0;
 
@@ -98,6 +99,14 @@ export class PostProcessingPipeline {
 
   public getRenderScale(): number {
     return this.renderScale;
+  }
+
+  public setManualRenderScale(scale: number | null): void {
+    this.manualRenderScale = scale !== null ? THREE.MathUtils.clamp(scale, 0.5, 1.5) : null;
+    if (this.manualRenderScale !== null) {
+      this.renderScale = this.manualRenderScale;
+      this.setSize(window.innerWidth, window.innerHeight);
+    }
   }
 
   public configure(preset: QualityPreset, extras?: GraphicsExtraOptions): void {
@@ -213,7 +222,7 @@ export class PostProcessingPipeline {
       this.gradePass.uniforms.uContrast.value = 1.03 - nightFactor * 0.02;
     }
 
-    if (this.currentExtras.adaptiveRes && this.currentPreset) {
+    if (this.currentExtras.adaptiveRes && this.currentPreset && this.manualRenderScale === null) {
       this.perfTimer += dt;
       this.perfFrames++;
       if (this.perfTimer >= 1.5) {
@@ -231,7 +240,10 @@ export class PostProcessingPipeline {
           this.setSize(window.innerWidth, window.innerHeight);
         }
       }
-    } else if (this.renderScale !== 1.0) {
+    } else if (this.manualRenderScale !== null && Math.abs(this.renderScale - this.manualRenderScale) > 0.005) {
+      this.renderScale = this.manualRenderScale;
+      this.setSize(window.innerWidth, window.innerHeight);
+    } else if (this.manualRenderScale === null && this.renderScale !== 1.0) {
       this.renderScale = 1.0;
       this.setSize(window.innerWidth, window.innerHeight);
     }
