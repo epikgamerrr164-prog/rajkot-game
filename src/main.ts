@@ -39,6 +39,7 @@ import {
   type PersistedGameSettings,
 } from './state/GameSettings';
 import { PostProcessingPipeline } from './graphics/PostProcessingPipeline';
+import { DevMapTools } from './dev/DevMapTools';
 
 async function initGame(): Promise<void> {
   const app = document.getElementById('app')!;
@@ -115,6 +116,7 @@ async function initGame(): Promise<void> {
   let player!: PlayerController;
   let vehicles!: VehicleManager;
   let hud!: HUD;
+  let devMapTools!: DevMapTools;
   let rupeeCount = 1250;
   let pendingVehicleTune = false;
   let streamerReady = false;
@@ -145,7 +147,7 @@ async function initGame(): Promise<void> {
   }
 
   function syncInputLock(): void {
-    const unlocked = uiMode === 'playing' && hud.getActiveSection() === 'none';
+    const unlocked = uiMode === 'playing' && hud.getActiveSection() === 'none' && !devMapTools?.isOpen();
     player?.setInputEnabled(unlocked);
     vehicles?.setInputEnabled(unlocked);
     mobileControls?.setState(unlocked && !contextLost, Boolean(vehicles?.getActiveVehicle()));
@@ -751,6 +753,24 @@ async function initGame(): Promise<void> {
   };
 
   nav = new MinimapAndNav(hud.getMinimapCanvas(), mapLoader, scene);
+  devMapTools = new DevMapTools({
+    mapLoader,
+    cityBuilder,
+    streamer,
+    getPlayerPose: () => {
+      const p = getFocusPos();
+      return { x: p.x, y: p.y, z: p.z, yaw: 0 };
+    },
+    teleportPlayer: (x, z, yaw = 0) => {
+      player.restorePose(x, 1.4, z, yaw);
+      cityBuilder.syncPhysicsProximity(x, z, true);
+    },
+    onVisibilityChange: () => syncInputLock(),
+    onReloadComplete: (rebuilt) => {
+      traffic.refreshRoadNodes();
+      hud.showToast(`Manual corrections reloaded (${rebuilt} active chunks rebuilt)`);
+    },
+  });
   interactiveMap = new InteractiveMap(
     hud.getMapCanvas(),
     hud.getMapHoverEl(),
@@ -812,7 +832,19 @@ async function initGame(): Promise<void> {
 
     if (e.code === 'Escape' && !e.repeat) {
       e.preventDefault();
+      if (devMapTools?.isOpen()) {
+        devMapTools.hide();
+        return;
+      }
       hud.handleEscape();
+      return;
+    }
+
+    if (e.code === 'F4' && !e.repeat) {
+      e.preventDefault();
+      if (uiMode === 'playing' || uiMode === 'paused') {
+        devMapTools?.toggle();
+      }
       return;
     }
 
@@ -822,7 +854,7 @@ async function initGame(): Promise<void> {
       return;
     }
 
-    if (uiMode !== 'playing' || hud.getActiveSection() !== 'none') {
+    if (devMapTools?.isOpen() || uiMode !== 'playing' || hud.getActiveSection() !== 'none') {
       if (e.code === kb.map && hud.getActiveSection() === 'map' && !e.repeat) {
         e.preventDefault();
         // ESC-equivalent close: returns to pause menu when opened from pause, otherwise to gameplay/menu.
@@ -1010,6 +1042,10 @@ async function initGame(): Promise<void> {
       sourceTagged:c.buildings.filter(b=>b.sourceId).length,
       holes:c.buildings.reduce((n,b)=>n+(b.holes?.length??0),0)
     })),
+    getChunkBuildSummary: () => cityBuilder.getChunkBuildSummary(),
+    openDevGisTools: (tab?: 'compare' | 'editor') => devMapTools?.show(tab ?? 'compare'),
+    closeDevGisTools: () => devMapTools?.hide(),
+    reloadManualCorrections: () => devMapTools?.reloadFromDisk(false),
     getSceneRoots: () => {
       return scene.children.map((child) => {
         let visibleMeshes = 0;

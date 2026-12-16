@@ -108,22 +108,56 @@ def accept(poly, props, source_id, part, enrichment=None):
     floors = num(tags.get("building:levels")) or num(props.get("num_floors"))
     height_basis = "source-reported" if h and h>0 else "estimated-from-floors" if floors and floors>0 else "estimated-default"
     kind = tags.get("building") or props.get("class") or props.get("subtype") or "yes"
-    if not h or h<=0:
-        h = floors*3.3 if floors and floors>0 else (8 if kind in ["industrial","warehouse"] else 6.6)
-    minimum = num(tags.get("min_height")) or num(props.get("min_height")) or 0
     uid = f"{source_id}:{part}"
     landmark_ids = {1009993623,1192158114,1082451768,475590831,1840408778,891069910}
     building_id = enrichment["id"] if enrichment and enrichment["id"] in landmark_ids else stable_id(uid)
+    if not h or h<=0:
+        if floors and floors>0:
+            h = floors*3.3
+        else:
+            area = poly.area
+            hv = abs(building_id) % 100
+            height_basis = "estimated-from-footprint-and-class"
+            if kind in ("shed", "garage", "garages", "roof", "hut", "kiosk") or area < 20:
+                h = 3.1 + (hv % 8) * 0.1
+                floors = 1
+            elif kind in ("industrial", "warehouse", "manufacture"):
+                h = 7.6 + (hv % 12) * 0.2
+                floors = 2
+            elif kind in ("apartments", "commercial", "retail", "hotel", "office", "hospital", "mall") or area > 240:
+                floors = 3 + (hv % 3) + (1 if area > 520 else 0)
+                h = floors * 3.35 + (hv % 5) * 0.18
+            elif kind in ("school", "college", "university", "public", "civic", "temple", "place_of_worship"):
+                floors = 2 + (hv % 2)
+                h = floors * 3.6 + 0.8
+            elif area >= 95:
+                floors = 2 + (1 if (hv % 3 == 0) else 0)
+                h = floors * 3.25 + (hv % 4) * 0.2
+            else:
+                floors = 1 + (1 if (area > 45 and hv % 2 == 0) else 0)
+                h = 3.6 + (floors - 1) * 3.0 + (hv % 5) * 0.22
+    minimum = num(tags.get("min_height")) or num(props.get("min_height")) or 0
+    raw_roof = tags.get("roof:shape") or props.get("roof_shape")
+    if raw_roof:
+        roof_shape = raw_roof
+        roof_basis = "source-reported"
+    else:
+        roof_basis = "estimated-from-class"
+        if kind in ("temple", "place_of_worship"):
+            roof_shape = "pyramidal"
+        elif (kind in ("house", "residential", "detached", "school", "college", "yes") and poly.area < 160 and abs(building_id) % 5 == 0):
+            roof_shape = "hipped" if poly.area > 70 else "gabled"
+        else:
+            roof_shape = "flat"
+    roof_h = num(tags.get("roof:height")) or num(props.get("roof_height")) or (1.15 if roof_shape in ("gabled", "hipped", "pyramidal") else 0)
     b = {"id":building_id,"sourceId":source_id,"sourcePart":part,"name":tags.get("name") or (props.get("names") or {}).get("primary",""),
          "kind":kind,"amenity":tags.get("amenity",""),"height":round(max(h,minimum+0.1),2),
          "minHeight":minimum,"ring":ring(poly.exterior.coords),
          "holes":[ring(i.coords) for i in poly.interiors],
          "provenance":{"geometry":source_id,"release":release if source_id.startswith("overture:") else "osm-current",
-                       "height":height_basis,"classification":"source-reported" if kind!="yes" else "unknown",
+                       "height":height_basis,"classification":"source-reported" if kind!="yes" else "estimated-default",
                        "sources":props.get("sources",[]),"osmMatch":(enrichment or {}).get("sourceId")},
-         "roof":{"shape":tags.get("roof:shape") or props.get("roof_shape") or "flat",
-                 "basis":"source-reported" if tags.get("roof:shape") or props.get("roof_shape") else "estimated-default",
-                 "height":num(tags.get("roof:height")) or num(props.get("roof_height")) or 0},
+         "roof":{"shape":roof_shape,"basis":roof_basis,"height":round(roof_h, 2)},
          "floors":floors}
     if tags.get("building:part"):
         b["buildingPart"] = True
@@ -173,10 +207,15 @@ report = {"release":release,"sourceRecords":sum(1 for _ in source.open()),"osmAv
           "counts":dict(counts),"osmErrors":osm_errors,"chunks":[],
           "note":"Source-reported is not field-verified. Classification and height defaults are explicitly estimates."}
 overview = json.loads((GRID / "city-map-overview.json").read_text())
+baseline_path = ROOT / "docs/geography/baseline.json"
+baseline_counts = {}
+if baseline_path.exists():
+    b_doc = json.loads(baseline_path.read_text(encoding="utf-8"))
+    baseline_counts = {c["chunk"]: c["imported"] for c in b_doc.get("chunks", [])}
 rects = []
 for key,bs in buckets.items():
     ch = json.loads((GRID / "chunks" / (key+".json")).read_text())
-    report["chunks"].append({"chunk":key,"before":len(ch["buildings"]),"after":len(bs),
+    report["chunks"].append({"chunk":key,"before":baseline_counts.get(key, len(ch["buildings"])),"after":len(bs),
                             "sourceOutcomes":dict(collections.Counter(x["status"] for x in ledger[key]))})
     ch["buildings"] = bs
     ch["meta"]["counts"]["buildings"] = len(bs)

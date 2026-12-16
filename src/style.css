@@ -497,6 +497,142 @@ canvas {
   min-width: 440px;
 }
 
+/* ==================== F4 DEV GIS ACCURACY & EDITOR STUDIO ==================== */
+.dev-gis-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(7, 11, 15, 0.9);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 18px;
+}
+.dev-gis-shell {
+  width: min(1440px, 96vw);
+  height: min(880px, 94vh);
+  background: #0d141a;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: #e2e8f0;
+  font-size: 12px;
+}
+.dev-gis-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+  background: #101922;
+}
+.dev-gis-badge {
+  margin-left: 8px;
+  padding: 2px 7px;
+  font-size: 10px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.18);
+  color: #fcd34d;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+}
+.dev-gis-body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr 410px;
+  min-height: 0;
+}
+.dev-gis-canvas-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: #090e13;
+  min-height: 0;
+}
+#dev-gis-canvas {
+  width: 100%;
+  flex: 1;
+  cursor: crosshair;
+  min-height: 0;
+}
+.dev-gis-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 6px 12px;
+  font-size: 11px;
+  background: #0b1116;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+}
+.dev-gis-legend i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+.dev-gis-sidebar {
+  border-left: 1px solid rgba(148, 163, 184, 0.2);
+  padding: 12px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dev-gis-section-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #f59e0b;
+  margin-top: 6px;
+}
+.dev-layer-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 8px;
+  font-size: 11px;
+}
+.dev-layer-check {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+.dev-summary-box {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 6px;
+  padding: 8px;
+  line-height: 1.45;
+  font-size: 11px;
+}
+.dev-table-wrap {
+  max-height: 310px;
+  overflow-y: auto;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 6px;
+}
+.dev-chunk-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+  font-family: var(--font-mono);
+}
+.dev-chunk-table th, .dev-chunk-table td {
+  padding: 4px 6px;
+  text-align: left;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+}
+.dev-chunk-table tbody tr {
+  cursor: pointer;
+}
+.dev-chunk-table tbody tr:hover {
+  background: rgba(245, 158, 11, 0.14);
+}
+
 /* ==================== PAUSE & MODAL PANELS ==================== */
 .pause-overlay {
   position: fixed;

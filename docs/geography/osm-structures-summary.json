@@ -1,0 +1,25 @@
+{
+  "underpasses": 12,
+  "underpassApproachSegments": 45,
+  "coveredPassages": 5,
+  "layer1BridgesAndFlyovers": 167,
+  "layer2StackedFlyovers": 2,
+  "underpassIds": [
+    374050014,
+    378258428,
+    547762072,
+    547762073,
+    547762075,
+    897521256,
+    897526980,
+    948632796,
+    1281392632,
+    1281392634,
+    1328708694,
+    1328708696
+  ],
+  "layer2Ids": [
+    1314301336,
+    1314301337
+  ]
+}

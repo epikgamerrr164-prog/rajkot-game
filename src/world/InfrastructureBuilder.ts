@@ -505,7 +505,8 @@ export class InfrastructureBuilder {
 
     for (const r of roads) {
       if (r.bridge || r.roundabout || r.layer < 0 || r.points.length < 2) continue;
-      if (r.highway !== 'trunk' && r.highway !== 'primary') continue;
+      if (r.dividedMedian === false) continue;
+      if (r.dividedMedian !== true && r.highway !== 'trunk' && r.highway !== 'primary') continue;
 
       if (r.oneway) {
         for (let i = 0; i < r.points.length - 1; i++) {
@@ -714,7 +715,7 @@ export class InfrastructureBuilder {
     }
   }
 
-  // ==================== 2. UNDERPASS RETAINING WALLS (OSM layer < 0) ====================
+  // ==================== 2. UNDERPASS PORTALS, TRENCH GUARDRAILS & RETAINING DETAILS ====================
   private buildUnderpassInfra(
     roads: RoadData[],
     clearance: RoadClearance,
@@ -722,28 +723,37 @@ export class InfrastructureBuilder {
     detailGroup: THREE.Group,
     bodies: CANNON.Body[]
   ): void {
-    const walls: { x: number; z: number; len: number; yaw: number }[] = [];
-    const beams: { x: number; z: number; w: number; yaw: number }[] = [];
+    const walls: { x: number; z: number; len: number; yaw: number; yCenter: number; h: number }[] = [];
+    const beams: { x: number; z: number; w: number; yaw: number; yPos: number }[] = [];
 
     for (const r of roads) {
-      if (r.layer >= 0 || r.points.length < 2) continue;
-      // Only real named / wide underpasses (e.g. Kalawad Road Underpass, 11 m primary);
-      // tiny unnamed layer=-1 service or residential links stay open without invented walls.
-      if (r.width < 9 && !(r.name && /underpass/i.test(r.name))) continue;
+      const hasProfiledCut = Boolean(r.elevations?.some((y) => y < -0.5));
+      if (r.layer >= 0 && r.tunnel !== 'yes' && r.covered !== 'yes') continue;
+      if (r.points.length < 2) continue;
+      if (!hasProfiledCut && r.width < 9 && !(r.name && /underpass/i.test(r.name))) continue;
       const halfW = r.width * 0.5;
-      const wallOff = halfW + 0.55;
+      const wallOff = halfW + 0.58;
       for (let i = 0; i < r.points.length - 1; i++) {
         const [x1, z1] = r.points[i];
         const [x2, z2] = r.points[i + 1];
+        const y1 = r.elevations?.[i] ?? 0;
+        const y2 = r.elevations?.[i + 1] ?? 0;
         const segLen = Math.hypot(x2 - x1, z2 - z1);
-        if (segLen < 6) continue;
+        if (segLen < 2.5) continue;
         const dx = (x2 - x1) / segLen;
         const dz = (z2 - z1) / segLen;
         const yaw = Math.atan2(dx, dz);
         const nx = -dz;
         const nz = dx;
-        // Retaining walls are laid in 2 m samples and skipped wherever a surface road crosses
-        // the wall line (e.g. residential lane 372791317 crossing the Kalawad Road underpass at grade).
+
+        // Place ground-level trench parapet rails ONLY for unprofiled legacy underpasses (profiled cuts already get full retaining walls in CityBuilder)
+        if (hasProfiledCut) {
+          if (y1 > -2.6 && y2 <= -2.6) {
+            beams.push({ x: (x1 + x2) * 0.5, z: (z1 + z2) * 0.5, w: r.width + 1.4, yaw, yPos: -0.35 });
+          }
+          continue;
+        }
+
         const step = 2;
         const samples = Math.ceil(segLen / step);
         const sideBlocked: boolean[][] = [[], []];
@@ -753,9 +763,11 @@ export class InfrastructureBuilder {
             const t = (s + 0.5) / samples;
             const wx = x1 + (x2 - x1) * t + nx * wallOff * side;
             const wz = z1 + (z2 - z1) * t + nz * wallOff * side;
-            sideBlocked[sideIdx].push(clearance.overlapsRoad(wx, wz, 0.4));
+            sideBlocked[sideIdx].push(clearance.overlapsRoad(wx, wz, 0.5));
           }
         }
+        const parapetH = hasProfiledCut ? 1.05 : 2.7;
+        const parapetY = hasProfiledCut ? 0.525 : 1.35;
         for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
           const side = sideIdx === 0 ? -1 : 1;
           const blocked = sideBlocked[sideIdx];
@@ -768,57 +780,52 @@ export class InfrastructureBuilder {
               const t0 = runStart / samples;
               const t1 = runEnd / samples;
               const runLen = (t1 - t0) * segLen;
-              if (runLen >= 2.4) {
+              if (runLen >= 2.2) {
                 const tm = (t0 + t1) * 0.5;
                 const wx = x1 + (x2 - x1) * tm + nx * wallOff * side;
                 const wz = z1 + (z2 - z1) * tm + nz * wallOff * side;
-                walls.push({ x: wx, z: wz, len: runLen - 0.08, yaw });
-                bodies.push(this.physics.addStaticBox(wx, 1.35, wz, 0.3, 1.35, (runLen - 0.08) * 0.48, yaw));
-                // Portal/section transition beam across the carriageway at walled-run boundaries
-                for (const tb of [t0, t1]) {
-                  const bx = x1 + (x2 - x1) * tb;
-                  const bz = z1 + (z2 - z1) * tb;
-                  beams.push({ x: bx, z: bz, w: r.width + 1.4, yaw });
-                }
+                walls.push({ x: wx, z: wz, len: runLen - 0.08, yaw, yCenter: parapetY, h: parapetH });
+                bodies.push(this.physics.addStaticBox(wx, parapetY, wz, 0.25, parapetH * 0.5, (runLen - 0.08) * 0.48, yaw));
               }
               runStart = -1;
             }
           }
         }
-        // Keep a single entry portal beam at the very start of each underpass road even without walls
-        if (i === 0) {
-          beams.push({ x: (x1 + x2) * 0.5, z: (z1 + z2) * 0.5, w: r.width + 1.4, yaw });
+
+        // Low-clearance warning gantry ONLY at the true mouth where an underpass descends into the covered tunnel (-2.2..-3.5m)
+        if (hasProfiledCut && y1 > -2.6 && y2 <= -2.6) {
+          beams.push({ x: (x1 + x2) * 0.5, z: (z1 + z2) * 0.5, w: r.width + 1.4, yaw, yPos: -0.35 });
+        } else if (!hasProfiledCut && i === 0) {
+          beams.push({ x: (x1 + x2) * 0.5, z: (z1 + z2) * 0.5, w: r.width + 1.4, yaw, yPos: 4.85 });
         }
       }
     }
-    // Deduplicate coincident beams (left/right runs ending at the same chainage)
     const deduped: typeof beams = [];
     for (const b of beams) {
-      if (!deduped.some((d) => Math.hypot(d.x - b.x, d.z - b.z) < 0.6)) deduped.push(b);
+      if (!deduped.some((d) => Math.hypot(d.x - b.x, d.z - b.z) < 0.8)) deduped.push(b);
     }
-    beams.length = 0;
-    beams.push(...deduped);
 
     const dummy = new THREE.Object3D();
     if (walls.length > 0) {
-      const wGeo = new THREE.BoxGeometry(0.48, 2.7, 1);
+      const wGeo = new THREE.BoxGeometry(0.32, 1, 1);
       const inst = new THREE.InstancedMesh(wGeo, this.concreteJerseyMat, walls.length);
       inst.castShadow = true;
+      inst.receiveShadow = true;
       walls.forEach((w, idx) => {
-        dummy.position.set(w.x, 1.35, w.z);
+        dummy.position.set(w.x, w.yCenter, w.z);
         dummy.rotation.set(0, w.yaw, 0);
-        dummy.scale.set(1, 1, w.len);
+        dummy.scale.set(1, w.h, w.len);
         dummy.updateMatrix();
         inst.setMatrixAt(idx, dummy.matrix);
       });
       buildingsGroup.add(inst);
     }
 
-    if (beams.length > 0) {
-      const bGeo = new THREE.BoxGeometry(1, 0.55, 0.6);
-      const bInst = new THREE.InstancedMesh(bGeo, this.hazardYellowMat, beams.length);
-      beams.forEach((b, idx) => {
-        dummy.position.set(b.x, 5.1, b.z);
+    if (deduped.length > 0) {
+      const bGeo = new THREE.BoxGeometry(1, 0.52, 0.6);
+      const bInst = new THREE.InstancedMesh(bGeo, this.hazardYellowMat, deduped.length);
+      deduped.forEach((b, idx) => {
+        dummy.position.set(b.x, b.yPos, b.z);
         dummy.rotation.set(0, b.yaw, 0);
         dummy.scale.set(b.w, 1, 1);
         dummy.updateMatrix();

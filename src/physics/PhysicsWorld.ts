@@ -71,19 +71,57 @@ export class PhysicsWorld {
 
   public replaceGround(boxes: number[][], triangles: number[][][]): void {
     this.world.removeBody(this.groundBody);
-    for (const [x,z,hx,hz] of boxes) this.addStaticBox(x,-0.5,z,hx,0.5,hz,0,0,COLLISION_GROUPS.GROUND);
+    const groundBoxBody = new CANNON.Body({
+      mass: 0,
+      material: this.groundMaterial,
+      collisionFilterGroup: COLLISION_GROUPS.GROUND,
+    });
+    for (const [x, z, hx, hz] of boxes) {
+      groundBoxBody.addShape(new CANNON.Box(new CANNON.Vec3(hx, 0.5, hz)), new CANNON.Vec3(x, -0.5, z));
+    }
+    if (boxes.length > 0) this.world.addBody(groundBoxBody);
+
+    // Group terrain cut triangles into spatial 1000m compound bodies (~9 bodies instead of 2,100+ single bodies)
+    const cellBodies = new Map<string, CANNON.Body>();
     for (const tri of triangles) {
-      const cx = tri.reduce((s,p)=>s+p[0],0)/3, cz = tri.reduce((s,p)=>s+p[1],0)/3;
-      const vertices = [-1,0].flatMap(y => tri.map(p => new CANNON.Vec3(p[0]-cx,y+0.5,p[1]-cz)));
-      const faces = [[0,1,2],[3,5,4],[0,3,4,1],[1,4,5,2],[2,5,3,0]];
-      for (const f of faces) {
-        const a=vertices[f[0]];
-        if (vertices[f[1]].vsub(a).cross(vertices[f[2]].vsub(a)).dot(a)<0) f.reverse();
+      if (tri.length < 3) continue;
+      let [a2, b2, c2] = tri;
+      let cross = (b2[0] - a2[0]) * (c2[1] - a2[1]) - (b2[1] - a2[1]) * (c2[0] - a2[0]);
+      if (Math.abs(cross) < 0.25) continue;
+      const e1 = Math.hypot(b2[0] - a2[0], b2[1] - a2[1]);
+      const e2 = Math.hypot(c2[0] - b2[0], c2[1] - b2[1]);
+      const e3 = Math.hypot(a2[0] - c2[0], a2[1] - c2[1]);
+      if (Math.min(e1, e2, e3) < 0.2) continue;
+      if (cross < 0) [b2, c2] = [c2, b2];
+      const cx = (a2[0] + b2[0] + c2[0]) / 3;
+      const cz = (a2[1] + b2[1] + c2[1]) / 3;
+      const cellKey = `${Math.floor(cx / 1000)},${Math.floor(cz / 1000)}`;
+      const cellCx = (Math.floor(cx / 1000) + 0.5) * 1000;
+      const cellCz = (Math.floor(cz / 1000) + 0.5) * 1000;
+      let cellBody = cellBodies.get(cellKey);
+      if (!cellBody) {
+        cellBody = new CANNON.Body({
+          mass: 0,
+          material: this.groundMaterial,
+          collisionFilterGroup: COLLISION_GROUPS.GROUND,
+        });
+        cellBody.position.set(cellCx, -0.5, cellCz);
+        cellBodies.set(cellKey, cellBody);
       }
-      const body = new CANNON.Body({mass:0,material:this.groundMaterial,collisionFilterGroup:COLLISION_GROUPS.GROUND});
-      body.position.set(cx,-0.5,cz);
-      body.addShape(new CANNON.ConvexPolyhedron({vertices,faces}));
-      this.world.addBody(body);
+      const localCenter = new CANNON.Vec3(cx - cellCx, 0, cz - cellCz);
+      const pts = [a2, b2, c2];
+      const vertices = [-0.5, 0.5].flatMap((y) => pts.map((p) => new CANNON.Vec3(p[0] - cx, y, p[1] - cz)));
+      const faces = [
+        [0, 1, 2],
+        [3, 5, 4],
+        [0, 3, 4, 1],
+        [1, 4, 5, 2],
+        [2, 5, 3, 0],
+      ];
+      cellBody.addShape(new CANNON.ConvexPolyhedron({ vertices, faces }), localCenter);
+    }
+    for (const cb of cellBodies.values()) {
+      this.world.addBody(cb);
     }
   }
 

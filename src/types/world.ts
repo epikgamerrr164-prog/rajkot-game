@@ -31,6 +31,7 @@ export interface RoadData {
   covered?: string;
   incline?: string;
   onewayReverse?: boolean;
+  dividedMedian?: boolean;
   sourceTags?: Record<string, string>;
 }
 

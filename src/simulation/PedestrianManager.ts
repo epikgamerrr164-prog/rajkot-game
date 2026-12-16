@@ -952,7 +952,8 @@ export class PedestrianManager {
 
       npc.anchorGroup.visible = distPlayer < 210;
       if (npc.anchorGroup.visible) {
-        npc.anchorGroup.position.set(npc.x, 0, npc.z);
+        const groundY = Math.max(0, npc.fromNode.y + (npc.toNode.y - npc.fromNode.y) * npc.progress);
+        npc.anchorGroup.position.set(npc.x, groundY, npc.z);
         npc.anchorGroup.rotation.y = npc.yaw;
         if (distPlayer < 75) {
           this.setNpcAnim(npc, desiredAnim);
@@ -1061,7 +1062,7 @@ export class PedestrianManager {
     const graph = this.mapLoader.getGraph();
     const safeEdges = current.edges.filter((e) => {
       const n = graph.get(e.to);
-      return n ? !isRestrictedAirsideOrRailZone(n.x, n.z) : false;
+      return n ? Math.abs(n.y) < 0.35 && !isRestrictedAirsideOrRailZone(n.x, n.z) : false;
     });
     const base = safeEdges.length > 0 ? safeEdges : current.edges;
     const candidates = base.filter((e) => e.to !== agent.prevKey);
@@ -1080,7 +1081,7 @@ export class PedestrianManager {
     if (this.nodesList.length === 0) return null;
     for (let i = 0; i < 8; i++) {
       const n = this.nodesList[Math.floor(Math.random() * this.nodesList.length)];
-      if (!isRestrictedAirsideOrRailZone(n.x, n.z)) return n;
+      if (Math.abs(n.y) < 0.35 && !isRestrictedAirsideOrRailZone(n.x, n.z)) return n;
     }
     return this.nodesList[Math.floor(Math.random() * this.nodesList.length)];
   }
@@ -1092,7 +1093,7 @@ export class PedestrianManager {
     let count = 0;
     let chosen: RoadNode | null = null;
     for (const n of candidates) {
-      if (isRestrictedAirsideOrRailZone(n.x, n.z)) continue;
+      if (Math.abs(n.y) >= 0.35 || isRestrictedAirsideOrRailZone(n.x, n.z)) continue;
       const dSq = (n.x - x) * (n.x - x) + (n.z - z) * (n.z - z);
       if (dSq < minSq) continue;
       count++;

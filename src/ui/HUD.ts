@@ -1099,7 +1099,8 @@ export class HUD {
         `Scale ${Math.round(p.renderScale * 100)}% | Preset ${p.preset} | ` +
         `Calls ${p.drawCalls} | Tris ${(p.triangles / 1000).toFixed(1)}k<br>` +
         `Pos (${p.coords.x.toFixed(1)}, ${p.coords.y.toFixed(1)}, ${p.coords.z.toFixed(1)}) | ` +
-        `Sectors ${p.builtChunks}/${p.totalChunks} | Traffic ${p.trafficCount} | NPCs ${p.pedestrianCount}`;
+        `Sectors ${p.builtChunks}/${p.totalChunks} | Traffic ${p.trafficCount} | NPCs ${p.pedestrianCount}<br>` +
+        `<span style="color:#f59e0b;">Dev GIS Comparison & GeoJSON Editor: Press [F4]</span>`;
     }
   }
 

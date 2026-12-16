@@ -9,6 +9,7 @@ import { createCityTextures, type CityTextureSet } from '../graphics/ProceduralT
 import { LandmarkBuilder } from './LandmarkBuilder';
 import { InfrastructureBuilder, type InfraLampPlacement } from './InfrastructureBuilder';
 import { REPLACED_LANDMARK_BUILDING_IDS } from './LandmarkCatalog';
+import type { ManualWallFeature } from './ManualCorrections';
 
 export interface LampPlacement {
   pos: THREE.Vector3;
@@ -330,6 +331,15 @@ export class CityBuilder {
     return Array.from(this.built.keys());
   }
 
+  public getChunkBuildSummary(): { key: string; renderedBuildings: number; lod: ChunkLOD; colliders: number }[] {
+    return Array.from(this.built.values()).map((d) => ({
+      key: d.key,
+      renderedBuildings: d.buildingCount,
+      lod: d.lod,
+      colliders: d.bodies.length,
+    }));
+  }
+
   public getRenderedBuildingCount(): number {
     let sum = 0;
     for (const d of this.built.values()) {
@@ -403,7 +413,7 @@ export class CityBuilder {
     };
   }
 
-  public buildDistrict(chunk: OsmChunk, _attachPhysics = true): BuiltDistrict {
+  public buildDistrict(chunk: OsmChunk, _attachPhysics = true, manualWalls: ManualWallFeature[] = []): BuiltDistrict {
     const existing = this.built.get(chunk.meta.district);
     if (existing) return existing;
 
@@ -444,6 +454,9 @@ export class CityBuilder {
       detailGroup,
       bodies
     );
+    if (manualWalls.length > 0) {
+      this.buildManualWalls(manualWalls, detailGroup, bodies);
+    }
     this.buildStreetLamps(lampPlacements, detailGroup);
     this.buildUtilityPolesAndWires(utilityPlacements, wireSegments, detailGroup);
     this.landmarkBuilder.buildChunkLandmarks(chunk, buildingsGroup, farGroup, bodies);
@@ -846,6 +859,7 @@ export class CityBuilder {
     const railGeos: THREE.BufferGeometry[] = [];
     const steelGuardGeos: THREE.BufferGeometry[] = [];
     const expJointGeos: THREE.BufferGeometry[] = [];
+    const tunnelLightGeos: THREE.BufferGeometry[] = [];
     const pillarPositions: { x: number; z: number; height: number; yaw: number; spanW: number }[] = [];
     const avenueTreePositions: THREE.Vector3[] = [];
     const stallPlacements: { x: number; z: number; yaw: number }[] = [];
@@ -1074,25 +1088,71 @@ export class CityBuilder {
           }
         }
 
-        // Profiled lower roads have independent sloped decks and retaining walls.
-        if (road.elevations && !road.bridge) {
-          const mx=(x1+x2)/2, mz=(z1+z2)/2, my=(y1+y2)/2;
-          const yaw=Math.atan2(dx,dz), pitch=-Math.atan2(dy,horizLen);
-          bodies.push(this.physics.addStaticBox(mx,my-0.2,mz,halfW+0.6,0.2,len3/2+0.06,yaw,pitch,COLLISION_GROUPS.BRIDGE));
-          if (Math.min(y1,y2)<-0.1) {
-            for (const side of [-1,1]) {
-              const height=Math.max(0.3,-my+0.3);
-              const wx=mx+nx*(halfW+0.48)*side, wz=mz+nz*(halfW+0.48)*side;
-              const wall=new THREE.BoxGeometry(0.3,height,horizLen+0.1);
-              wall.rotateY(yaw); wall.translate(wx,my+height/2,wz);
+        const isElevated = road.bridge || road.layer >= 1;
+
+        // Profiled lower roads & underpasses: sloped decks, retaining walls, tunnel ceiling & drainage
+        if (road.elevations && !isElevated) {
+          const mx = (x1 + x2) * 0.5;
+          const mz = (z1 + z2) * 0.5;
+          const my = (y1 + y2) * 0.5;
+          const yaw = Math.atan2(dx, dz);
+          const pitch = -Math.atan2(dy, horizLen);
+          bodies.push(this.physics.addStaticBox(mx, my - 0.2, mz, halfW + 0.6, 0.2, len3 * 0.5 + 0.06, yaw, pitch, COLLISION_GROUPS.BRIDGE));
+          if (Math.min(y1, y2) < -0.1) {
+            for (const side of [-1, 1]) {
+              const height = Math.max(0.35, -my + 0.55);
+              const wx = mx + nx * (halfW + 0.62) * side;
+              const wz = mz + nz * (halfW + 0.62) * side;
+              if (clearance.overlapsRoad(wx, wz, 0.35)) continue;
+              const wall = new THREE.BoxGeometry(0.28, height, horizLen + 0.05);
+              wall.rotateY(yaw);
+              wall.translate(wx, my + height * 0.5, wz);
               railGeos.push(this.ensureStandardAttribs(wall));
-              bodies.push(this.physics.addStaticBox(wx,my+height/2,wz,0.15,height/2,horizLen/2+0.05,yaw,0,COLLISION_GROUPS.BRIDGE));
+              bodies.push(this.physics.addStaticBox(wx, my + height * 0.5, wz, 0.14, height * 0.5, horizLen * 0.5 + 0.03, yaw, 0, COLLISION_GROUPS.BRIDGE));
             }
+            // Sidewalk stormwater trench drain strip on depressed tunnel floor
+            const drain = new THREE.BoxGeometry(0.32, 0.03, horizLen);
+            drain.rotateX(pitch);
+            drain.rotateY(yaw);
+            drain.translate(mx + nx * (halfW - 0.35), my + 0.02, mz + nz * (halfW - 0.35));
+            expJointGeos.push(this.ensureStandardAttribs(drain));
+          }
+          // Overhead box-culvert concrete roof ceiling + ceiling LED lights ONLY where an actual surface crossing road passes above
+          const ux = dx / horizLen;
+          const uz = dz / horizLen;
+          if ((road.tunnel === 'yes' || road.layer < 0) && Math.max(y1, y2) < -2.6 && clearance.overlapsSurfaceCrossingRoad(road, mx, mz, ux, uz, 2.5)) {
+            const ceiling = new THREE.BoxGeometry(halfW * 2 + 1.2, 0.48, horizLen + 0.25);
+            ceiling.rotateY(yaw);
+            ceiling.translate(mx, -0.26, mz);
+            railGeos.push(this.ensureStandardAttribs(ceiling));
+            bodies.push(this.physics.addStaticBox(mx, -0.26, mz, halfW + 0.55, 0.24, horizLen * 0.5 + 0.08, yaw, 0, COLLISION_GROUPS.BRIDGE));
+
+            if (horizLen > 2.5) {
+              const lightStrip = new THREE.BoxGeometry(0.24, 0.08, Math.min(3.6, horizLen * 0.6));
+              lightStrip.rotateY(yaw);
+              lightStrip.translate(mx, -0.54, mz);
+              tunnelLightGeos.push(this.ensureStandardAttribs(lightStrip));
+            }
+          }
+        } else if ((road.covered === 'yes' || road.tunnel === 'building_passage') && road.layer >= 0 && Math.min(y1, y2) > -0.5) {
+          // Ground-level covered passageways / building passages: overhead concrete soffit deck at 4.6m
+          const mx = (x1 + x2) * 0.5;
+          const mz = (z1 + z2) * 0.5;
+          const yaw = Math.atan2(dx, dz);
+          const slab = new THREE.BoxGeometry(halfW * 2 + 1.4, 0.45, horizLen + 0.1);
+          slab.rotateY(yaw);
+          slab.translate(mx, 4.65, mz);
+          railGeos.push(this.ensureStandardAttribs(slab));
+          for (const side of [-1, 1]) {
+            const col = new THREE.BoxGeometry(0.45, 4.5, 0.45);
+            col.rotateY(yaw);
+            col.translate(mx + nx * (halfW + 0.45) * side, 2.25, mz + nz * (halfW + 0.45) * side);
+            railGeos.push(this.ensureStandardAttribs(col));
           }
         }
 
-        // Bridge physics deck, side guardrails & concrete piers
-        if (road.bridge && (y1 > 0.3 || y2 > 0.3)) {
+        // Bridge & multi-level flyover physics deck (layer=1 / layer=2), side NJ crash barriers, guardrails & piers
+        if (isElevated && (y1 > 0.25 || y2 > 0.25)) {
           const midX = (x1 + x2) * 0.5;
           const midY = (y1 + y2) * 0.5;
           const midZ = (z1 + z2) * 0.5;
@@ -1183,9 +1243,37 @@ export class CityBuilder {
             expJointGeos.push(this.ensureStandardAttribs(ej));
           }
 
+          if (midY > 1.2) {
+            const soffit = new THREE.BoxGeometry(halfW * 1.85, 0.42, segLen3 + 0.15);
+            soffit.rotateX(pitch);
+            soffit.rotateY(yaw);
+            soffit.translate(midX, midY - 0.24, midZ);
+            railGeos.push(this.ensureStandardAttribs(soffit));
+          }
+
           if (midY > 2.2 && i % 2 === 0) {
             pillarPositions.push({ x: midX, z: midZ, height: midY - 0.3, yaw, spanW: Math.max(4.4, halfW * 1.6) });
           }
+        } else if (isElevated && (y1 > 0.06 || y2 > 0.06)) {
+          const midX = (x1 + x2) * 0.5;
+          const midY = (y1 + y2) * 0.5;
+          const midZ = (z1 + z2) * 0.5;
+          const segLen3 = Math.hypot(horizLen, dy);
+          const yaw = Math.atan2(dx, dz);
+          const pitch = -Math.atan2(dy, horizLen);
+          bodies.push(
+            this.physics.addStaticBox(
+              midX,
+              midY - 0.25,
+              midZ,
+              halfW,
+              0.25,
+              segLen3 * 0.5 + 0.2,
+              yaw,
+              pitch,
+              COLLISION_GROUPS.BRIDGE
+            )
+          );
         }
       }
 
@@ -1260,6 +1348,14 @@ export class CityBuilder {
         const mesh = new THREE.Mesh(mergedSteel, steelMat);
         mesh.receiveShadow = true;
         parent.add(mesh);
+      }
+    }
+
+    if (tunnelLightGeos.length > 0) {
+      const mergedLights = mergeGeometries(tunnelLightGeos, false);
+      for (const g of tunnelLightGeos) g.dispose();
+      if (mergedLights) {
+        parent.add(new THREE.Mesh(mergedLights, this.lampBulbMaterial));
       }
     }
 
@@ -1428,6 +1524,7 @@ export class CityBuilder {
   ): number {
     const buckets: THREE.BufferGeometry[][] = Array.from({ length: 10 }, () => []);
     const farBlocks: { cx: number; cy: number; cz: number; sx: number; sy: number; sz: number; rotY: number; colorHex: number }[] = [];
+    const slopedRoofs: { cx: number; y: number; cz: number; sx: number; sy: number; sz: number; rotY: number; hipped: boolean }[] = [];
     const roofCaps: { cx: number; y: number; cz: number; sx: number; sz: number; rotY: number }[] = [];
     const roofProps: { x: number; y: number; z: number }[] = [];
     const mumties: { x: number; y: number; z: number; rotY: number }[] = [];
@@ -1537,27 +1634,41 @@ export class CityBuilder {
           colorHex: farPalette[paletteIdx % farPalette.length],
         });
 
-        // Rooftop parapet trim, staircase mumty & Sintex water tanks (instanced in detailGroup)
-        if (!b.provenance && obb.hx > 2.2 && obb.hz > 2.2) {
-          roofCaps.push({
-            cx: obb.cx,
-            y: b.minHeight + depth + 0.18,
-            cz: obb.cz,
-            sx: obb.hx * 1.9,
-            sz: obb.hz * 1.9,
-            rotY: obb.rotY,
-          });
-
-          if (bid % 2 === 0) {
-            roofProps.push({ x: obb.cx + cosR * 0.9, y: b.minHeight + depth + 0.36, z: obb.cz - sinR * 0.9 });
-          }
-          if (depth >= 8.5 && obb.hx > 3.5 && obb.hz > 3.5 && bid % 2 === 1) {
-            mumties.push({ x: obb.cx - cosR * 0.8, y: b.minHeight + depth + 1.15, z: obb.cz + sinR * 0.8, rotY: obb.rotY });
+        // Rooftop parapet trim, pitched roof forms, staircase mumty & Sintex water tanks (compact rect footprints only so roofs never overhang L-notches)
+        const isCompactRect = !b.holes?.length && area >= 4 * obb.hx * obb.hz * 0.85;
+        const roofShape = b.roof?.shape ?? 'flat';
+        if (!b.buildingPart && isCompactRect && obb.hx > 2.2 && obb.hz > 2.2) {
+          if (roofShape === 'gabled' || roofShape === 'hipped' || roofShape === 'pyramidal') {
+            slopedRoofs.push({
+              cx: obb.cx,
+              y: b.minHeight + depth,
+              cz: obb.cz,
+              sx: obb.hx * 2.02,
+              sy: Math.max(0.9, Math.min(2.2, b.roof?.height || 1.25)),
+              sz: obb.hz * 2.02,
+              rotY: obb.rotY,
+              hipped: roofShape !== 'pyramidal',
+            });
+          } else {
+            roofCaps.push({
+              cx: obb.cx,
+              y: b.minHeight + depth + 0.18,
+              cz: obb.cz,
+              sx: obb.hx * 1.9,
+              sz: obb.hz * 1.9,
+              rotY: obb.rotY,
+            });
+            if (bid % 2 === 0) {
+              roofProps.push({ x: obb.cx + cosR * 0.9, y: b.minHeight + depth + 0.36, z: obb.cz - sinR * 0.9 });
+            }
+            if (depth >= 8.5 && obb.hx > 3.5 && obb.hz > 3.5 && bid % 2 === 1) {
+              mumties.push({ x: obb.cx - cosR * 0.8, y: b.minHeight + depth + 1.15, z: obb.cz + sinR * 0.8, rotY: obb.rotY });
+            }
           }
         }
 
         // 3D projecting balconies on multi-story apartments
-        if (!b.provenance && depth >= 7.5 && obb.hx > 3.2 && bid % 2 === 0 && (paletteIdx === 0 || paletteIdx === 2 || paletteIdx === 5 || paletteIdx === 7)) {
+        if (!b.buildingPart && isCompactRect && depth >= 7.5 && obb.hx > 3.2 && bid % 2 === 0 && (paletteIdx === 0 || paletteIdx === 2 || paletteIdx === 5 || paletteIdx === 7)) {
           const floors = Math.min(3, Math.floor((depth - 3.6) / 3.4));
           for (let fl = 1; fl <= floors; fl++) {
             const by = b.minHeight + fl * 3.45;
@@ -1572,7 +1683,7 @@ export class CityBuilder {
         }
 
         // Ground-floor projecting shop awnings on commercial/retail blocks
-        if (!b.provenance && obb.hx > 2.6 && (paletteIdx === 0 || paletteIdx === 2 || paletteIdx === 4 || paletteIdx === 5 || paletteIdx === 9)) {
+        if (!b.buildingPart && isCompactRect && obb.hx > 2.6 && (paletteIdx === 0 || paletteIdx === 2 || paletteIdx === 4 || paletteIdx === 5 || paletteIdx === 9)) {
           awnings.push({
             x: obb.cx + sinR * (obb.hz + 0.65),
             y: b.minHeight + 3.05,
@@ -1586,7 +1697,7 @@ export class CityBuilder {
         // Compound boundary walls, stone pillars & open iron entrance gates (skipping any wall segment touching a road)
         const isResCompound = (paletteIdx === 3 || paletteIdx === 6 || paletteIdx === 7) && obb.hx < 14 && obb.hz < 14 && bid % 3 !== 2;
         const isCivicCompound = (paletteIdx === 1 || paletteIdx === 4 || paletteIdx === 8) && obb.hx < 26 && obb.hz < 26 && bid % 4 === 0;
-        if (!b.provenance && (isResCompound || isCivicCompound)) {
+        if (!b.buildingPart && isCompactRect && (isResCompound || isCivicCompound)) {
           const margin = isCivicCompound ? 2.4 : 1.7;
           const wallOutZ = obb.hz + margin;
           const wallOutX = obb.hx + margin;
@@ -1642,7 +1753,7 @@ export class CityBuilder {
         }
 
         // Commercial parking bays marked cleanly outside shopfront compounds
-        if (!b.provenance && (paletteIdx === 0 || paletteIdx === 2 || paletteIdx === 5) && obb.hx > 4.5 && obb.hx < 22 && bid % 3 === 1) {
+        if (!b.buildingPart && (paletteIdx === 0 || paletteIdx === 2 || paletteIdx === 5) && obb.hx > 4.5 && obb.hx < 22 && bid % 3 === 1) {
           const pxBase = obb.cx + sinR * (obb.hz + 2.5);
           const pzBase = obb.cz + cosR * (obb.hz + 2.5);
           if (!clearance.overlapsRoad(pxBase, pzBase, 1.5)) {
@@ -1690,6 +1801,24 @@ export class CityBuilder {
       if (farInst.instanceColor) farInst.instanceColor.needsUpdate = true;
       farInst.computeBoundingSphere();
       farParent.add(farInst);
+    }
+
+    if (slopedRoofs.length > 0) {
+      const slopeGeo = new THREE.ConeGeometry(Math.SQRT1_2, 1, 4);
+      slopeGeo.rotateY(Math.PI / 4);
+      slopeGeo.translate(0, 0.5, 0);
+      const pitchedMat = new THREE.MeshStandardMaterial({ color: 0xa14228, roughness: 0.72 });
+      const slopedInst = new THREE.InstancedMesh(slopeGeo, pitchedMat, slopedRoofs.length);
+      slopedInst.castShadow = true;
+      slopedInst.receiveShadow = true;
+      slopedRoofs.forEach((sr, idx) => {
+        dummy.position.set(sr.cx, sr.y, sr.cz);
+        dummy.rotation.set(0, sr.rotY, 0);
+        dummy.scale.set(sr.sx, sr.sy, sr.sz);
+        dummy.updateMatrix();
+        slopedInst.setMatrixAt(idx, dummy.matrix);
+      });
+      detailGroup.add(slopedInst);
     }
 
     if (roofCaps.length > 0) {
@@ -1845,26 +1974,66 @@ export class CityBuilder {
     return renderedCount;
   }
 
+  private buildManualWalls(walls: ManualWallFeature[], detailGroup: THREE.Group, bodies: CANNON.Body[]): void {
+    const geos: THREE.BufferGeometry[] = [];
+    for (const w of walls) {
+      const len = Math.hypot(w.x2 - w.x1, w.z2 - w.z1);
+      if (len < 0.5) continue;
+      const mx = (w.x1 + w.x2) * 0.5;
+      const mz = (w.z1 + w.z2) * 0.5;
+      const yaw = Math.atan2(w.x2 - w.x1, w.z2 - w.z1);
+      const h = Math.max(0.4, w.height || 1.5);
+      const g = new THREE.BoxGeometry(0.32, h, len);
+      g.rotateY(yaw);
+      g.translate(mx, h * 0.5, mz);
+      geos.push(this.ensureStandardAttribs(g));
+      bodies.push(this.physics.addStaticBox(mx, h * 0.5, mz, 0.2, h * 0.5, len * 0.5, yaw, 0, COLLISION_GROUPS.BUILDING));
+    }
+    if (geos.length > 0) {
+      const merged = mergeGeometries(geos, false);
+      geos.forEach((g) => g.dispose());
+      if (merged) {
+        const mat = new THREE.MeshStandardMaterial({ color: 0xb8ad9b, roughness: 0.88 });
+        const mesh = new THREE.Mesh(merged, mat);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        detailGroup.add(mesh);
+      }
+    }
+  }
+
   private addFootprintPrisms(b: BuildingData, bodies: CANNON.Body[]): void {
-    const outer = b.ring.map(([x,z]) => new THREE.Vector2(x,z));
-    const holes = (b.holes ?? []).map(r => r.map(([x,z]) => new THREE.Vector2(x,z)));
+    const outer = b.ring.map(([x, z]) => new THREE.Vector2(x, z));
+    const holes = (b.holes ?? []).map((r) => r.map(([x, z]) => new THREE.Vector2(x, z)));
     const triangles = THREE.ShapeUtils.triangulateShape(outer, holes);
     const points = [...outer, ...holes.flat()];
+    if (points.length === 0) return;
     const origin = points[0];
     const body = new CANNON.Body({ mass: 0, material: this.physics.groundMaterial });
     body.position.set(origin.x, b.minHeight, origin.y);
+    const h = Math.max(0.2, b.height - b.minHeight);
+    let shapeCount = 0;
     for (const triangle of triangles) {
-      const vertices = [0, Math.max(0.1, b.height-b.minHeight)].flatMap(y =>
-        triangle.map(i => new CANNON.Vec3(points[i].x-origin.x, y, points[i].y-origin.y)));
-      const faces = [[0,1,2],[3,5,4],[0,3,4,1],[1,4,5,2],[2,5,3,0]];
-      const center = vertices.reduce((c,v) => c.vadd(v), new CANNON.Vec3()).scale(1/6);
-      for (const face of faces) {
-        const a = vertices[face[0]], normal = vertices[face[1]].vsub(a).cross(vertices[face[2]].vsub(a));
-        if (normal.dot(a.vsub(center)) < 0) face.reverse();
-      }
-      body.addShape(new CANNON.ConvexPolyhedron({ vertices, faces }));
+      let [i0, i1, i2] = triangle;
+      const p0 = points[i0], p1 = points[i1], p2 = points[i2];
+      const cross = (p1.x - p0.x) * (p2.y - p0.y) - (p1.y - p0.y) * (p2.x - p0.x);
+      if (Math.abs(cross) < 0.25) continue;
+      if (Math.min(Math.hypot(p1.x - p0.x, p1.y - p0.y), Math.hypot(p2.x - p1.x, p2.y - p1.y), Math.hypot(p0.x - p2.x, p0.y - p2.y)) < 0.18) continue;
+      if (cross < 0) [i1, i2] = [i2, i1];
+      const triPts = [points[i0], points[i1], points[i2]];
+      const triCx = (triPts[0].x + triPts[1].x + triPts[2].x) / 3;
+      const triCz = (triPts[0].y + triPts[1].y + triPts[2].y) / 3;
+      const vertices = [-h * 0.5, h * 0.5].flatMap((y) =>
+        triPts.map((pt) => new CANNON.Vec3(pt.x - triCx, y, pt.y - triCz))
+      );
+      const faces = [[0, 1, 2], [3, 5, 4], [0, 3, 4, 1], [1, 4, 5, 2], [2, 5, 3, 0]];
+      body.addShape(
+        new CANNON.ConvexPolyhedron({ vertices, faces }),
+        new CANNON.Vec3(triCx - origin.x, h * 0.5, triCz - origin.y)
+      );
+      shapeCount++;
     }
-    bodies.push(body);
+    if (shapeCount > 0) bodies.push(body);
   }
 
   private addBuildingColliders(

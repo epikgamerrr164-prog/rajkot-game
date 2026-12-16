@@ -44,7 +44,11 @@ export class ChunkStreamer {
     let done = 0;
     for (const chunk of starterChunks) {
       onProgress?.(0.2 + (done / total) * 0.55, `Building sector ${done + 1}/${total} (${chunk.meta.district})...`);
-      this.cityBuilder.buildDistrict(chunk, true);
+      this.cityBuilder.buildDistrict(
+        chunk,
+        true,
+        this.mapLoader.corrections.getDoc().walls.filter((w) => w.chunkKey === chunk.meta.district)
+      );
       this.builtKeys.add(chunk.meta.district);
       done++;
       await new Promise<void>((r) => requestAnimationFrame(() => r()));
@@ -89,7 +93,11 @@ export class ChunkStreamer {
     const loaded = await Promise.all(jobs);
     for (const ch of loaded) {
       if (ch && !this.builtKeys.has(ch.meta.district)) {
-        this.cityBuilder.buildDistrict(ch, Math.abs(ch.meta.cx! - pcx) <= 1 && Math.abs(ch.meta.cz! - pcz) <= 1);
+        this.cityBuilder.buildDistrict(
+          ch,
+          Math.abs(ch.meta.cx! - pcx) <= 1 && Math.abs(ch.meta.cz! - pcz) <= 1,
+          this.mapLoader.corrections.getDoc().walls.filter((w) => w.chunkKey === ch.meta.district)
+        );
         this.builtKeys.add(ch.meta.district);
       }
     }
@@ -103,6 +111,24 @@ export class ChunkStreamer {
   public getTotalAvailableChunks(): number {
     const m = this.mapLoader.getManifest();
     return m ? Object.keys(m.chunks).length : 4;
+  }
+
+  public rebuildLoadedChunks(playerX: number, playerZ: number): number {
+    let rebuilt = 0;
+    for (const chunk of this.mapLoader.getLoadedChunks()) {
+      const key = chunk.meta.district;
+      if (!this.builtKeys.has(key)) continue;
+      this.cityBuilder.unloadDistrict(key);
+      this.cityBuilder.buildDistrict(
+        chunk,
+        true,
+        this.mapLoader.corrections.getDoc().walls.filter((w) => w.chunkKey === chunk.meta.district)
+      );
+      rebuilt++;
+    }
+    this.cityBuilder.syncPhysicsProximity(playerX, playerZ, true);
+    this.onNewChunksBuilt?.();
+    return rebuilt;
   }
 
   public update(dt: number, playerX: number, playerZ: number, viewDistance: number): void {
@@ -126,7 +152,11 @@ export class ChunkStreamer {
       const next = this.buildQueue.shift()!;
       this.queuedKeys.delete(next.meta.district);
       if (!this.builtKeys.has(next.meta.district)) {
-        this.cityBuilder.buildDistrict(next, false);
+        this.cityBuilder.buildDistrict(
+          next,
+          false,
+          this.mapLoader.corrections.getDoc().walls.filter((w) => w.chunkKey === next.meta.district)
+        );
         this.builtKeys.add(next.meta.district);
         this.onNewChunksBuilt?.();
       }

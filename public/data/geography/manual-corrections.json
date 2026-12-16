@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "description": "Developer manual geographic corrections kept strictly separate from raw Overture/OSM data.",
+  "updatedAt": null,
+  "buildings": [],
+  "roads": [],
+  "walls": [],
+  "landmarks": []
+}

@@ -7,6 +7,7 @@ import type {
   RoadData,
 } from '../types/world';
 import { ChunkCache } from './ChunkCache';
+import { ManualCorrectionsStore } from './ManualCorrections';
 
 export interface RoadNode {
   key: string;
@@ -22,7 +23,9 @@ const NODE_CELL = 50;
 export class MapLoader {
   private manifest: GridManifest | null = null;
   private readonly cache = new ChunkCache();
+  public readonly corrections = new ManualCorrectionsStore();
   private readonly loaded = new Map<string, OsmChunk>();
+  private readonly rawLoaded = new Map<string, OsmChunk>();
   private readonly inflight = new Map<string, Promise<OsmChunk | null>>();
   private readonly roadGraph = new Map<string, RoadNode>();
   private readonly nodeCells = new Map<string, RoadNode[]>();
@@ -47,6 +50,7 @@ export class MapLoader {
       fetch('/data/rajkot-grid/manifest.json'),
       fetch('/data/rajkot-grid/pois.json'),
       fetch('/data/rajkot-grid/city-map-overview.json').catch(() => null),
+      this.corrections.load(),
     ]);
     if (!mRes.ok) throw new Error(`Failed to load Rajkot grid manifest: HTTP ${mRes.status}`);
     this.manifest = (await mRes.json()) as GridManifest;
@@ -158,13 +162,16 @@ export class MapLoader {
           chunk = (await res.json()) as OsmChunk;
           void this.cache.set(cacheKey, chunk);
         }
-        this.loaded.set(key, chunk);
+        const rawChunk = chunk;
+        this.rawLoaded.set(key, rawChunk);
+        const patched = this.applyCorrectionsToChunk(rawChunk);
+        this.loaded.set(key, patched);
         // Fallback path only: if the full-city overview was unavailable, index
         // streamed chunk roads/areas as they arrive.
         if (!this.overviewLoaded) {
-          this.indexChunk(chunk);
+          this.indexChunk(patched);
         }
-        return chunk;
+        return patched;
       } finally {
         this.inflight.delete(key);
       }
@@ -185,6 +192,32 @@ export class MapLoader {
   /** Drops a parsed chunk from RAM while keeping the persistent cache entry. */
   public unloadChunk(key: string): void {
     this.loaded.delete(key);
+    this.rawLoaded.delete(key);
+  }
+
+  public applyCorrectionsToChunk(raw: OsmChunk): OsmChunk {
+    const patched = this.corrections.applyToChunk(raw);
+    return {
+      ...raw,
+      buildings: patched.buildings,
+      roads: patched.roads,
+      pois: patched.pois,
+    };
+  }
+
+  public async reloadManualCorrections(forceRemote = false): Promise<OsmChunk[]> {
+    await this.corrections.load(forceRemote);
+    const updated: OsmChunk[] = [];
+    for (const [key, raw] of this.rawLoaded) {
+      const next = this.applyCorrectionsToChunk(raw);
+      this.loaded.set(key, next);
+      updated.push(next);
+    }
+    return updated;
+  }
+
+  public getRawChunk(key: string): OsmChunk | undefined {
+    return this.rawLoaded.get(key);
   }
 
   public getPois(): PoiData[] {

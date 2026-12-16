@@ -13,6 +13,7 @@ export interface ClearanceRoad {
   points: Point[];
   width: number;
   bridge?: boolean;
+  layer?: number;
   highway: string;
   oneway?: boolean;
   id?: number;
@@ -106,6 +107,34 @@ export class RoadClearance {
           const pz = s.a[1] + dz * t;
           const d = Math.hypot(x - px, z - pz);
           if (d < s.width * 0.5 + margin) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** Returns true if a DIFFERENT ground/surface crossing road (transverse >=0 layer) covers (x, z). */
+  public overlapsSurfaceCrossingRoad(self: ClearanceRoad, x: number, z: number, ux: number, uz: number, margin = 1.6): boolean {
+    const cx = Math.floor(x / CELL);
+    const cz = Math.floor(z / CELL);
+    for (let ix = cx - 1; ix <= cx + 1; ix++) {
+      for (let iz = cz - 1; iz <= cz + 1; iz++) {
+        const segs = this.cells.get(`${ix},${iz}`);
+        if (!segs) continue;
+        for (const s of segs) {
+          if (s.road === self || (self.id !== undefined && s.road.id === self.id)) continue;
+          if ((s.road.layer ?? 0) < 0 || s.road.bridge) continue;
+          const dx = s.b[0] - s.a[0];
+          const dz = s.b[1] - s.a[1];
+          const l2 = dx * dx + dz * dz;
+          if (l2 < 1e-4) continue;
+          const len = Math.sqrt(l2);
+          // Skip parallel/collinear twin lanes; match only crossing roadways
+          if (Math.abs((dx / len) * ux + (dz / len) * uz) > 0.72) continue;
+          const t = Math.max(0, Math.min(1, ((x - s.a[0]) * dx + (z - s.a[1]) * dz) / l2));
+          const px = s.a[0] + dx * t;
+          const pz = s.a[1] + dz * t;
+          if (Math.hypot(x - px, z - pz) <= s.width * 0.5 + margin) return true;
         }
       }
     }

@@ -3,7 +3,7 @@
   "sourceRecords": 103018,
   "osmAvailable": true,
   "counts": {
-    "estimated-default": 103398,
+    "estimated-from-footprint-and-class": 103398,
     "holes": 40,
     "smallBelow9m2": 26,
     "outside": 4,
