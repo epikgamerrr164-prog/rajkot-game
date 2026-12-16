@@ -1,15 +1,16 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { MapLoader, RoadNode } from '../world/MapLoader';
+import { TRAFFIC_HIGHWAYS, type MapLoader, type RoadEdge, type RoadNode } from '../world/MapLoader';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import { COLLISION_GROUPS } from '../physics/PhysicsWorld';
 import type { SoundEngine } from '../audio/SoundEngine';
 import type { VehicleAssets, VehicleAssetInstance } from '../vehicles/VehicleAssets';
 import type { BusStopPoint, VehicleObstacle } from './PedestrianManager';
 import { isRestrictedAirsideOrRailZone } from '../world/InfrastructureBuilder';
+import type { FenceColliderIndex } from '../world/RaceCourseBuilder';
 
-type TrafficKind = 'auto' | 'car' | 'bus';
+type TrafficKind = 'auto' | 'car' | 'bus' | 'moto';
 
 interface ParkedVehicle {
   mesh: THREE.Group;
@@ -27,16 +28,21 @@ interface AiVehicle {
   tailMat: THREE.MeshStandardMaterial;
   fromNode: RoadNode;
   toNode: RoadNode;
+  curEdge: RoadEdge;
   prevKey: string;
   progress: number;
   speed: number;
   maxSpeed: number;
-  segWidth: number;
+  laneSlot: number; // -1 inner/left, +1 outer/right on multi-lane one-ways
   passOffset: number;
   overtakeTimer: number;
   pauseTimer: number;
   pauseCooldown: number;
   turnIndicator: number;
+  enterX: number;
+  enterZ: number;
+  enterBlendDist: number;
+  leanAngle: number;
   x: number;
   z: number;
   yaw: number;
@@ -62,16 +68,10 @@ interface PooledSignalRig {
   ewGreen: THREE.MeshBasicMaterial;
 }
 
-const FULL_SIM_DIST = 165; // Full AI braking, collision body, signal compliance, limb anim
-const VISUAL_DIST = 340; // Coarse visual render horizon
-const RECYCLE_DIST = 480; // Respawn far agents near player district
+const FULL_SIM_DIST = 175;
+const VISUAL_DIST = 345;
+const RECYCLE_DIST = 480;
 
-// ---------------------------------------------------------------------------
-// Shared geometry assets for AI traffic & pedestrians.
-// Building each vehicle/pedestrian from cached merged geometries keeps the
-// draw-call count low (fewer sub-meshes per agent) and avoids re-allocating
-// hundreds of identical BufferGeometries at startup.
-// ---------------------------------------------------------------------------
 interface AiSharedAssets {
   auto: {
     body: THREE.BufferGeometry;
@@ -94,11 +94,11 @@ interface AiSharedAssets {
     head: THREE.BufferGeometry;
     tail: THREE.BufferGeometry;
   };
-  ped: {
-    torso: THREE.BufferGeometry;
+  moto: {
+    body: THREE.BufferGeometry;
+    wheels: THREE.BufferGeometry;
     head: THREE.BufferGeometry;
-    leg: THREE.BufferGeometry;
-    arm: THREE.BufferGeometry;
+    tail: THREE.BufferGeometry;
   };
 }
 
@@ -112,24 +112,10 @@ function boxAt(w: number, h: number, d: number, x: number, y: number, z: number)
   return g;
 }
 
-function withVertexColor(geo: THREE.BufferGeometry, hex: number): THREE.BufferGeometry {
-  const c = new THREE.Color(hex);
-  const count = geo.getAttribute('position').count;
-  const arr = new Float32Array(count * 3);
-  for (let i = 0; i < count; i++) {
-    arr[i * 3] = c.r;
-    arr[i * 3 + 1] = c.g;
-    arr[i * 3 + 2] = c.b;
-  }
-  geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-  return geo;
-}
-
 let aiAssetsCache: AiSharedAssets | null = null;
 function getAiAssets(): AiSharedAssets {
   if (aiAssetsCache) return aiAssetsCache;
 
-  // --- Auto-rickshaw ---
   const autoProfile = new THREE.Shape();
   autoProfile.moveTo(-1.1, -0.05);
   autoProfile.lineTo(1.12, -0.05);
@@ -185,7 +171,6 @@ function getAiAssets(): AiSharedAssets {
     wheelGeo(0.64, -0.15, -0.82),
   ]);
 
-  // --- City bus ---
   const busShape = new THREE.Shape();
   busShape.moveTo(-3.75, 0.0);
   busShape.lineTo(3.75, 0.0);
@@ -203,86 +188,76 @@ function getAiAssets(): AiSharedAssets {
   });
   busBody.translate(0, 0, -1.12);
   busBody.rotateY(-Math.PI / 2);
-  const busStripe = boxAt(2.38, 0.38, 7.64, 0, 0.72, 0);
-  const busGlass = boxAt(2.39, 0.82, 7.2, 0, 1.48, 0);
+
+  const busStripe = boxAt(2.38, 0.26, 7.62, 0, 0.85, 0);
+  const busGlass = mergeAll([
+    boxAt(2.14, 0.72, 0.08, 0, 1.56, 3.82),
+    boxAt(2.4, 0.68, 6.4, 0, 1.58, -0.1),
+  ]);
   const busHead = mergeAll([
-    boxAt(0.32, 0.18, 0.06, -0.85, 0.36, 3.84),
-    boxAt(0.32, 0.18, 0.06, 0.85, 0.36, 3.84),
+    boxAt(0.28, 0.16, 0.06, -0.85, 0.48, 3.84),
+    boxAt(0.28, 0.16, 0.06, 0.85, 0.48, 3.84),
   ]);
   const busTail = mergeAll([
-    boxAt(0.32, 0.18, 0.06, -0.85, 0.42, -3.84),
-    boxAt(0.32, 0.18, 0.06, 0.85, 0.42, -3.84),
+    boxAt(0.28, 0.18, 0.06, -0.88, 0.52, -3.84),
+    boxAt(0.28, 0.18, 0.06, 0.88, 0.52, -3.84),
   ]);
 
-  // --- Hatchback / sedan car ---
-  const prof = new THREE.Shape();
-  prof.moveTo(-1.9, 0.0);
-  prof.lineTo(1.9, 0.0);
-  prof.lineTo(1.92, 0.38);
-  prof.lineTo(0.95, 0.5);
-  prof.lineTo(0.35, 0.92);
-  prof.lineTo(-0.82, 0.92);
-  prof.lineTo(-1.45, 0.52);
-  prof.lineTo(-1.92, 0.44);
-  prof.closePath();
-  const carBody = new THREE.ExtrudeGeometry(prof, {
-    depth: 1.56,
+  const carShape = new THREE.Shape();
+  carShape.moveTo(-1.95, 0.04);
+  carShape.lineTo(1.98, 0.04);
+  carShape.lineTo(2.04, 0.42);
+  carShape.lineTo(1.22, 0.6);
+  carShape.lineTo(0.68, 1.06);
+  carShape.lineTo(-0.88, 1.06);
+  carShape.lineTo(-1.58, 0.6);
+  carShape.lineTo(-2.0, 0.48);
+  carShape.closePath();
+  const carBody = new THREE.ExtrudeGeometry(carShape, {
+    depth: 1.66,
     bevelEnabled: true,
     bevelThickness: 0.07,
-    bevelSize: 0.05,
+    bevelSize: 0.06,
     bevelSegments: 2,
   });
-  carBody.translate(0, 0, -0.78);
+  carBody.translate(0, 0, -0.83);
   carBody.rotateY(-Math.PI / 2);
-  const gp = new THREE.Shape();
-  gp.moveTo(0.92, 0.51);
-  gp.lineTo(0.38, 0.91);
-  gp.lineTo(-0.82, 0.91);
-  gp.lineTo(-1.42, 0.53);
-  gp.closePath();
-  const carGlass = new THREE.ExtrudeGeometry(gp, {
-    depth: 1.6,
-    bevelEnabled: true,
-    bevelThickness: 0.072,
-    bevelSize: 0.056,
-  });
-  carGlass.translate(0, 0, -0.8);
-  carGlass.rotateY(-Math.PI / 2);
+
+  const carGlass = boxAt(1.48, 0.36, 1.84, 0, 0.82, -0.1);
   const carHead = mergeAll([
-    boxAt(0.24, 0.11, 0.06, -0.58, 0.28, 1.94),
-    boxAt(0.24, 0.11, 0.06, 0.58, 0.28, 1.94),
+    boxAt(0.24, 0.12, 0.06, -0.62, 0.36, 2.04),
+    boxAt(0.24, 0.12, 0.06, 0.62, 0.36, 2.04),
   ]);
   const carTail = mergeAll([
-    boxAt(0.26, 0.11, 0.06, -0.58, 0.34, -1.94),
-    boxAt(0.26, 0.11, 0.06, 0.58, 0.34, -1.94),
+    boxAt(0.26, 0.12, 0.06, -0.64, 0.4, -2.02),
+    boxAt(0.26, 0.12, 0.06, 0.64, 0.4, -2.02),
   ]);
 
-  // --- Pedestrian ---
-  const pedTorso = new THREE.CapsuleGeometry(0.2, 0.36, 4, 8);
-  const pedHeadSkin = new THREE.SphereGeometry(0.16, 10, 8);
-  pedHeadSkin.translate(0, 1.56, 0);
-  withVertexColor(pedHeadSkin, 0xcf8e60);
-  const pedHair = new THREE.SphereGeometry(0.168, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55);
-  pedHair.translate(0, 1.58, 0);
-  withVertexColor(pedHair, 0x18181b);
-  const pedHead = mergeAll([pedHeadSkin, pedHair]);
-  const pedLeg = new THREE.CapsuleGeometry(0.08, 0.48, 4, 6);
-  const pedArm = new THREE.CapsuleGeometry(0.055, 0.34, 4, 6);
+  const motoBody = mergeAll([
+    boxAt(0.26, 0.34, 1.18, 0, 0.48, -0.05),
+    boxAt(0.66, 0.05, 0.05, 0, 0.78, 0.42),
+  ]);
+  const wFront = new THREE.CylinderGeometry(0.28, 0.28, 0.12, 12);
+  wFront.rotateZ(Math.PI / 2);
+  wFront.translate(0, 0.28, 0.62);
+  const wRear = new THREE.CylinderGeometry(0.28, 0.28, 0.14, 12);
+  wRear.rotateZ(Math.PI / 2);
+  wRear.translate(0, 0.28, -0.62);
+  const motoWheels = mergeAll([wFront, wRear]);
+  const motoHead = boxAt(0.14, 0.14, 0.08, 0, 0.68, 0.56);
+  const motoTail = boxAt(0.14, 0.08, 0.06, 0, 0.52, -0.68);
 
   aiAssetsCache = {
-    auto: {
-      body: autoBody,
-      canopy: autoCanopy,
-      windshield: autoWindshield,
-      head: autoHead,
-      tail: autoTail,
-      wheels: autoWheels,
-    },
+    auto: { body: autoBody, canopy: autoCanopy, windshield: autoWindshield, head: autoHead, tail: autoTail, wheels: autoWheels },
     bus: { body: busBody, stripe: busStripe, glass: busGlass, head: busHead, tail: busTail },
     car: { body: carBody, glass: carGlass, head: carHead, tail: carTail },
-    ped: { torso: pedTorso, head: pedHead, leg: pedLeg, arm: pedArm },
+    moto: { body: motoBody, wheels: motoWheels, head: motoHead, tail: motoTail },
   };
   return aiAssetsCache;
+}
+
+function isTrafficRoadEdge(edge: RoadEdge): boolean {
+  return TRAFFIC_HIGHWAYS.has(edge.highway);
 }
 
 export class TrafficSystem {
@@ -296,13 +271,13 @@ export class TrafficSystem {
   private externalPedestrians: { x: number; z: number; visible: boolean }[] = [];
   private busStops: BusStopPoint[] = [];
   private vendorSpots: { x: number; z: number }[] = [];
+  private fenceColliders: FenceColliderIndex | null = null;
   private densityMultiplier = 1.0;
   private elapsed = 0;
   private readonly signals = new Map<string, TrafficSignal>();
   private readonly signalsList: TrafficSignal[] = [];
   private readonly signalRigs: PooledSignalRig[] = [];
 
-  // Shared traffic materials (cached instead of allocating per agent)
   private readonly wheelMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.9 });
   private readonly aiGlassMat = new THREE.MeshPhysicalMaterial({ color: 0x0f172a, roughness: 0.09, clearcoat: 0.95 });
   private readonly autoYellowMat = new THREE.MeshPhysicalMaterial({ color: 0xfacc15, roughness: 0.32, clearcoat: 0.55 });
@@ -315,6 +290,7 @@ export class TrafficSystem {
   private initialized = false;
   private activeTrafficLimit = 36;
   private nearbyCount = 0;
+  private readonly playerAvoidPos = new THREE.Vector3(-30, 0, -370);
 
   constructor(
     scene: THREE.Scene,
@@ -327,6 +303,10 @@ export class TrafficSystem {
     this.mapLoader = mapLoader;
     this.sound = sound;
     this.initSignalPool(12);
+  }
+
+  public setFenceColliders(idx: FenceColliderIndex): void {
+    this.fenceColliders = idx;
   }
 
   private initSignalPool(count: number): void {
@@ -388,7 +368,6 @@ export class TrafficSystem {
         group.add(postGroup);
       };
 
-      // Post 1 faces N-S traffic (NE corner); Post 2 faces E-W traffic (SW corner)
       buildPost(5.6, 5.6, Math.PI, nsRed, nsAmber, nsGreen);
       buildPost(-5.6, -5.6, Math.PI / 2, ewRed, ewAmber, ewGreen);
 
@@ -406,6 +385,36 @@ export class TrafficSystem {
     return this.nearbyCount;
   }
 
+  public getTrafficSnapshot(): Array<{
+    kind: TrafficKind;
+    assetKey: string | null;
+    x: number;
+    z: number;
+    yaw: number;
+    speed: number;
+    highway: string;
+    oneway: boolean;
+    roundabout: boolean;
+    visible: boolean;
+  }> {
+    return this.traffic.map((v) => ({
+      kind: v.kind,
+      assetKey: v.asset?.key ?? null,
+      x: v.x,
+      z: v.z,
+      yaw: v.yaw,
+      speed: v.speed,
+      highway: v.curEdge.highway,
+      oneway: v.curEdge.oneway,
+      roundabout: v.curEdge.roundabout,
+      visible: v.mesh.visible,
+    }));
+  }
+
+  public getParkedCount(): number {
+    return this.parked.length;
+  }
+
   public async loadHatchbackTraffic(assets: VehicleAssets): Promise<void> {
     await this.loadFleetTraffic(assets);
   }
@@ -414,8 +423,11 @@ export class TrafficSystem {
     if (!assets.trafficEnabled) return;
     const carPool = ['hatchback', 'hatchback_sport', 'suv_scorpio', 'suv_4x4', 'suv_fortuner', 'sedan_classic', 'police', 'ambulance'];
     const busPool = ['bus', 'truck'];
+    const motoPool = ['bike_cruiser', 'bike_naked', 'scooter'];
     let carIdx = 0;
     let busIdx = 0;
+    let motoIdx = 0;
+
     await Promise.all(
       this.traffic.map(async (v) => {
         if (v.asset) return;
@@ -424,54 +436,67 @@ export class TrafficSystem {
             ? 'autorickshaw'
             : v.kind === 'bus'
               ? busPool[busIdx++ % busPool.length]
-              : carPool[carIdx++ % carPool.length];
+              : v.kind === 'moto'
+                ? motoPool[motoIdx++ % motoPool.length]
+                : carPool[carIdx++ % carPool.length];
         const asset = await assets.createVehicle(key);
         if (!asset) return;
         for (const child of v.mesh.children) child.visible = false;
         asset.root.position.y = asset.groundOffsetY;
         v.mesh.add(asset.root);
         v.asset = asset;
-        if (key === 'truck') v.maxSpeed = 9.2;
+        if (key === 'truck') v.maxSpeed = 9.0;
         else if (key === 'bus') v.maxSpeed = 8.4;
-        else if (key === 'police' || key === 'ambulance') v.maxSpeed = 14.0;
-        else if (key === 'autorickshaw') v.maxSpeed = 9.6;
+        else if (key === 'police' || key === 'ambulance') v.maxSpeed = 13.8;
+        else if (key === 'autorickshaw') v.maxSpeed = 9.4;
+        else if (key === 'scooter') v.maxSpeed = 10.2;
+        else if (key === 'bike_cruiser' || key === 'bike_naked') v.maxSpeed = 13.2;
       })
     );
 
-    // Spawn a lightweight pool of parked roadside vehicles using shared GLB clones
+    // Non-drivable parked roadside city vehicles along wide curbs (includes cars, SUVs, trucks, buses, autos, motorcycles)
     if (this.parked.length === 0 && this.nodesList.length > 20) {
-      const parkedKeys = ['hatchback', 'scooter', 'bike_cruiser', 'bike_naked', 'hatchback_sport', 'suv_scorpio', 'sedan_classic', 'autorickshaw'];
+      const parkedKeys = [
+        'suv_scorpio', 'autorickshaw', 'bike_cruiser', 'sedan_classic', 'suv_fortuner',
+        'scooter', 'police', 'hatchback_sport', 'suv_4x4', 'ambulance', 'truck', 'bus', 'bike_naked',
+      ];
       let placed = 0;
       const usedSpots: [number, number][] = [];
-      for (let attempt = 0; attempt < 220 && placed < 18; attempt++) {
-        const node = this.pickNodeNear(-30, -370, 22, 260);
-        if (!node || node.edges.length === 0) continue;
-        const edge = node.edges[0];
+      for (let attempt = 0; attempt < 320 && placed < 26; attempt++) {
+        const node = this.pickNodeNear(-30, -370, 32, 340);
+        if (!node) continue;
+        const validEdges = node.edges.filter((e) => isTrafficRoadEdge(e) && !e.bridge);
+        if (validEdges.length === 0) continue;
+        const edge = validEdges[0];
         const next = this.mapLoader.getGraph().get(edge.to);
         if (!next) continue;
         const dx = next.x - node.x;
         const dz = next.z - node.z;
         const len = Math.hypot(dx, dz);
-        if (len < 24 || edge.width < 9.5) continue;
+        if (len < 26 || edge.width < 8.5) continue;
+
+        const key = parkedKeys[placed % parkedKeys.length];
+        const vehHalfW = key === 'bus' || key === 'truck' ? 1.2 : key === 'scooter' || key.startsWith('bike') ? 0.36 : 0.92;
         const t = 0.25 + Math.random() * 0.5;
         const fx = dx / len;
         const fz = dz / len;
-        const side = placed % 2 === 0 ? 1 : -1;
-        // Park tight along the outer shoulder so moving left-hand traffic stays clear
-        const curbOffset = side * (edge.width * 0.5 - 1.15);
+        // On two-way roads, park facing traffic direction on left curb; on one-way, use outer edge facing fwd
+        const side = edge.oneway ? (placed % 2 === 0 ? 1 : -1) : 1;
+        const curbOffset = side * Math.max(2.2, edge.width * 0.5 - vehHalfW - 0.15);
         const px = node.x + dx * t + fz * curbOffset;
         const pz = node.z + dz * t - fx * curbOffset;
+
+        if (!this.isSafeRoadPosition(px, pz, 2.0, 26)) continue;
         if (usedSpots.some(([ux, uz]) => Math.hypot(ux - px, uz - pz) < 16)) continue;
         usedSpots.push([px, pz]);
 
-        const key = parkedKeys[placed % parkedKeys.length];
         const asset = await assets.createVehicle(key);
         if (!asset) continue;
         const group = new THREE.Group();
         asset.root.position.y = asset.groundOffsetY;
         group.add(asset.root);
         group.position.set(px, 0, pz);
-        group.rotation.y = Math.atan2(fx, fz) + (side < 0 ? Math.PI : 0);
+        group.rotation.y = Math.atan2(fx, fz);
         this.scene.add(group);
         this.parked.push({ mesh: group, asset, x: px, z: pz });
         placed++;
@@ -515,7 +540,7 @@ export class TrafficSystem {
         vx: fx * v.speed,
         vz: fz * v.speed,
         speed: v.speed,
-        radius: v.kind === 'bus' ? 4.0 : v.kind === 'auto' ? 1.6 : 2.3,
+        radius: this.getHalfLength(v) * 0.95,
       });
     }
     return out;
@@ -544,19 +569,17 @@ export class TrafficSystem {
 
   public refreshRoadNodes(): void {
     this.nodesList = Array.from(this.mapLoader.getGraph().values()).filter(
-      (n) => n.edges.length > 0
+      (n) => !isRestrictedAirsideOrRailZone(n.x, n.z) && n.edges.some((e) => isTrafficRoadEdge(e))
     );
     this.rebuildTrafficSignals();
 
     if (!this.initialized && this.nodesList.length > 20) {
       this.initialized = true;
-      this.spawnInitialTraffic(52);
+      this.spawnInitialTraffic(60);
     }
   }
 
   private rebuildTrafficSignals(): void {
-    // Identify major 3+/4+ way intersections separated by >= 140m.
-    // Uses a spatial hash so it scales to the whole-city graph (~10k+ junctions) in O(n).
     const SPACING = 140;
     const buckets = new Map<string, TrafficSignal[]>();
     const cellKey = (x: number, z: number) => `${Math.floor(x / SPACING)},${Math.floor(z / SPACING)}`;
@@ -567,7 +590,9 @@ export class TrafficSystem {
       else buckets.set(k, [sig]);
     }
     for (const node of this.nodesList) {
-      if (node.edges.length < 3 || this.signals.has(node.key)) continue;
+      const trafficEdges = node.edges.filter((e) => isTrafficRoadEdge(e));
+      if (trafficEdges.length < 3 || this.signals.has(node.key)) continue;
+      if (trafficEdges.some((e) => e.roundabout || e.bridge)) continue;
       const cx = Math.floor(node.x / SPACING);
       const cz = Math.floor(node.z / SPACING);
       let tooClose = false;
@@ -601,21 +626,130 @@ export class TrafficSystem {
     }
   }
 
+  private getHalfWidth(v: { kind: TrafficKind; asset?: VehicleAssetInstance }): number {
+    if (v.asset?.key === 'bus' || v.asset?.key === 'truck' || v.kind === 'bus') return 1.18;
+    if (v.kind === 'moto') return 0.36;
+    if (v.kind === 'auto') return 0.68;
+    return 0.94;
+  }
+
+  private getHalfLength(v: { kind: TrafficKind; asset?: VehicleAssetInstance }): number {
+    if (v.asset?.key === 'truck' || v.kind === 'bus') return 3.8;
+    if (v.kind === 'moto') return 1.05;
+    if (v.kind === 'auto') return 1.35;
+    return 2.15;
+  }
+
+  /**
+   * Computes exact signed left-lateral offset from the road centerline following
+   * Indian left-hand traffic rules cleanly inside the asphalt width.
+   */
+  private computeLaneOffset(v: { kind: TrafficKind; asset?: VehicleAssetInstance; laneSlot: number; passOffset: number }, edge: RoadEdge): number {
+    const vehHalfW = this.getHalfWidth(v);
+    const roadHalfW = Math.max(2.2, edge.width * 0.5);
+    const maxSafeLat = Math.max(0.25, roadHalfW - vehHalfW - 0.38);
+
+    if (!edge.oneway && !edge.roundabout) {
+      // Indian Left-Hand driving: keep strictly in the left half of two-way roads
+      const baseLeft = roadHalfW >= 4.4
+        ? Math.min(maxSafeLat, Math.max(1.35, roadHalfW * 0.52))
+        : Math.min(maxSafeLat, roadHalfW * 0.45);
+      return THREE.MathUtils.clamp(baseLeft + v.passOffset, 0.25, maxSafeLat);
+    }
+
+    // One-way / Divided boulevard / Roundabout: all lanes travel in road direction
+    if (roadHalfW >= 4.2 && !edge.roundabout) {
+      const slotOffset = v.laneSlot * Math.min(maxSafeLat * 0.68, 1.85);
+      return THREE.MathUtils.clamp(slotOffset + v.passOffset * 0.5, -maxSafeLat, maxSafeLat);
+    }
+    const narrowOffset = v.laneSlot * Math.min(maxSafeLat * 0.32, 0.55);
+    return THREE.MathUtils.clamp(narrowOffset, -maxSafeLat, maxSafeLat);
+  }
+
+  private computeWorldPoint(
+    fromNode: RoadNode,
+    toNode: RoadNode,
+    _edge: RoadEdge,
+    progress: number,
+    laneOffset: number
+  ): { x: number; z: number; y: number; fwdX: number; fwdZ: number } {
+    const dx = toNode.x - fromNode.x;
+    const dz = toNode.z - fromNode.z;
+    const len = Math.max(0.01, Math.hypot(dx, dz));
+    const fwdX = dx / len;
+    const fwdZ = dz / len;
+    const leftX = fwdZ;
+    const leftZ = -fwdX;
+    const t = THREE.MathUtils.clamp(progress, 0, 1);
+    return {
+      x: fromNode.x + dx * t + leftX * laneOffset,
+      z: fromNode.z + dz * t + leftZ * laneOffset,
+      y: fromNode.y + (toNode.y - fromNode.y) * t,
+      fwdX,
+      fwdZ,
+    };
+  }
+
+  private isSafeRoadPosition(x: number, z: number, fenceMargin: number, minPlayerDist: number): boolean {
+    if (isRestrictedAirsideOrRailZone(x, z)) return false;
+    if (Math.hypot(x - this.playerAvoidPos.x, z - this.playerAvoidPos.z) < minPlayerDist) return false;
+    if (this.fenceColliders && this.fenceColliders.resolvePoint(x, z, fenceMargin).collided) return false;
+    const bldgs = this.mapLoader.getBuildingsInBounds(x - 3.5, x + 3.5, z - 3.5, z + 3.5);
+    for (const [cx, cz, hx, hz] of bldgs) {
+      if (Math.abs(x - cx) < hx + 1.4 && Math.abs(z - cz) < hz + 1.4) return false;
+    }
+    return true;
+  }
+
+  private pickValidEdge(node: RoadNode, kind: TrafficKind): { edge: RoadEdge; next: RoadNode } | null {
+    const graph = this.mapLoader.getGraph();
+    const candidates: { edge: RoadEdge; next: RoadNode }[] = [];
+    for (const e of node.edges) {
+      if (!isTrafficRoadEdge(e)) continue;
+      if (kind === 'bus' && e.width < 6.5) continue;
+      const next = graph.get(e.to);
+      if (!next || isRestrictedAirsideOrRailZone(next.x, next.z)) continue;
+      if (Math.hypot(next.x - node.x, next.z - node.z) < 6) continue;
+      candidates.push({ edge: e, next });
+    }
+    if (candidates.length === 0) return null;
+    return candidates[Math.floor(Math.random() * candidates.length)];
+  }
+
   private spawnInitialTraffic(count: number): void {
-    const kinds: TrafficKind[] = ['auto', 'car', 'auto', 'car', 'bus'];
+    const kinds: TrafficKind[] = ['car', 'auto', 'moto', 'car', 'bus', 'car', 'moto', 'auto'];
     const colors = [0xf8fafc, 0x94a3b8, 0x3b82f6, 0xef4444, 0x10b981];
 
     for (let i = 0; i < count; i++) {
-      const start =
-        i < 16
-          ? (this.pickNodeNear(-30, -370, 28, 150) ?? this.pickRandomNode())
-          : this.pickRandomNode();
-      if (!start || start.edges.length === 0) continue;
-      const edge = start.edges[Math.floor(Math.random() * start.edges.length)];
-      const next = this.mapLoader.getGraph().get(edge.to);
-      if (!next) continue;
-
       const kind = kinds[i % kinds.length];
+      let chosenStart: RoadNode | null = null;
+      let chosenEdge: RoadEdge | null = null;
+      let chosenNext: RoadNode | null = null;
+      let prog = 0.25 + Math.random() * 0.5;
+      const laneSlot = i % 2 === 0 ? -1 : 1;
+
+      for (let attempt = 0; attempt < 36; attempt++) {
+        const cand =
+          i < 20
+            ? (this.pickNodeNear(-30, -370, 35, 220) ?? this.pickRandomNode())
+            : this.pickRandomNode();
+        if (!cand) continue;
+        const pick = this.pickValidEdge(cand, kind);
+        if (!pick) continue;
+
+        const testOffset = this.computeLaneOffset({ kind, laneSlot, passOffset: 0 }, pick.edge);
+        const pt = this.computeWorldPoint(cand, pick.next, pick.edge, prog, testOffset);
+        if (!this.isSafeRoadPosition(pt.x, pt.z, 1.4, 24)) continue;
+        if (this.traffic.some((other) => Math.hypot(other.x - pt.x, other.z - pt.z) < 13)) continue;
+
+        chosenStart = cand;
+        chosenEdge = pick.edge;
+        chosenNext = pick.next;
+        break;
+      }
+
+      if (!chosenStart || !chosenEdge || !chosenNext) continue;
+
       const { group, headMat, tailMat, halfExtents } = this.createAiVehicleMesh(
         kind,
         colors[i % colors.length]
@@ -630,30 +764,35 @@ export class TrafficSystem {
       this.physics.world.addBody(body);
       this.scene.add(group);
 
-      const prog = Math.random();
-      const ix = start.x + (next.x - start.x) * prog;
-      const iz = start.z + (next.z - start.z) * prog;
+      const initOffset = this.computeLaneOffset({ kind, laneSlot, passOffset: 0 }, chosenEdge);
+      const pt = this.computeWorldPoint(chosenStart, chosenNext, chosenEdge, prog, initOffset);
+      const yaw = Math.atan2(pt.fwdX, pt.fwdZ);
       this.traffic.push({
         kind,
         mesh: group,
         body,
         headMat,
         tailMat,
-        fromNode: start,
-        toNode: next,
-        prevKey: start.key,
+        fromNode: chosenStart,
+        toNode: chosenNext,
+        curEdge: chosenEdge,
+        prevKey: chosenStart.key,
         progress: prog,
         speed: 0,
-        maxSpeed: kind === 'bus' ? 8.5 : kind === 'auto' ? 9.8 : 13.0,
-        segWidth: edge.width,
+        maxSpeed: kind === 'bus' ? 8.4 : kind === 'auto' ? 9.5 : kind === 'moto' ? 12.2 : 12.6,
+        laneSlot,
         passOffset: 0,
         overtakeTimer: 0,
         pauseTimer: 0,
         pauseCooldown: 0,
         turnIndicator: 0,
-        x: ix,
-        z: iz,
-        yaw: 0,
+        enterX: pt.x,
+        enterZ: pt.z,
+        enterBlendDist: 0,
+        leanAngle: 0,
+        x: pt.x,
+        z: pt.z,
+        yaw,
         hornTimer: 2 + Math.random() * 8,
       });
     }
@@ -668,26 +807,23 @@ export class TrafficSystem {
   ): void {
     if (!this.initialized || this.nodesList.length === 0) return;
     this.elapsed += dt;
+    this.playerAvoidPos.copy(playerPos);
 
-    // Time-of-day & commercial traffic density scaling
     let timeScale = 1.0;
     if (timeHours >= 17 && timeHours < 21.5) timeScale = 1.25;
     else if (timeHours >= 7 && timeHours < 10.5) timeScale = 1.1;
-    else if (timeHours >= 22 || timeHours < 5.5) timeScale = 0.38;
+    else if (timeHours >= 22 || timeHours < 5.5) timeScale = 0.4;
     const isCommercialCore = Math.hypot(playerPos.x - 90, playerPos.z + 120) < 550;
     const effectiveLimit = Math.min(
       this.traffic.length,
-      Math.max(6, Math.round(this.activeTrafficLimit * this.densityMultiplier * timeScale * (isCommercialCore ? 1.12 : 0.92)))
+      Math.max(8, Math.round(this.activeTrafficLimit * this.densityMultiplier * timeScale * (isCommercialCore ? 1.12 : 0.92)))
     );
 
-    // 0. Advance & position pooled nearby 3D Traffic Signal Poles (closest 12 within 220m)
     const nearbySignals: Array<{ sig: TrafficSignal; d: number }> = [];
     for (const sig of this.signalsList) {
       sig.cycleTime = (sig.cycleTime + dt) % sig.cycleDuration;
       const d = Math.hypot(sig.x - playerPos.x, sig.z - playerPos.z);
-      if (d < 220) {
-        nearbySignals.push({ sig, d });
-      }
+      if (d < 220) nearbySignals.push({ sig, d });
     }
     nearbySignals.sort((a, b) => a.d - b.d);
 
@@ -713,7 +849,6 @@ export class TrafficSystem {
 
     let nearTraffic = 0;
 
-    // 1. Update AI Traffic with strict Distance LOD (full simulation ONLY nearby)
     for (let idx = 0; idx < this.traffic.length; idx++) {
       const v = this.traffic[idx];
       if (idx >= effectiveLimit) {
@@ -737,163 +872,211 @@ export class TrafficSystem {
         if (v.pauseCooldown > 0) v.pauseCooldown -= dt;
         if (v.pauseTimer > 0) v.pauseTimer = Math.max(0, v.pauseTimer - dt);
 
-        // Bus stop & commercial delivery pauses
         if (v.pauseTimer <= 0 && v.pauseCooldown <= 0) {
           if (v.asset?.key === 'bus') {
             for (const bs of this.busStops) {
               if (Math.hypot(v.x - bs.x, v.z - bs.z) < 11) {
-                v.pauseTimer = 3.2;
-                v.pauseCooldown = 26;
+                v.pauseTimer = 3.0;
+                v.pauseCooldown = 28;
                 break;
               }
             }
           } else if ((v.asset?.key === 'truck' || v.kind === 'auto') && timeHours >= 7 && timeHours <= 20) {
             for (const vs of this.vendorSpots) {
               if (Math.hypot(v.x - vs.x, v.z - vs.z) < 9.5) {
-                v.pauseTimer = 2.6;
-                v.pauseCooldown = 36;
+                v.pauseTimer = 2.4;
+                v.pauseCooldown = 38;
                 break;
               }
             }
           }
         }
 
-        // Obstacle & traffic-signal check ONLY for nearby vehicles
         let blocked = false;
         let blockedByPlayer = false;
         let safeGap = Infinity;
-        let desiredSpeed = v.pauseTimer > 0 ? 0 : v.maxSpeed;
-        const halfLength = v.asset?.key === 'truck' || v.kind === 'bus' ? 3.8 : v.kind === 'auto' ? 1.35 : 2.15;
+        // Slow down cleanly inside roundabouts and ahead of turns
+        let roadMaxSpeed = v.curEdge.roundabout
+          ? Math.min(v.maxSpeed, 7.2)
+          : v.curEdge.highway === 'residential' || v.curEdge.highway === 'living_street'
+            ? Math.min(v.maxSpeed, 9.0)
+            : v.maxSpeed;
+        const remDist = (1 - v.progress) * segLen;
+        if (remDist < 16 && v.turnIndicator !== 0) {
+          roadMaxSpeed = Math.min(roadMaxSpeed, 6.2);
+        }
+
+        let desiredSpeed = v.pauseTimer > 0 ? 0 : roadMaxSpeed;
+        const halfLength = this.getHalfLength(v);
+        const myHalfW = this.getHalfWidth(v);
+
         const limitForGap = (gap: number, leadSpeed = 0) => {
           safeGap = Math.min(safeGap, Math.max(0, gap));
-          desiredSpeed = Math.min(desiredSpeed, Math.sqrt(Math.max(0, leadSpeed * leadSpeed + 8 * Math.max(0, gap))));
+          desiredSpeed = Math.min(desiredSpeed, Math.sqrt(Math.max(0, leadSpeed * leadSpeed + 7.5 * Math.max(0, gap))));
           blocked = true;
         };
 
-        // Stop for Red/Amber signal when approaching intersection stop line
+        // Traffic signal stop line check
         const sig = this.signals.get(v.toNode.key);
-        const remDist = (1 - v.progress) * segLen;
-        if (sig) {
-          if (remDist > halfLength + 1 && remDist < 42) {
-            const st = this.getSignalState(sig);
-            const nsAxis = Math.abs(fwdZ) >= Math.abs(fwdX);
-            const light = nsAxis ? st.ns : st.ew;
-            if (light === 'red' || light === 'amber') {
-              limitForGap(remDist - halfLength - 2.6);
-            }
+        if (sig && remDist > halfLength + 1.2 && remDist < 42) {
+          const st = this.getSignalState(sig);
+          const nsAxis = Math.abs(fwdZ) >= Math.abs(fwdX);
+          const light = nsAxis ? st.ns : st.ew;
+          if (light === 'red' || light === 'amber') {
+            limitForGap(remDist - halfLength - 2.6);
           }
         }
 
-        // Player / driven vehicle obstacle ahead
+        // Player / player-driven vehicle collision avoidance
         const pdx = playerPos.x - v.x;
         const pdz = playerPos.z - v.z;
         const pDist = Math.hypot(pdx, pdz);
         const playerAhead = pdx * fwdX + pdz * fwdZ;
-        if (playerAhead > 0 && playerAhead < 36 && Math.abs(pdx * fwdZ - pdz * fwdX) < 2.4) {
-          limitForGap(playerAhead - halfLength - 3.1);
+        if (playerAhead > 0 && playerAhead < 34 && Math.abs(pdx * fwdZ - pdz * fwdX) < myHalfW + 1.5) {
+          limitForGap(playerAhead - halfLength - 3.2);
           blockedByPlayer = true;
         }
 
-        // Ahead AI vehicle spacing + Overtaking check on wide multi-lane roads
+        // Same-lane vehicle spacing, intersection cross-traffic yielding, and safe multi-lane overtaking
         let slowLeadAhead = false;
-        let oncomingClear = true;
-        {
-          for (const other of this.traffic) {
-            if (other === v || !other.mesh.visible) continue;
-            const odx = other.x - v.x;
-            const odz = other.z - v.z;
-            const ahead = odx * fwdX + odz * fwdZ;
-            const lat = odx * fwdZ - odz * fwdX;
-            const oFwdDot = Math.sin(other.yaw) * fwdX + Math.cos(other.yaw) * fwdZ;
-            if (ahead > 0 && ahead < 52 && Math.abs(lat) < 2.1) {
-              const otherHalf = other.asset?.key === 'truck' || other.kind === 'bus' ? 3.8 : other.kind === 'auto' ? 1.35 : 2.15;
-              limitForGap(ahead - halfLength - otherHalf - 2.3 - v.speed * 0.65, other.speed);
-              if (ahead < 18 && oFwdDot > 0.5 && other.speed < v.maxSpeed * 0.72) {
-                slowLeadAhead = true;
-              }
-            } else if (ahead > 0 && ahead < 48 && oFwdDot < -0.35 && Math.abs(lat) < 4.8) {
-              oncomingClear = false;
+        let adjacentLaneClear = true;
+        for (let otherIdx = 0; otherIdx < this.traffic.length; otherIdx++) {
+          if (otherIdx === idx) continue;
+          const other = this.traffic[otherIdx];
+          if (!other.mesh.visible) continue;
+          const odx = other.x - v.x;
+          const odz = other.z - v.z;
+          const distBetween = Math.hypot(odx, odz);
+          if (distBetween > 54) continue;
+
+          const ahead = odx * fwdX + odz * fwdZ;
+          const lat = odx * fwdZ - odz * fwdX;
+          const oFwdDot = Math.sin(other.yaw) * fwdX + Math.cos(other.yaw) * fwdZ;
+          const otherHalfLen = this.getHalfLength(other);
+          const otherHalfW = this.getHalfWidth(other);
+          const minSep = halfLength + otherHalfLen;
+
+          // Same-lane car ahead
+          if (ahead > 0 && ahead < 48 && Math.abs(lat) < myHalfW + otherHalfW + 0.55) {
+            limitForGap(ahead - minSep - 2.1 - v.speed * 0.55, other.speed);
+            if (ahead < 18 && oFwdDot > 0.5 && other.speed < roadMaxSpeed * 0.72) {
+              slowLeadAhead = true;
             }
+          } else if (distBetween < minSep + 4.8 && ahead > -0.6 && oFwdDot < 0.65) {
+            // Cross-traffic / intersection merge priority (vehicle ahead/smaller index goes first)
+            const otherClosing = (v.x - other.x) * Math.sin(other.yaw) + (v.z - other.z) * Math.cos(other.yaw);
+            if (otherClosing > ahead || (Math.abs(otherClosing - ahead) < 1.5 && otherIdx < idx)) {
+              limitForGap(Math.max(0, ahead - minSep - 1.4), 0);
+            }
+          }
+
+          // Adjacent lane occupation check for safe overtaking
+          if (ahead > -10 && ahead < 36 && Math.abs(lat) < myHalfW + otherHalfW + 3.2) {
+            if (lat < -0.5) adjacentLaneClear = false;
           }
         }
 
         if (v.overtakeTimer > 0) v.overtakeTimer = Math.max(0, v.overtakeTimer - dt);
         if (
-          v.kind === 'car' &&
+          (v.kind === 'car' || v.kind === 'moto') &&
           !v.asset?.emergency &&
-          v.segWidth >= 9.5 &&
+          (v.curEdge.width >= 9.5 || (v.curEdge.oneway && v.curEdge.width >= 8.2)) &&
+          !v.curEdge.roundabout &&
           slowLeadAhead &&
-          oncomingClear &&
-          remDist > 26 &&
+          adjacentLaneClear &&
+          remDist > 28 &&
           v.overtakeTimer <= 0
         ) {
-          v.overtakeTimer = 3.4;
-          desiredSpeed = v.maxSpeed * 1.1;
+          v.overtakeTimer = 3.2;
+          desiredSpeed = Math.max(desiredSpeed, roadMaxSpeed * 1.08);
         }
-        const targetPass = v.overtakeTimer > 0 ? -2.35 : 0;
+        const targetPass = v.overtakeTimer > 0 ? -1.9 : 0;
         v.passOffset = THREE.MathUtils.damp(v.passOffset, targetPass, 4.2, dt);
 
+        // Yield smoothly for pedestrians near/crossing the driving lane
         for (const ped of this.externalPedestrians) {
           if (!ped.visible) continue;
-          const px = ped.x - v.x, pz = ped.z - v.z;
+          const px = ped.x - v.x;
+          const pz = ped.z - v.z;
           const ahead = px * fwdX + pz * fwdZ;
-          if (ahead > 0 && ahead < 28 && Math.abs(px * fwdZ - pz * fwdX) < 1.9) {
+          if (ahead > 0 && ahead < 26 && Math.abs(px * fwdZ - pz * fwdX) < myHalfW + 1.25) {
             limitForGap(ahead - halfLength - 1.6);
           }
         }
+
         if (blockedByPlayer && v.hornTimer <= 0 && this.sound) {
-          v.hornTimer = 4.2 + Math.random() * 4.5;
+          v.hornTimer = 4.5 + Math.random() * 4.5;
           const hornKind =
             v.kind === 'bus' ? 'ai_bus' : v.kind === 'auto' ? 'autorickshaw' : 'car';
           const pan = camRight ? THREE.MathUtils.clamp(((v.x - playerPos.x) * camRight.x + (v.z - playerPos.z) * camRight.z) / 28, -1, 1) : 0;
           this.sound.playDistantHorn(hornKind, pDist, pan);
         }
 
-        const accel = desiredSpeed < v.speed ? 6.5 : v.kind === 'bus' ? 1.3 : 2.5;
+        const accel = desiredSpeed < v.speed ? 6.8 : v.kind === 'bus' ? 1.35 : 2.6;
         v.speed += THREE.MathUtils.clamp(desiredSpeed - v.speed, -accel * dt, accel * dt);
         const travel = Math.max(0, Math.min(v.speed * dt, safeGap));
         if (dt > 0) v.speed = travel / dt;
         v.progress += travel / segLen;
         v.tailMat.emissiveIntensity = blocked || v.pauseTimer > 0 ? 1.8 : 0.25 + nightFactor * 0.65;
-
-        v.body.position.set(v.x, v.fromNode.y+(v.toNode.y-v.fromNode.y)*v.progress+0.75, v.z);
-        v.body.quaternion.setFromEuler(0, v.yaw, 0);
       } else {
-        // Coarse mid/far progression: zero collision checks, physics parked off-world
         v.speed = v.maxSpeed * 0.85;
         v.progress += (v.speed * dt) / segLen;
         v.body.position.set(0, -140, 0);
       }
 
       if (v.progress >= 1) {
+        const overflowMeters = (v.progress - 1) * segLen;
         this.advanceNode(v);
-        const length = Math.max(0.01, Math.hypot(v.toNode.x - v.fromNode.x, v.toNode.z - v.fromNode.z));
-        fwdX = (v.toNode.x - v.fromNode.x) / length;
-        fwdZ = (v.toNode.z - v.fromNode.z) / length;
+        const nextLen = Math.max(0.5, Math.hypot(v.toNode.x - v.fromNode.x, v.toNode.z - v.fromNode.z));
+        v.progress = THREE.MathUtils.clamp(overflowMeters / nextLen, 0, 0.45);
+        fwdX = (v.toNode.x - v.fromNode.x) / nextLen;
+        fwdZ = (v.toNode.z - v.fromNode.z) / nextLen;
       }
 
-      // Rajkot left-hand lane offset (+2.0m to the left of travel vector) + overtake offset
-      const leftX = fwdZ;
-      const leftZ = -fwdX;
-      const laneOffset = 2.0 + v.passOffset;
+      const curSegLen = Math.max(0.5, Math.hypot(v.toNode.x - v.fromNode.x, v.toNode.z - v.fromNode.z));
+      const laneOffset = this.computeLaneOffset(v, v.curEdge);
+      const targetPt = this.computeWorldPoint(v.fromNode, v.toNode, v.curEdge, v.progress, laneOffset);
 
-      v.x = v.fromNode.x + (v.toNode.x - v.fromNode.x) * v.progress + leftX * laneOffset;
-      v.z = v.fromNode.z + (v.toNode.z - v.fromNode.z) * v.progress + leftZ * laneOffset;
-      const roadY = v.fromNode.y+(v.toNode.y-v.fromNode.y)*v.progress;
-      const pitch = -Math.atan2(v.toNode.y-v.fromNode.y, Math.hypot(v.toNode.x-v.fromNode.x,v.toNode.z-v.fromNode.z));
-      const targetYaw = Math.atan2(fwdX, fwdZ);
+      // Smooth corner transition over the entry span of each new road segment (eliminates sharp curb-cutting)
+      let posX = targetPt.x;
+      let posZ = targetPt.z;
+      const distIntoSeg = v.progress * curSegLen;
+      if (v.enterBlendDist > 0.2 && distIntoSeg < v.enterBlendDist) {
+        const u = distIntoSeg / v.enterBlendDist;
+        const smooth = u * u * (3 - 2 * u);
+        const projectedX = v.enterX + targetPt.fwdX * distIntoSeg;
+        const projectedZ = v.enterZ + targetPt.fwdZ * distIntoSeg;
+        posX = projectedX + (targetPt.x - projectedX) * smooth;
+        posZ = projectedZ + (targetPt.z - projectedZ) * smooth;
+      }
+
+      const stepDx = posX - v.x;
+      const stepDz = posZ - v.z;
+      const stepLen = Math.hypot(stepDx, stepDz);
+      v.x = posX;
+      v.z = posZ;
+
+      const pitch = -Math.atan2(
+        v.toNode.y - v.fromNode.y,
+        Math.hypot(v.toNode.x - v.fromNode.x, v.toNode.z - v.fromNode.z)
+      );
+      const targetYaw = stepLen > 0.04 ? Math.atan2(stepDx, stepDz) : Math.atan2(targetPt.fwdX, targetPt.fwdZ);
       let yawDiff = targetYaw - v.yaw;
       while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
       while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
-      v.yaw += yawDiff * (1 - Math.exp(-8 * dt));
+      v.yaw += yawDiff * (1 - Math.exp(-9.5 * dt));
+
+      // Motorcycle lean slightly into curves
+      const targetLean = v.kind === 'moto' ? THREE.MathUtils.clamp(-yawDiff * 0.65, -0.28, 0.28) : 0;
+      v.leanAngle = THREE.MathUtils.damp(v.leanAngle, targetLean, 8, dt);
 
       const activeIndicator =
-        v.overtakeTimer > 0 ? 1 : v.progress < 0.22 ? v.turnIndicator : Math.abs(yawDiff) > 0.28 ? (yawDiff > 0 ? -1 : 1) : 0;
+        v.overtakeTimer > 0 ? -1 : v.progress < 0.25 ? v.turnIndicator : Math.abs(yawDiff) > 0.25 ? (yawDiff > 0 ? -1 : 1) : 0;
 
       v.mesh.visible = distPlayer < VISUAL_DIST;
       if (v.mesh.visible) {
-        v.mesh.position.set(v.x, roadY+(v.asset ? 0 : 0.45), v.z);
-        v.mesh.rotation.set(pitch,v.yaw,0,'YXZ');
+        v.mesh.position.set(v.x, targetPt.y + (v.asset ? 0 : 0.45), v.z);
+        v.mesh.rotation.set(pitch, v.yaw, v.leanAngle, 'YXZ');
         v.headMat.emissiveIntensity = 0.2 + nightFactor * 2.2;
         if (v.asset) {
           v.asset.update(distPlayer, nightFactor, v.tailMat.emissiveIntensity > 1, false, activeIndicator, this.elapsed, v.asset.emergency);
@@ -906,28 +1089,38 @@ export class TrafficSystem {
         }
       }
       if (isFullDetail) {
-        v.body.position.set(v.x, roadY+0.75, v.z);
+        v.body.position.set(v.x, targetPt.y + 0.75, v.z);
         v.body.quaternion.setFromEuler(pitch, v.yaw, 0, 'YXZ');
         v.body.aabbNeedsUpdate = true;
       }
 
       if (distPlayer > RECYCLE_DIST) {
-        const near = this.pickNodeNear(playerPos.x, playerPos.z, 135, 320);
-        if (near && near.edges.length > 0) {
-          const edge = near.edges[Math.floor(Math.random() * near.edges.length)];
-          const next = this.mapLoader.getGraph().get(edge.to);
-          if (next) {
-            v.fromNode = near;
-            v.toNode = next;
-            v.prevKey = near.key;
-            v.progress = 0;
-          }
+        for (let attempt = 0; attempt < 16; attempt++) {
+          const near = this.pickNodeNear(playerPos.x, playerPos.z, 130, 320);
+          if (!near) continue;
+          const pick = this.pickValidEdge(near, v.kind);
+          if (!pick) continue;
+          const pt = this.computeWorldPoint(near, pick.next, pick.edge, 0.15, this.computeLaneOffset(v, pick.edge));
+          if (!this.isSafeRoadPosition(pt.x, pt.z, 1.4, 24)) continue;
+          if (this.traffic.some((other) => other !== v && Math.hypot(other.x - pt.x, other.z - pt.z) < 12)) continue;
+
+          v.fromNode = near;
+          v.toNode = pick.next;
+          v.curEdge = pick.edge;
+          v.prevKey = near.key;
+          v.progress = 0.15;
+          v.enterX = pt.x;
+          v.enterZ = pt.z;
+          v.enterBlendDist = 0;
+          v.x = pt.x;
+          v.z = pt.z;
+          v.yaw = Math.atan2(pt.fwdX, pt.fwdZ);
+          break;
         }
       }
     }
     this.nearbyCount = nearTraffic;
 
-    // 2. Distance LOD / shadow culling on parked roadside vehicles
     for (const pk of this.parked) {
       const d = Math.hypot(pk.x - playerPos.x, pk.z - playerPos.z);
       pk.mesh.visible = d < 220;
@@ -937,45 +1130,78 @@ export class TrafficSystem {
     }
   }
 
-  private advanceNode(agent: {
-    fromNode: RoadNode;
-    toNode: RoadNode;
-    prevKey: string;
-    progress: number;
-    segWidth?: number;
-    turnIndicator?: number;
-  }): void {
-    agent.progress = 0;
+  private advanceNode(agent: AiVehicle): void {
+    agent.enterX = agent.x;
+    agent.enterZ = agent.z;
+
     const current = agent.toNode;
     const graph = this.mapLoader.getGraph();
-    const safeEdges = current.edges.filter((e) => {
-      const n = graph.get(e.to);
-      return n ? !isRestrictedAirsideOrRailZone(n.x, n.z) : false;
-    });
-    const base = safeEdges.length > 0 ? safeEdges : current.edges;
-    const candidates = base.filter((e) => e.to !== agent.prevKey);
-    const pool = candidates.length > 0 ? candidates : base;
-    if (pool.length === 0) return;
+    const oldDx = current.x - agent.fromNode.x;
+    const oldDz = current.z - agent.fromNode.z;
+    const oldLen = Math.max(0.1, Math.hypot(oldDx, oldDz));
+    const oldUx = oldDx / oldLen;
+    const oldUz = oldDz / oldLen;
 
-    const chosen = pool[Math.floor(Math.random() * pool.length)];
-    const nextNode = graph.get(chosen.to);
-    if (!nextNode) return;
+    const candidates: Array<{ edge: RoadEdge; next: RoadNode; cosTurn: number; sinTurn: number; weight: number }> = [];
+    for (const e of current.edges) {
+      if (!isTrafficRoadEdge(e)) continue;
+      if (e.to === agent.prevKey) continue;
+      const next = graph.get(e.to);
+      if (!next || isRestrictedAirsideOrRailZone(next.x, next.z)) continue;
+      // Enforce elevation/layer continuity on bridges and underbridges
+      if (Math.abs(next.y - current.y) > 2.4) continue;
+      if (e.bridge !== agent.curEdge.bridge && Math.abs(next.y - current.y) < 0.1 && e.layer !== agent.curEdge.layer) continue;
 
-    if ('segWidth' in agent) agent.segWidth = chosen.width;
-    if ('turnIndicator' in agent) {
-      const oldDx = current.x - agent.fromNode.x;
-      const oldDz = current.z - agent.fromNode.z;
-      const newDx = nextNode.x - current.x;
-      const newDz = nextNode.z - current.z;
-      const cross = oldDx * newDz - oldDz * newDx;
-      const norm = Math.max(0.1, Math.hypot(oldDx, oldDz) * Math.hypot(newDx, newDz));
-      const sinTurn = cross / norm;
-      agent.turnIndicator = sinTurn > 0.35 ? 1 : sinTurn < -0.35 ? -1 : 0;
+      const ndx = next.x - current.x;
+      const ndz = next.z - current.z;
+      const nLen = Math.max(0.1, Math.hypot(ndx, ndz));
+      const cosTurn = (oldUx * ndx + oldUz * ndz) / nLen;
+      const sinTurn = (oldUx * ndz - oldUz * ndx) / nLen;
+      // Disallow unrealistic > 123 deg U-turns in normal junction scoring
+      if (cosTurn < -0.55) continue;
+
+      let w = cosTurn > 0.72 ? 3.2 : cosTurn > 0.15 ? 1.5 : 0.7;
+      if (agent.kind === 'bus' && e.width < 6.5) w *= 0.15;
+      if (e.roadName && e.roadName === agent.curEdge.roadName) w *= 1.8;
+      candidates.push({ edge: e, next, cosTurn, sinTurn, weight: w });
     }
 
+    // Dead-end turnaround fallback ONLY if zero valid forward/turning traffic edges exist
+    let chosen = candidates.length > 0 ? candidates[0] : null;
+    if (candidates.length > 1) {
+      let totalW = 0;
+      for (const c of candidates) totalW += c.weight;
+      let r = Math.random() * totalW;
+      for (const c of candidates) {
+        r -= c.weight;
+        if (r <= 0) {
+          chosen = c;
+          break;
+        }
+      }
+    } else if (!chosen) {
+      for (const e of current.edges) {
+        if (!isTrafficRoadEdge(e)) continue;
+        const next = graph.get(e.to);
+        if (!next) continue;
+        chosen = { edge: e, next, cosTurn: -1, sinTurn: 0, weight: 1 };
+        break;
+      }
+    }
+
+    if (!chosen) {
+      agent.progress = 0;
+      return;
+    }
+
+    agent.turnIndicator = chosen.sinTurn > 0.35 ? -1 : chosen.sinTurn < -0.35 ? 1 : 0;
+    const segLen = Math.max(1, Math.hypot(chosen.next.x - current.x, chosen.next.z - current.z));
+    agent.enterBlendDist = Math.min(6.8, segLen * 0.42);
+    agent.curEdge = chosen.edge;
     agent.prevKey = agent.fromNode.key;
     agent.fromNode = current;
-    agent.toNode = nextNode;
+    agent.toNode = chosen.next;
+    agent.progress = 0;
   }
 
   private pickRandomNode(): RoadNode | null {
@@ -995,10 +1221,10 @@ export class TrafficSystem {
     let chosen: RoadNode | null = null;
     for (const n of candidates) {
       if (isRestrictedAirsideOrRailZone(n.x, n.z)) continue;
+      if (!n.edges.some((e) => isTrafficRoadEdge(e))) continue;
       const dSq = (n.x - x) * (n.x - x) + (n.z - z) * (n.z - z);
       if (dSq < minSq) continue;
       count++;
-      // Reservoir sampling: uniform pick among valid nodes in one pass
       if (Math.random() * count < 1) chosen = n;
     }
     return chosen;
@@ -1060,6 +1286,17 @@ export class TrafficSystem {
       });
       this.carBodyMats.set(carColor, bodyMat);
     }
+
+    if (kind === 'moto') {
+      const body = new THREE.Mesh(assets.moto.body, bodyMat);
+      body.castShadow = true;
+      const wheels = new THREE.Mesh(assets.moto.wheels, this.wheelMat);
+      const hl = new THREE.Mesh(assets.moto.head, headMat);
+      const tl = new THREE.Mesh(assets.moto.tail, tailMat);
+      group.add(body, wheels, hl, tl);
+      return { group, headMat, tailMat, halfExtents: new CANNON.Vec3(0.38, 0.52, 0.95) };
+    }
+
     const carMesh = new THREE.Mesh(assets.car.body, bodyMat);
     carMesh.castShadow = true;
     const top = new THREE.Mesh(assets.car.glass, this.aiGlassMat);

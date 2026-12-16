@@ -9,13 +9,36 @@ import type {
 import { ChunkCache } from './ChunkCache';
 import { ManualCorrectionsStore } from './ManualCorrections';
 
+export interface RoadEdge {
+  to: string;
+  dist: number;
+  roadName: string;
+  width: number;
+  highway: string;
+  oneway: boolean;
+  roundabout: boolean;
+  bridge: boolean;
+  layer: number;
+}
+
 export interface RoadNode {
   key: string;
   x: number;
   z: number;
   y: number;
-  edges: { to: string; dist: number; roadName: string; width: number }[];
+  edges: RoadEdge[];
 }
+
+export const TRAFFIC_HIGHWAYS = new Set([
+  'motorway',
+  'trunk',
+  'primary',
+  'secondary',
+  'tertiary',
+  'unclassified',
+  'residential',
+  'living_street',
+]);
 
 const SPATIAL_CELL = 500;
 const NODE_CELL = 50;
@@ -422,6 +445,12 @@ export class MapLoader {
       return;
     }
 
+    const hw = road.highway || 'residential';
+    const isRoundabout = Boolean(road.roundabout);
+    const isOneway = Boolean(road.oneway || isRoundabout || hw === 'motorway');
+    const isBridge = Boolean(road.bridge);
+    const layer = road.layer ?? 0;
+
     for (let i = 0; i < road.points.length - 1; i++) {
       const [x1, z1] = road.points[i];
       const [x2, z2] = road.points[i + 1];
@@ -430,20 +459,40 @@ export class MapLoader {
 
       const identity = (index: number) => road.nodeIds?.[index] !== undefined
         ? `osm:${road.nodeIds[index]}`
-        : `legacy:${road.layer}:${road.bridge}:${road.tunnel ?? 'no'}:${road.points[index].join(',')}`;
+        : `legacy:${layer}:${isBridge}:${road.tunnel ?? 'no'}:${road.points[index].join(',')}`;
       const n1 = this.getOrCreateNode(x1, z1, road.elevations?.[i] ?? 0, identity(i));
-      const n2 = this.getOrCreateNode(x2, z2, road.elevations?.[i+1] ?? 0, identity(i+1));
+      const n2 = this.getOrCreateNode(x2, z2, road.elevations?.[i + 1] ?? 0, identity(i + 1));
       if (n1.key === n2.key) continue;
 
       const edgeDist = Math.hypot(n2.x - n1.x, n2.z - n1.z);
       if (edgeDist < 0.3) continue;
 
-      if (!road.onewayReverse) {
-        n1.edges.push({ to: n2.key, dist: edgeDist, roadName: road.name, width: road.width });
+      if (!road.onewayReverse && !n1.edges.some((e) => e.to === n2.key && e.layer === layer)) {
+        n1.edges.push({
+          to: n2.key,
+          dist: edgeDist,
+          roadName: road.name,
+          width: road.width,
+          highway: hw,
+          oneway: isOneway,
+          roundabout: isRoundabout,
+          bridge: isBridge,
+          layer,
+        });
         this.graphEdgeCount++;
       }
-      if (!road.oneway || road.onewayReverse) {
-        n2.edges.push({ to: n1.key, dist: edgeDist, roadName: road.name, width: road.width });
+      if ((!isOneway || road.onewayReverse) && !n2.edges.some((e) => e.to === n1.key && e.layer === layer)) {
+        n2.edges.push({
+          to: n1.key,
+          dist: edgeDist,
+          roadName: road.name,
+          width: road.width,
+          highway: hw,
+          oneway: isOneway,
+          roundabout: isRoundabout,
+          bridge: isBridge,
+          layer,
+        });
         this.graphEdgeCount++;
       }
     }

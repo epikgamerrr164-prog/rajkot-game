@@ -43,6 +43,7 @@ export interface FleetVehicleSpec {
   topSpeedKmh: number;
   chaseDistance?: number;
   isEmergency?: boolean;
+  playerDrivable?: boolean;
   wheels: [number, number, number][];
 }
 
@@ -50,6 +51,7 @@ export interface DrivableVehicle {
   id: string;
   label: string;
   kind: VehicleKind;
+  playerDrivable: boolean;
   chassisBody: CANNON.Body;
   vehicle: CANNON.RaycastVehicle;
   meshGroup: THREE.Group;
@@ -78,6 +80,7 @@ export interface DrivableVehicle {
   chaseDistance?: number;
   hideDriver?: boolean;
   indicator?: number;
+  manualIndicator?: number;
   indicatorMats?: [THREE.MeshStandardMaterial, THREE.MeshStandardMaterial];
 }
 
@@ -155,7 +158,9 @@ export class VehicleManager {
         const direction = e.code === 'Comma' ? -1 : e.code === 'Period' ? 1 : e.code === 'Slash' ? 2 : undefined;
         if (direction !== undefined) {
           e.preventDefault();
-          this.activeVehicle.indicator = this.activeVehicle.indicator === direction ? 0 : direction;
+          const next = this.activeVehicle.manualIndicator === direction ? 0 : direction;
+          this.activeVehicle.manualIndicator = next;
+          this.activeVehicle.indicator = next;
         }
         if (e.code === 'KeyU' && this.activeVehicle.isEmergency) {
           e.preventDefault();
@@ -290,6 +295,10 @@ export class VehicleManager {
     return this.vehicles;
   }
 
+  public getDrivableVehicles(): DrivableVehicle[] {
+    return this.vehicles.filter((v) => v.playerDrivable);
+  }
+
   public spawnFleetVehicle(spec: FleetVehicleSpec): DrivableVehicle {
     const [hx, hy, hz] = spec.halfExtents;
     const chassisBody = new CANNON.Body({
@@ -352,6 +361,7 @@ export class VehicleManager {
       id: spec.id,
       label: spec.label,
       kind: spec.kind,
+      playerDrivable: Boolean(spec.playerDrivable),
       assetKey: spec.assetKey,
       audioProfile: spec.audioProfile,
       isEmergency: Boolean(spec.isEmergency),
@@ -484,7 +494,8 @@ export class VehicleManager {
     z: number,
     yaw = 0,
     colorHex = 0xf8fafc,
-    isCab = false
+    isCab = false,
+    playerDrivable = true
   ): DrivableVehicle {
     const chassisShape = new CANNON.Box(new CANNON.Vec3(0.92, 0.42, 2.08));
     const chassisBody = new CANNON.Body({
@@ -833,6 +844,7 @@ export class VehicleManager {
       id,
       label,
       kind: 'car',
+      playerDrivable,
       chassisBody,
       vehicle,
       meshGroup,
@@ -863,7 +875,8 @@ export class VehicleManager {
     x: number,
     z: number,
     yaw = 0,
-    colorHex = 0xdc2626
+    colorHex = 0xdc2626,
+    playerDrivable = true
   ): DrivableVehicle {
     const chassisBody = new CANNON.Body({
       mass: 260,
@@ -983,6 +996,7 @@ export class VehicleManager {
       id,
       label,
       kind: 'motorcycle',
+      playerDrivable,
       chassisBody,
       vehicle,
       meshGroup,
@@ -1142,6 +1156,7 @@ export class VehicleManager {
       id,
       label,
       kind: 'autorickshaw',
+      playerDrivable: false,
       chassisBody,
       vehicle,
       meshGroup,
@@ -1210,6 +1225,7 @@ export class VehicleManager {
     let nearest: DrivableVehicle | null = null;
     let bestD = 5.2;
     for (const v of this.vehicles) {
+      if (!v.playerDrivable) continue;
       const p = v.chassisBody.position;
       const d = Math.hypot(p.x - playerPos.x, p.y - playerPos.y, p.z - playerPos.z);
       if (d < bestD) {
@@ -1236,7 +1252,7 @@ export class VehicleManager {
 
   public enterVehicleById(id: string, x?: number, y?: number, z?: number, yaw?: number): DrivableVehicle | null {
     const v = this.vehicles.find((item) => item.id === id);
-    if (!v) return null;
+    if (!v || !v.playerDrivable) return null;
     if (x !== undefined && y !== undefined && z !== undefined) {
       v.chassisBody.position.set(x, y, z);
       v.chassisBody.velocity.set(0, 0, 0);
@@ -1410,6 +1426,11 @@ export class VehicleManager {
 
       active.tailLightMat.emissiveIntensity = isBraking ? 3.2 : 0.35 + nightFactor * 0.9;
       active.reverseLightMat.emissiveIntensity = isReversing ? 2.4 : 0.0;
+      if (!active.manualIndicator) {
+        active.indicator = Math.abs(steerInput) > 0.25 ? (steerInput > 0 ? -1 : 1) : 0;
+      } else {
+        active.indicator = active.manualIndicator;
+      }
     } else {
       this.lastBraking = false;
       this.lastReversing = false;

@@ -103,6 +103,7 @@ async function initGame(): Promise<void> {
   const atmosphere = new AtmosphereSystem(scene, renderer, sunLight, hemiLight);
   const weather = new WeatherSystem(scene, sound);
   const traffic = new TrafficSystem(scene, physics, mapLoader, sound);
+  traffic.setFenceColliders(cityBuilder.fenceColliders);
   const pedestrians = new PedestrianManager(scene, mapLoader, sound);
   pedestrians.setFenceColliders(cityBuilder.fenceColliders);
   const shops = new ShopSystem(scene);
@@ -608,141 +609,27 @@ async function initGame(): Promise<void> {
   const sideX = Math.cos(spawnRoad.heading);
   const sideZ = -Math.sin(spawnRoad.heading);
 
-  const yagnikSpot = mapLoader.findNearestRoadInfo(240, 220, true);
-  const shastriSpot = mapLoader.findNearestRoadInfo(730, 120, true);
-
+  // Explicit player-drivable roster: ONLY two designated vehicles (one realistic hatchback & one realistic motorcycle).
+  // Diverse city cars, SUVs, buses, trucks, auto-rickshaws, scooters & emergency vehicles remain active in TrafficSystem.
   vehicles.spawnCar(
     'car-hatch',
-    'Rajkot Compact (legacy model)',
+    'Rajkot Compact (Hatch)',
     spawnRoad.x + fwdX * 5.0 + sideX * 1.4,
     spawnRoad.z + fwdZ * 5.0 + sideZ * 1.4,
     spawnRoad.heading,
-    0xf8fafc
-  );
-  vehicles.spawnMotorcycle(
-    'bike-sport',
-    'Rajkot 350cc Street',
-    spawnRoad.x - fwdX * 5.5 + sideX * 1.2,
-    spawnRoad.z - fwdZ * 5.5 + sideZ * 1.2,
-    spawnRoad.heading,
-    0xdc2626
-  );
-  vehicles.spawnAutoRickshaw(
-    'auto-racecourse',
-    'Rajkot Auto-Rickshaw',
-    spawnRoad.x + fwdX * 11.5 - sideX * 1.4,
-    spawnRoad.z + fwdZ * 11.5 - sideZ * 1.4,
-    spawnRoad.heading
-  );
-  vehicles.spawnCar(
-    'car-cab',
-    'Rajkot Kaali-Peeli Cab',
-    yagnikSpot.x,
-    yagnikSpot.z,
-    yagnikSpot.heading,
-    0xfacc15,
+    0xf8fafc,
+    false,
     true
   );
   vehicles.spawnMotorcycle(
-    'bike-commuter',
-    'City Commuter 150',
-    shastriSpot.x,
-    shastriSpot.z,
-    shastriSpot.heading,
-    0x0284c7
+    'bike-sport',
+    'Street Naked 390',
+    spawnRoad.x - fwdX * 5.5 + sideX * 1.2,
+    spawnRoad.z - fwdZ * 5.5 + sideZ * 1.2,
+    spawnRoad.heading,
+    0xdc2626,
+    true
   );
-  vehicles.spawnAutoRickshaw(
-    'auto-yagnik',
-    'Yagnik Rd Auto-Rickshaw',
-    yagnikSpot.x + 6,
-    yagnikSpot.z - 4,
-    yagnikSpot.heading
-  );
-
-  // Extended realistic Indian fleet placed along Race Course Ring Road, Yagnik Rd & Shastri Maidan
-  const placeAlong = (distAhead: number, lateral: number) => ({
-    x: spawnRoad.x + fwdX * distAhead + sideX * lateral,
-    z: spawnRoad.z + fwdZ * distAhead + sideZ * lateral,
-  });
-  vehicles.spawnFleetVehicle({
-    id: 'hatch-sport', label: 'Sport Hot-Hatch (Red)', assetKey: 'hatchback_sport', kind: 'car', audioProfile: 'sport',
-    ...placeAlong(20, 1.5), yaw: spawnRoad.heading, mass: 1140, halfExtents: [0.95, 0.42, 2.01], chassisOffsetY: 0.24,
-    wheelRadius: 0.33, suspensionStiffness: 52, suspensionRestLength: 0.29, maxSuspensionTravel: 0.22,
-    gripFront: 4.1, gripRear: 3.7, maxSteer: 0.56, engineForce: 5100, brakeForce: 96, topSpeedKmh: 168,
-    wheels: [[-0.80, -0.10, 1.15], [0.80, -0.10, 1.15], [-0.82, -0.10, -1.08], [0.82, -0.10, -1.08]],
-  });
-  vehicles.spawnFleetVehicle({
-    id: 'scooter-activa', label: 'City Commuter Scooter', assetKey: 'scooter', kind: 'motorcycle', audioProfile: 'scooter',
-    ...placeAlong(-12, 1.6), yaw: spawnRoad.heading, mass: 112, halfExtents: [0.36, 0.44, 0.92], chassisOffsetY: 0.20,
-    wheelRadius: 0.22, suspensionStiffness: 42, suspensionRestLength: 0.22, maxSuspensionTravel: 0.16,
-    gripFront: 3.6, gripRear: 3.4, maxSteer: 0.52, engineForce: 820, brakeForce: 28, topSpeedKmh: 84, chaseDistance: 4.8,
-    wheels: [[0, -0.12, 0.68], [0, -0.12, -0.60]],
-  });
-  vehicles.spawnFleetVehicle({
-    id: 'bike-cruiser-rc', label: 'Classic Cruiser 350', assetKey: 'bike_cruiser', kind: 'motorcycle', audioProfile: 'motorcycle',
-    ...placeAlong(-27, 1.6), yaw: spawnRoad.heading, mass: 195, halfExtents: [0.38, 0.48, 1.04], chassisOffsetY: 0.22,
-    wheelRadius: 0.31, suspensionStiffness: 44, suspensionRestLength: 0.26, maxSuspensionTravel: 0.18,
-    gripFront: 3.7, gripRear: 3.5, maxSteer: 0.50, engineForce: 1450, brakeForce: 40, topSpeedKmh: 128, chaseDistance: 5.2,
-    wheels: [[0, -0.10, 0.74], [0, -0.10, -0.77]],
-  });
-  vehicles.spawnFleetVehicle({
-    id: 'suv-scorpio', label: 'Rajkot Black SUV', assetKey: 'suv_scorpio', kind: 'car', audioProfile: 'suv',
-    ...placeAlong(29, -1.6), yaw: spawnRoad.heading, mass: 1850, halfExtents: [0.98, 0.56, 2.24], chassisOffsetY: 0.30,
-    wheelRadius: 0.40, suspensionStiffness: 44, suspensionRestLength: 0.38, maxSuspensionTravel: 0.30,
-    gripFront: 3.5, gripRear: 3.3, maxSteer: 0.50, engineForce: 6400, brakeForce: 110, topSpeedKmh: 152, chaseDistance: 8.6,
-    wheels: [[-0.80, -0.12, 1.40], [0.80, -0.12, 1.40], [-0.80, -0.12, -1.27], [0.80, -0.12, -1.27]],
-  });
-  vehicles.spawnFleetVehicle({
-    id: 'suv-4x4', label: 'Off-Road 4x4 Jeep', assetKey: 'suv_4x4', kind: 'car', audioProfile: 'suv',
-    ...placeAlong(-20, -1.5), yaw: spawnRoad.heading, mass: 1710, halfExtents: [0.94, 0.56, 1.98], chassisOffsetY: 0.30,
-    wheelRadius: 0.41, suspensionStiffness: 40, suspensionRestLength: 0.40, maxSuspensionTravel: 0.34,
-    gripFront: 3.6, gripRear: 3.5, maxSteer: 0.54, engineForce: 6000, brakeForce: 102, topSpeedKmh: 138, chaseDistance: 8.2,
-    wheels: [[-0.78, -0.10, 1.20], [0.78, -0.10, 1.20], [-0.78, -0.10, -1.11], [0.78, -0.10, -1.11]],
-  });
-  vehicles.spawnFleetVehicle({
-    id: 'suv-fortuner', label: 'White Executive SUV', assetKey: 'suv_fortuner', kind: 'car', audioProfile: 'suv',
-    ...placeAlong(38, 1.6), yaw: spawnRoad.heading, mass: 2050, halfExtents: [0.98, 0.54, 2.34], chassisOffsetY: 0.28,
-    wheelRadius: 0.39, suspensionStiffness: 46, suspensionRestLength: 0.36, maxSuspensionTravel: 0.28,
-    gripFront: 3.6, gripRear: 3.4, maxSteer: 0.50, engineForce: 7200, brakeForce: 118, topSpeedKmh: 162, chaseDistance: 8.8,
-    wheels: [[-0.79, -0.12, 1.48], [0.79, -0.12, 1.48], [-0.79, -0.12, -1.31], [0.79, -0.12, -1.31]],
-  });
-  vehicles.spawnFleetVehicle({
-    id: 'police-patrol', label: 'Gujarat Police Patrol (U: Siren)', assetKey: 'police', kind: 'car', audioProfile: 'suv',
-    ...placeAlong(48, -1.6), yaw: spawnRoad.heading, mass: 1820, halfExtents: [0.96, 0.56, 2.20], chassisOffsetY: 0.30,
-    wheelRadius: 0.39, suspensionStiffness: 48, suspensionRestLength: 0.36, maxSuspensionTravel: 0.28,
-    gripFront: 3.8, gripRear: 3.5, maxSteer: 0.53, engineForce: 6800, brakeForce: 115, topSpeedKmh: 165, chaseDistance: 8.6,
-    isEmergency: true,
-    wheels: [[-0.80, -0.12, 1.30], [0.80, -0.12, 1.30], [-0.80, -0.12, -1.36], [0.80, -0.12, -1.36]],
-  });
-  vehicles.spawnFleetVehicle({
-    id: 'ambulance-108', label: '108 Emergency Ambulance (U: Siren)', assetKey: 'ambulance', kind: 'car', audioProfile: 'suv',
-    ...placeAlong(59, 1.6), yaw: spawnRoad.heading, mass: 2450, halfExtents: [1.02, 0.72, 2.55], chassisOffsetY: 0.38,
-    wheelRadius: 0.40, suspensionStiffness: 50, suspensionRestLength: 0.38, maxSuspensionTravel: 0.28,
-    gripFront: 3.3, gripRear: 3.2, maxSteer: 0.48, engineForce: 7400, brakeForce: 122, topSpeedKmh: 132, chaseDistance: 9.6,
-    isEmergency: true,
-    wheels: [[-0.82, -0.16, 1.72], [0.82, -0.16, 1.72], [-0.82, -0.16, -1.41], [0.82, -0.16, -1.41]],
-  });
-  vehicles.spawnFleetVehicle({
-    id: 'sedan-classic-rc', label: 'Classic Rajkot Sedan', assetKey: 'sedan_classic', kind: 'car', audioProfile: 'car',
-    ...placeAlong(66, -1.6), yaw: spawnRoad.heading, mass: 1280, halfExtents: [0.90, 0.44, 2.12], chassisOffsetY: 0.24,
-    wheelRadius: 0.34, suspensionStiffness: 42, suspensionRestLength: 0.30, maxSuspensionTravel: 0.24,
-    gripFront: 3.4, gripRear: 3.1, maxSteer: 0.50, engineForce: 4100, brakeForce: 84, topSpeedKmh: 126, chaseDistance: 7.8,
-    wheels: [[-0.78, -0.10, 1.43], [0.78, -0.10, 1.43], [-0.78, -0.10, -1.13], [0.78, -0.10, -1.13]],
-  });
-  vehicles.spawnFleetVehicle({
-    id: 'city-bus', label: 'Gujarat ST City Bus', assetKey: 'bus', kind: 'car', audioProfile: 'bus',
-    ...placeAlong(78, 1.5), yaw: spawnRoad.heading, mass: 6800, halfExtents: [1.22, 0.92, 3.65], chassisOffsetY: 0.56,
-    wheelRadius: 0.50, suspensionStiffness: 58, suspensionRestLength: 0.42, maxSuspensionTravel: 0.28,
-    gripFront: 3.0, gripRear: 3.1, maxSteer: 0.44, engineForce: 15500, brakeForce: 260, topSpeedKmh: 88, chaseDistance: 12.2,
-    wheels: [[-0.82, -0.18, 2.06], [0.82, -0.18, 2.06], [-0.80, -0.18, -1.72], [0.80, -0.18, -1.72]],
-  });
-  vehicles.spawnFleetVehicle({
-    id: 'cargo-truck', label: 'Indian Cargo Truck', assetKey: 'truck', kind: 'car', audioProfile: 'truck',
-    ...placeAlong(-38, 1.5), yaw: spawnRoad.heading, mass: 5900, halfExtents: [1.18, 0.94, 3.15], chassisOffsetY: 0.58,
-    wheelRadius: 0.49, suspensionStiffness: 56, suspensionRestLength: 0.42, maxSuspensionTravel: 0.28,
-    gripFront: 2.9, gripRear: 3.1, maxSteer: 0.45, engineForce: 13800, brakeForce: 240, topSpeedKmh: 82, chaseDistance: 11.4,
-    wheels: [[-0.88, -0.18, 1.77], [0.88, -0.18, 1.77], [-0.88, -0.18, -1.88], [0.88, -0.18, -1.88]],
-  });
 
   applyGameSettings(gameSettings);
 
@@ -965,7 +852,7 @@ async function initGame(): Promise<void> {
     const pPos = player.getPosition();
     let nearVehicle = false;
     if (!activeV) {
-      for (const v of vehicles.getVehicles()) {
+      for (const v of vehicles.getDrivableVehicles()) {
         if (Math.hypot(v.chassisBody.position.x - pPos.x, v.chassisBody.position.z - pPos.z) < 5.5) {
           nearVehicle = true;
           break;
@@ -1271,15 +1158,18 @@ async function initGame(): Promise<void> {
       return m;
     },
     getVehiclesList: () =>
-      vehicles.getVehicles().map((v) => ({
+      vehicles.getDrivableVehicles().map((v) => ({
         id: v.id,
         label: v.label,
         assetKey: v.assetKey ?? v.asset?.key ?? null,
         imported: Boolean(v.asset),
         kind: v.kind,
+        playerDrivable: v.playerDrivable,
         x: v.meshGroup.position.x,
         z: v.meshGroup.position.z,
       })),
+    getTrafficSnapshot: () => traffic.getTrafficSnapshot(),
+    getParkedTrafficCount: () => traffic.getParkedCount(),
     getActiveVehicle: () => vehicles.getActiveVehicle()?.id ?? null,
     getActiveVehicleState: () => {
       const av = vehicles.getActiveVehicle();
@@ -1629,9 +1519,9 @@ async function initGame(): Promise<void> {
             if (npcNear) {
               prompt = `[${gameSettings.controls.bindings.talk.replace('Key', '')}] Talk to ${npcNear.name} (${npcNear.roleLabel})`;
             } else {
-              // Check nearest vehicle within 5.2m
+              // Check nearest player-drivable vehicle within 5.2m
               const pPos = player.getPosition();
-              for (const v of vehicles.getVehicles()) {
+              for (const v of vehicles.getDrivableVehicles()) {
                 const d = Math.hypot(v.chassisBody.position.x - pPos.x, v.chassisBody.position.z - pPos.z);
                 if (d < 5.2) {
                   prompt = `[${gameSettings.controls.bindings.interact.replace('Key', '')}] Drive ${v.label}`;
