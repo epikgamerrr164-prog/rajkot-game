@@ -16,6 +16,7 @@ export class PhysicsWorld {
   public readonly playerMaterial: CANNON.Material;
 
   private readonly fixedTimeStep = 1 / 60;
+  private groundBody: CANNON.Body;
 
   constructor() {
     this.world = new CANNON.World({
@@ -65,6 +66,25 @@ export class PhysicsWorld {
     groundBody.addShape(new CANNON.Plane());
     groundBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
     this.world.addBody(groundBody);
+    this.groundBody = groundBody;
+  }
+
+  public replaceGround(boxes: number[][], triangles: number[][][]): void {
+    this.world.removeBody(this.groundBody);
+    for (const [x,z,hx,hz] of boxes) this.addStaticBox(x,-0.5,z,hx,0.5,hz,0,0,COLLISION_GROUPS.GROUND);
+    for (const tri of triangles) {
+      const cx = tri.reduce((s,p)=>s+p[0],0)/3, cz = tri.reduce((s,p)=>s+p[1],0)/3;
+      const vertices = [-1,0].flatMap(y => tri.map(p => new CANNON.Vec3(p[0]-cx,y+0.5,p[1]-cz)));
+      const faces = [[0,1,2],[3,5,4],[0,3,4,1],[1,4,5,2],[2,5,3,0]];
+      for (const f of faces) {
+        const a=vertices[f[0]];
+        if (vertices[f[1]].vsub(a).cross(vertices[f[2]].vsub(a)).dot(a)<0) f.reverse();
+      }
+      const body = new CANNON.Body({mass:0,material:this.groundMaterial,collisionFilterGroup:COLLISION_GROUPS.GROUND});
+      body.position.set(cx,-0.5,cz);
+      body.addShape(new CANNON.ConvexPolyhedron({vertices,faces}));
+      this.world.addBody(body);
+    }
   }
 
   public addStaticBox(
@@ -126,6 +146,14 @@ export class PhysicsWorld {
 
   public removeBody(body: CANNON.Body): void {
     this.world.removeBody(body);
+  }
+
+  public probeSurfaces(x: number, z: number): number[] {
+    const hits: number[] = [];
+    this.world.raycastAll(new CANNON.Vec3(x,50,z),new CANNON.Vec3(x,-15,z),
+      { skipBackfaces: true, collisionFilterMask: COLLISION_GROUPS.GROUND | COLLISION_GROUPS.BRIDGE },
+      result => { hits.push(Number(result.hitPointWorld.y.toFixed(3))); });
+    return [...new Set(hits)].sort((a,b)=>b-a);
   }
 
   public step(dt: number): void {

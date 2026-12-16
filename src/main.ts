@@ -97,6 +97,7 @@ async function initGame(): Promise<void> {
   const physics = new PhysicsWorld();
   const mapLoader = new MapLoader();
   const cityBuilder = new CityBuilder(scene, physics);
+  await cityBuilder.loadGeographicTerrain();
   const sound = new SoundEngine();
   const atmosphere = new AtmosphereSystem(scene, renderer, sunLight, hemiLight);
   const weather = new WeatherSystem(scene, sound);
@@ -1003,6 +1004,12 @@ async function initGame(): Promise<void> {
       builtChunks: streamer.getBuiltChunkCount(),
     }),
     getMapStats: () => mapLoader.getMapDebugStats(),
+    probeGeographicSurfaces: (x: number, z: number) => physics.probeSurfaces(x,z),
+    getGeographicChunks: () => mapLoader.getLoadedChunks().map(c => ({
+      key:c.meta.district, imported:c.buildings.length,
+      sourceTagged:c.buildings.filter(b=>b.sourceId).length,
+      holes:c.buildings.reduce((n,b)=>n+(b.holes?.length??0),0)
+    })),
     getSceneRoots: () => {
       return scene.children.map((child) => {
         let visibleMeshes = 0;

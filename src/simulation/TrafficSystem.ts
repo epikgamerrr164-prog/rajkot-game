@@ -856,7 +856,7 @@ export class TrafficSystem {
         v.progress += travel / segLen;
         v.tailMat.emissiveIntensity = blocked || v.pauseTimer > 0 ? 1.8 : 0.25 + nightFactor * 0.65;
 
-        v.body.position.set(v.x, 0.75, v.z);
+        v.body.position.set(v.x, v.fromNode.y+(v.toNode.y-v.fromNode.y)*v.progress+0.75, v.z);
         v.body.quaternion.setFromEuler(0, v.yaw, 0);
       } else {
         // Coarse mid/far progression: zero collision checks, physics parked off-world
@@ -879,6 +879,8 @@ export class TrafficSystem {
 
       v.x = v.fromNode.x + (v.toNode.x - v.fromNode.x) * v.progress + leftX * laneOffset;
       v.z = v.fromNode.z + (v.toNode.z - v.fromNode.z) * v.progress + leftZ * laneOffset;
+      const roadY = v.fromNode.y+(v.toNode.y-v.fromNode.y)*v.progress;
+      const pitch = -Math.atan2(v.toNode.y-v.fromNode.y, Math.hypot(v.toNode.x-v.fromNode.x,v.toNode.z-v.fromNode.z));
       const targetYaw = Math.atan2(fwdX, fwdZ);
       let yawDiff = targetYaw - v.yaw;
       while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
@@ -890,8 +892,8 @@ export class TrafficSystem {
 
       v.mesh.visible = distPlayer < VISUAL_DIST;
       if (v.mesh.visible) {
-        v.mesh.position.set(v.x, v.asset ? 0 : 0.45, v.z);
-        v.mesh.rotation.y = v.yaw;
+        v.mesh.position.set(v.x, roadY+(v.asset ? 0 : 0.45), v.z);
+        v.mesh.rotation.set(pitch,v.yaw,0,'YXZ');
         v.headMat.emissiveIntensity = 0.2 + nightFactor * 2.2;
         if (v.asset) {
           v.asset.update(distPlayer, nightFactor, v.tailMat.emissiveIntensity > 1, false, activeIndicator, this.elapsed, v.asset.emergency);
@@ -904,8 +906,8 @@ export class TrafficSystem {
         }
       }
       if (isFullDetail) {
-        v.body.position.set(v.x, 0.75, v.z);
-        v.body.quaternion.setFromEuler(0, v.yaw, 0);
+        v.body.position.set(v.x, roadY+0.75, v.z);
+        v.body.quaternion.setFromEuler(pitch, v.yaw, 0, 'YXZ');
         v.body.aabbNeedsUpdate = true;
       }
 

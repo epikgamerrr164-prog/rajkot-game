@@ -7,3 +7,4 @@ backup_pre_10km/
 *.log
 .DS_Store
 Thumbs.db
+data-sources/

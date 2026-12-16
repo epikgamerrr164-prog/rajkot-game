@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoadClearance } from './RoadClearance';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type * as CANNON from 'cannon-es';
+import * as CANNON from 'cannon-es';
 import type { AreaData, BuildingData, ChunkLOD, OsmChunk } from '../types/world';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import { COLLISION_GROUPS } from '../physics/PhysicsWorld';
@@ -42,7 +42,6 @@ export class CityBuilder {
   private readonly lampBulbMaterial: THREE.MeshStandardMaterial;
   private readonly lampPoolMaterial: THREE.MeshBasicMaterial;
   private readonly groundMaterial: THREE.MeshStandardMaterial;
-  private readonly skylineMaterial: THREE.MeshStandardMaterial;
   private readonly farBuildingMaterial: THREE.MeshStandardMaterial;
   private readonly built = new Map<string, BuiltDistrict>();
 
@@ -248,11 +247,6 @@ export class CityBuilder {
     });
     this.applyAntiTiling(this.groundMaterial, 0.018, 0.24);
 
-    this.skylineMaterial = new THREE.MeshStandardMaterial({
-      color: 0x64748b,
-      roughness: 0.9,
-      metalness: 0.1,
-    });
 
     this.farBuildingMaterial = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -268,7 +262,7 @@ export class CityBuilder {
     }
 
     this.buildBaseGround();
-    this.buildDistantSkyline();
+    // Geographic mode: no fabricated skyline boxes inside the mapped city.
     this.landmarkBuilder = new LandmarkBuilder(this.physics, this.waterMaterial);
     this.infraBuilder = new InfrastructureBuilder(this.physics);
   }
@@ -526,37 +520,36 @@ export class CityBuilder {
     const groundGeo = new THREE.PlaneGeometry(22000, 22000);
     groundGeo.rotateX(-Math.PI / 2);
     const ground = new THREE.Mesh(groundGeo, this.groundMaterial);
+    ground.name = 'base-ground';
     ground.receiveShadow = true;
     ground.position.y = -0.02;
     this.scene.add(ground);
   }
 
-  private buildDistantSkyline(): void {
-    // Low-cost distant urban skyline silhouette ring to blend outer chunks cleanly into horizon haze
-    const count = 240;
-    const box = new THREE.BoxGeometry(1, 1, 1);
-    const skyline = new THREE.InstancedMesh(box, this.skylineMaterial, count);
-    skyline.frustumCulled = false;
-
-    const dummy = new THREE.Object3D();
-    const color = new THREE.Color();
-    for (let i = 0; i < count; i++) {
-      const ang = (i / count) * Math.PI * 2 + (i % 3) * 0.015;
-      const dist = 3600 + ((i * 73) % 2400);
-      const w = 48 + ((i * 29) % 85);
-      const d = 42 + ((i * 37) % 70);
-      const h = 18 + ((i * 43) % 44);
-      dummy.position.set(Math.cos(ang) * dist, h * 0.5 - 0.5, Math.sin(ang) * dist);
-      dummy.rotation.set(0, -ang + (i % 5) * 0.25, 0);
-      dummy.scale.set(w, h, d);
-      dummy.updateMatrix();
-      skyline.setMatrixAt(i, dummy.matrix);
-      const shade = 0.72 + ((i % 7) * 0.04);
-      color.setRGB(shade * 0.86, shade * 0.88, shade * 0.94);
-      skyline.setColorAt(i, color);
+  public async loadGeographicTerrain(): Promise<void> {
+    const res = await fetch('/data/geography/terrain.json');
+    if (!res.ok) throw new Error(`Geographic terrain unavailable: ${res.status}`);
+    const data = await res.json() as { boxes: number[][]; triangles: number[][][] };
+    const positions: number[] = [];
+    const append = (tri: number[][]) => {
+      const [a,b,c]=tri;
+      const cross=(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+      for (const p of cross>0 ? [a,c,b] : tri) positions.push(p[0],-0.02,p[1]);
+    };
+    for (const [x,z,hx,hz] of data.boxes) {
+      const a=[x-hx,z-hz], b=[x+hx,z-hz], c=[x+hx,z+hz], d=[x-hx,z+hz];
+      append([a,b,c]); append([a,c,d]);
     }
-    if (skyline.instanceColor) skyline.instanceColor.needsUpdate = true;
-    this.scene.add(skyline);
+    data.triangles.forEach(append);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+    geo.setAttribute('uv',new THREE.Float32BufferAttribute(positions.flatMap((_,i) => i%3===0 ? [positions[i]/22000+0.5,positions[i+2]/22000+0.5] : []),2));
+    geo.computeVertexNormals();
+    const old=this.scene.getObjectByName('base-ground') as THREE.Mesh;
+    old.geometry.dispose();
+    old.geometry=geo;
+    old.position.y=0;
+    this.physics.replaceGround(data.boxes,data.triangles);
   }
 
   private buildAreas(
@@ -886,21 +879,23 @@ export class CityBuilder {
         road.highway === 'primary' ||
         road.highway === 'secondary';
       const isUtilityStreet =
+        !road.elevations &&
         !isMajor &&
         !isFoot &&
         !road.bridge &&
         (road.highway === 'tertiary' || road.highway === 'residential');
       const hasSidewalks =
+        !road.elevations &&
         !road.bridge &&
         (isMajor || road.highway === 'tertiary' || road.highway === 'residential');
 
       let prevPolePos: THREE.Vector3 | null = null;
 
-      const bucketIdx = isFoot ? 2 : isMajor ? 0 : 1;
+      const bucketIdx = road.bridge || road.elevations ? 0 : isFoot ? 2 : isMajor ? 0 : 1;
       const halfW = road.width * 0.5;
 
       // Track intersections for smooth junction asphalt discs & crosswalks
-      if (!road.bridge && !isFoot) {
+      if (!road.bridge && !road.elevations && !isFoot) {
         for (const [px, pz] of [road.points[0], road.points[road.points.length - 1]]) {
           const k = `${Math.round(px / 3) * 3},${Math.round(pz / 3) * 3}`;
           const rec = intersectionCounts.get(k);
@@ -934,6 +929,9 @@ export class CityBuilder {
           if (!endShared && totalLen > 24) tEnd = Math.min(1, (totalLen - cumDist[i]) / rampLen);
           heights[i] = 0.05 + Math.min(tStart, tEnd) * (BRIDGE_H - 0.05);
         }
+      }
+      if (road.elevations?.length === heights.length) {
+        road.elevations.forEach((y,i) => heights[i]=y);
       }
 
       const positions: number[] = [];
@@ -1026,7 +1024,7 @@ export class CityBuilder {
         }
 
         // Streetlamps, regional avenue trees, roadside stalls & parked vehicles
-        if (isMajor && !road.bridge) {
+        if (isMajor && !road.bridge && !road.elevations) {
           lampAccum += horizLen;
           if (lampAccum >= 38) {
             lampAccum = 0;
@@ -1073,6 +1071,23 @@ export class CityBuilder {
               wireSegments.push([prevPolePos, pPos]);
             }
             prevPolePos = pPos;
+          }
+        }
+
+        // Profiled lower roads have independent sloped decks and retaining walls.
+        if (road.elevations && !road.bridge) {
+          const mx=(x1+x2)/2, mz=(z1+z2)/2, my=(y1+y2)/2;
+          const yaw=Math.atan2(dx,dz), pitch=-Math.atan2(dy,horizLen);
+          bodies.push(this.physics.addStaticBox(mx,my-0.2,mz,halfW+0.6,0.2,len3/2+0.06,yaw,pitch,COLLISION_GROUPS.BRIDGE));
+          if (Math.min(y1,y2)<-0.1) {
+            for (const side of [-1,1]) {
+              const height=Math.max(0.3,-my+0.3);
+              const wx=mx+nx*(halfW+0.48)*side, wz=mz+nz*(halfW+0.48)*side;
+              const wall=new THREE.BoxGeometry(0.3,height,horizLen+0.1);
+              wall.rotateY(yaw); wall.translate(wx,my+height/2,wz);
+              railGeos.push(this.ensureStandardAttribs(wall));
+              bodies.push(this.physics.addStaticBox(wx,my+height/2,wz,0.15,height/2,horizLen/2+0.05,yaw,0,COLLISION_GROUPS.BRIDGE));
+            }
           }
         }
 
@@ -1436,8 +1451,14 @@ export class CityBuilder {
         shape.lineTo(b.ring[i][0], -b.ring[i][1]);
       }
       shape.closePath();
+      for (const ring of b.holes ?? []) {
+        const hole = new THREE.Path();
+        ring.forEach(([x, z], i) => i === 0 ? hole.moveTo(x, -z) : hole.lineTo(x, -z));
+        hole.closePath();
+        shape.holes.push(hole);
+      }
 
-      const depth = Math.max(2.8, b.height - b.minHeight);
+      const depth = Math.max(0.1, b.height - b.minHeight);
       const geo = new THREE.ExtrudeGeometry(shape, {
         depth,
         bevelEnabled: false,
@@ -1491,7 +1512,15 @@ export class CityBuilder {
       // Accurate physics collision (multi-box decomposition for complex footprints)
       const obb = this.computeOrientedBox(b.ring);
       if (obb.hx > 0.5 && obb.hz > 0.5) {
-        this.addBuildingColliders(b.ring, b.minHeight, depth, obb, bodies);
+        const area = Math.abs(b.ring.reduce((s,p,i) => {
+          const q=b.ring[(i+1)%b.ring.length]; return s+p[0]*q[1]-q[0]*p[1];
+        },0))/2;
+        if (b.holes?.length || area < 4*obb.hx*obb.hz*0.97) {
+          // Courtyards stay open in physics as well as rendering.
+          this.addFootprintPrisms(b, bodies);
+        } else {
+          this.addBuildingColliders(b.ring, b.minHeight, depth, obb, bodies);
+        }
 
         const sinR = Math.sin(obb.rotY);
         const cosR = Math.cos(obb.rotY);
@@ -1509,7 +1538,7 @@ export class CityBuilder {
         });
 
         // Rooftop parapet trim, staircase mumty & Sintex water tanks (instanced in detailGroup)
-        if (obb.hx > 2.2 && obb.hz > 2.2) {
+        if (!b.provenance && obb.hx > 2.2 && obb.hz > 2.2) {
           roofCaps.push({
             cx: obb.cx,
             y: b.minHeight + depth + 0.18,
@@ -1528,7 +1557,7 @@ export class CityBuilder {
         }
 
         // 3D projecting balconies on multi-story apartments
-        if (depth >= 7.5 && obb.hx > 3.2 && bid % 2 === 0 && (paletteIdx === 0 || paletteIdx === 2 || paletteIdx === 5 || paletteIdx === 7)) {
+        if (!b.provenance && depth >= 7.5 && obb.hx > 3.2 && bid % 2 === 0 && (paletteIdx === 0 || paletteIdx === 2 || paletteIdx === 5 || paletteIdx === 7)) {
           const floors = Math.min(3, Math.floor((depth - 3.6) / 3.4));
           for (let fl = 1; fl <= floors; fl++) {
             const by = b.minHeight + fl * 3.45;
@@ -1543,7 +1572,7 @@ export class CityBuilder {
         }
 
         // Ground-floor projecting shop awnings on commercial/retail blocks
-        if (obb.hx > 2.6 && (paletteIdx === 0 || paletteIdx === 2 || paletteIdx === 4 || paletteIdx === 5 || paletteIdx === 9)) {
+        if (!b.provenance && obb.hx > 2.6 && (paletteIdx === 0 || paletteIdx === 2 || paletteIdx === 4 || paletteIdx === 5 || paletteIdx === 9)) {
           awnings.push({
             x: obb.cx + sinR * (obb.hz + 0.65),
             y: b.minHeight + 3.05,
@@ -1557,7 +1586,7 @@ export class CityBuilder {
         // Compound boundary walls, stone pillars & open iron entrance gates (skipping any wall segment touching a road)
         const isResCompound = (paletteIdx === 3 || paletteIdx === 6 || paletteIdx === 7) && obb.hx < 14 && obb.hz < 14 && bid % 3 !== 2;
         const isCivicCompound = (paletteIdx === 1 || paletteIdx === 4 || paletteIdx === 8) && obb.hx < 26 && obb.hz < 26 && bid % 4 === 0;
-        if (isResCompound || isCivicCompound) {
+        if (!b.provenance && (isResCompound || isCivicCompound)) {
           const margin = isCivicCompound ? 2.4 : 1.7;
           const wallOutZ = obb.hz + margin;
           const wallOutX = obb.hx + margin;
@@ -1613,7 +1642,7 @@ export class CityBuilder {
         }
 
         // Commercial parking bays marked cleanly outside shopfront compounds
-        if ((paletteIdx === 0 || paletteIdx === 2 || paletteIdx === 5) && obb.hx > 4.5 && obb.hx < 22 && bid % 3 === 1) {
+        if (!b.provenance && (paletteIdx === 0 || paletteIdx === 2 || paletteIdx === 5) && obb.hx > 4.5 && obb.hx < 22 && bid % 3 === 1) {
           const pxBase = obb.cx + sinR * (obb.hz + 2.5);
           const pzBase = obb.cz + cosR * (obb.hz + 2.5);
           if (!clearance.overlapsRoad(pxBase, pzBase, 1.5)) {
@@ -1637,6 +1666,7 @@ export class CityBuilder {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       parent.add(mesh);
+      geos.forEach(g => g.dispose());
     });
 
     const dummy = new THREE.Object3D();
@@ -1813,6 +1843,28 @@ export class CityBuilder {
     }
 
     return renderedCount;
+  }
+
+  private addFootprintPrisms(b: BuildingData, bodies: CANNON.Body[]): void {
+    const outer = b.ring.map(([x,z]) => new THREE.Vector2(x,z));
+    const holes = (b.holes ?? []).map(r => r.map(([x,z]) => new THREE.Vector2(x,z)));
+    const triangles = THREE.ShapeUtils.triangulateShape(outer, holes);
+    const points = [...outer, ...holes.flat()];
+    const origin = points[0];
+    const body = new CANNON.Body({ mass: 0, material: this.physics.groundMaterial });
+    body.position.set(origin.x, b.minHeight, origin.y);
+    for (const triangle of triangles) {
+      const vertices = [0, Math.max(0.1, b.height-b.minHeight)].flatMap(y =>
+        triangle.map(i => new CANNON.Vec3(points[i].x-origin.x, y, points[i].y-origin.y)));
+      const faces = [[0,1,2],[3,5,4],[0,3,4,1],[1,4,5,2],[2,5,3,0]];
+      const center = vertices.reduce((c,v) => c.vadd(v), new CANNON.Vec3()).scale(1/6);
+      for (const face of faces) {
+        const a = vertices[face[0]], normal = vertices[face[1]].vsub(a).cross(vertices[face[2]].vsub(a));
+        if (normal.dot(a.vsub(center)) < 0) face.reverse();
+      }
+      body.addShape(new CANNON.ConvexPolyhedron({ vertices, faces }));
+    }
+    bodies.push(body);
   }
 
   private addBuildingColliders(

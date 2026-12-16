@@ -24,6 +24,14 @@ export interface RoadData {
   layer: number;
   roundabout: boolean;
   points: [number, number][];
+  nodeIds?: (number | string)[];
+  elevations?: number[];
+  elevationBasis?: string;
+  tunnel?: string;
+  covered?: string;
+  incline?: string;
+  onewayReverse?: boolean;
+  sourceTags?: Record<string, string>;
 }
 
 export interface BuildingData {
@@ -34,6 +42,13 @@ export interface BuildingData {
   height: number;
   minHeight: number;
   ring: [number, number][];
+  holes?: [number, number][][];
+  sourceId?: string;
+  sourcePart?: number;
+  floors?: number | null;
+  buildingPart?: boolean;
+  roof?: { shape: string; height: number; basis: string };
+  provenance?: { geometry: string; release: string; height: string; classification: string; sources: unknown[]; osmMatch?: string };
 }
 
 export interface AreaData {

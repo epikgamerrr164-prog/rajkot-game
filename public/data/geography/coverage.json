@@ -1,0 +1,822 @@
+{
+  "release": "2026-11-18.0",
+  "sourceRecords": 103018,
+  "osmAvailable": true,
+  "counts": {
+    "estimated-default": 103398,
+    "holes": 40,
+    "smallBelow9m2": 26,
+    "outside": 4,
+    "estimated-from-floors": 11,
+    "source-reported": 1,
+    "osmEnriched": 10817,
+    "osmOverlapNotAdded": 387,
+    "osmSupplemented": 393
+  },
+  "osmErrors": [],
+  "chunks": [
+    {
+      "chunk": "c_-1_-1",
+      "before": 697,
+      "after": 799,
+      "sourceOutcomes": {
+        "imported": 799
+      }
+    },
+    {
+      "chunk": "c_-1_0",
+      "before": 1049,
+      "after": 1067,
+      "sourceOutcomes": {
+        "imported": 1067
+      }
+    },
+    {
+      "chunk": "c_0_-1",
+      "before": 1122,
+      "after": 1171,
+      "sourceOutcomes": {
+        "imported": 1171
+      }
+    },
+    {
+      "chunk": "c_0_0",
+      "before": 940,
+      "after": 1016,
+      "sourceOutcomes": {
+        "imported": 1016
+      }
+    },
+    {
+      "chunk": "c_-2_-1",
+      "before": 1099,
+      "after": 1161,
+      "sourceOutcomes": {
+        "imported": 1161
+      }
+    },
+    {
+      "chunk": "c_-2_0",
+      "before": 906,
+      "after": 903,
+      "sourceOutcomes": {
+        "imported": 903
+      }
+    },
+    {
+      "chunk": "c_-1_-2",
+      "before": 757,
+      "after": 817,
+      "sourceOutcomes": {
+        "imported": 817
+      }
+    },
+    {
+      "chunk": "c_-1_1",
+      "before": 1276,
+      "after": 1324,
+      "sourceOutcomes": {
+        "imported": 1324
+      }
+    },
+    {
+      "chunk": "c_0_-2",
+      "before": 1017,
+      "after": 1072,
+      "sourceOutcomes": {
+        "imported": 1072
+      }
+    },
+    {
+      "chunk": "c_0_1",
+      "before": 1058,
+      "after": 1113,
+      "sourceOutcomes": {
+        "imported": 1113
+      }
+    },
+    {
+      "chunk": "c_1_-1",
+      "before": 1640,
+      "after": 1797,
+      "sourceOutcomes": {
+        "imported": 1797
+      }
+    },
+    {
+      "chunk": "c_1_0",
+      "before": 1006,
+      "after": 1060,
+      "sourceOutcomes": {
+        "imported": 1060
+      }
+    },
+    {
+      "chunk": "c_-2_-2",
+      "before": 763,
+      "after": 810,
+      "sourceOutcomes": {
+        "imported": 810
+      }
+    },
+    {
+      "chunk": "c_-2_1",
+      "before": 1050,
+      "after": 1066,
+      "sourceOutcomes": {
+        "imported": 1066
+      }
+    },
+    {
+      "chunk": "c_1_-2",
+      "before": 1201,
+      "after": 1315,
+      "sourceOutcomes": {
+        "imported": 1315
+      }
+    },
+    {
+      "chunk": "c_1_1",
+      "before": 1257,
+      "after": 1319,
+      "sourceOutcomes": {
+        "imported": 1319
+      }
+    },
+    {
+      "chunk": "c_-3_-1",
+      "before": 999,
+      "after": 1047,
+      "sourceOutcomes": {
+        "imported": 1047
+      }
+    },
+    {
+      "chunk": "c_-3_0",
+      "before": 892,
+      "after": 908,
+      "sourceOutcomes": {
+        "imported": 908
+      }
+    },
+    {
+      "chunk": "c_-1_-3",
+      "before": 570,
+      "after": 600,
+      "sourceOutcomes": {
+        "imported": 600
+      }
+    },
+    {
+      "chunk": "c_-1_2",
+      "before": 1124,
+      "after": 1173,
+      "sourceOutcomes": {
+        "imported": 1173
+      }
+    },
+    {
+      "chunk": "c_0_-3",
+      "before": 1170,
+      "after": 1248,
+      "sourceOutcomes": {
+        "imported": 1248
+      }
+    },
+    {
+      "chunk": "c_0_2",
+      "before": 1355,
+      "after": 1403,
+      "sourceOutcomes": {
+        "imported": 1403
+      }
+    },
+    {
+      "chunk": "c_2_-1",
+      "before": 1281,
+      "after": 1352,
+      "sourceOutcomes": {
+        "imported": 1352
+      }
+    },
+    {
+      "chunk": "c_2_0",
+      "before": 1389,
+      "after": 1495,
+      "sourceOutcomes": {
+        "imported": 1495
+      }
+    },
+    {
+      "chunk": "c_-3_-2",
+      "before": 1680,
+      "after": 1781,
+      "sourceOutcomes": {
+        "imported": 1781
+      }
+    },
+    {
+      "chunk": "c_-3_1",
+      "before": 845,
+      "after": 873,
+      "sourceOutcomes": {
+        "imported": 873
+      }
+    },
+    {
+      "chunk": "c_-2_-3",
+      "before": 999,
+      "after": 1082,
+      "sourceOutcomes": {
+        "imported": 1082
+      }
+    },
+    {
+      "chunk": "c_-2_2",
+      "before": 669,
+      "after": 696,
+      "sourceOutcomes": {
+        "imported": 696
+      }
+    },
+    {
+      "chunk": "c_1_-3",
+      "before": 1067,
+      "after": 1148,
+      "sourceOutcomes": {
+        "imported": 1148
+      }
+    },
+    {
+      "chunk": "c_2_-2",
+      "before": 1250,
+      "after": 1332,
+      "sourceOutcomes": {
+        "imported": 1332
+      }
+    },
+    {
+      "chunk": "c_1_2",
+      "before": 2925,
+      "after": 2920,
+      "sourceOutcomes": {
+        "imported": 2920
+      }
+    },
+    {
+      "chunk": "c_2_1",
+      "before": 1452,
+      "after": 1531,
+      "sourceOutcomes": {
+        "imported": 1531
+      }
+    },
+    {
+      "chunk": "c_-4_-1",
+      "before": 1253,
+      "after": 1244,
+      "sourceOutcomes": {
+        "imported": 1244
+      }
+    },
+    {
+      "chunk": "c_-4_0",
+      "before": 1182,
+      "after": 1211,
+      "sourceOutcomes": {
+        "imported": 1211
+      }
+    },
+    {
+      "chunk": "c_-3_-3",
+      "before": 903,
+      "after": 974,
+      "sourceOutcomes": {
+        "imported": 974
+      }
+    },
+    {
+      "chunk": "c_-3_2",
+      "before": 866,
+      "after": 886,
+      "sourceOutcomes": {
+        "imported": 886
+      }
+    },
+    {
+      "chunk": "c_-1_-4",
+      "before": 634,
+      "after": 674,
+      "sourceOutcomes": {
+        "imported": 674
+      }
+    },
+    {
+      "chunk": "c_-1_3",
+      "before": 1396,
+      "after": 1497,
+      "sourceOutcomes": {
+        "imported": 1497
+      }
+    },
+    {
+      "chunk": "c_0_3",
+      "before": 1165,
+      "after": 1221,
+      "sourceOutcomes": {
+        "imported": 1221
+      }
+    },
+    {
+      "chunk": "c_0_-4",
+      "before": 1779,
+      "after": 1790,
+      "sourceOutcomes": {
+        "imported": 1790
+      }
+    },
+    {
+      "chunk": "c_2_-3",
+      "before": 603,
+      "after": 639,
+      "sourceOutcomes": {
+        "imported": 639
+      }
+    },
+    {
+      "chunk": "c_3_-1",
+      "before": 1548,
+      "after": 1675,
+      "sourceOutcomes": {
+        "imported": 1675
+      }
+    },
+    {
+      "chunk": "c_2_2",
+      "before": 2389,
+      "after": 2488,
+      "sourceOutcomes": {
+        "imported": 2488
+      }
+    },
+    {
+      "chunk": "c_3_0",
+      "before": 1975,
+      "after": 2143,
+      "sourceOutcomes": {
+        "imported": 2143
+      }
+    },
+    {
+      "chunk": "c_-4_-2",
+      "before": 1026,
+      "after": 1134,
+      "sourceOutcomes": {
+        "imported": 1134
+      }
+    },
+    {
+      "chunk": "c_-2_-4",
+      "before": 641,
+      "after": 677,
+      "sourceOutcomes": {
+        "imported": 677
+      }
+    },
+    {
+      "chunk": "c_-4_1",
+      "before": 1436,
+      "after": 1439,
+      "sourceOutcomes": {
+        "imported": 1439
+      }
+    },
+    {
+      "chunk": "c_-2_3",
+      "before": 1112,
+      "after": 1176,
+      "sourceOutcomes": {
+        "imported": 1176
+      }
+    },
+    {
+      "chunk": "c_1_-4",
+      "before": 288,
+      "after": 285,
+      "sourceOutcomes": {
+        "imported": 285
+      }
+    },
+    {
+      "chunk": "c_1_3",
+      "before": 1365,
+      "after": 1438,
+      "sourceOutcomes": {
+        "imported": 1438
+      }
+    },
+    {
+      "chunk": "c_3_-2",
+      "before": 1005,
+      "after": 1066,
+      "sourceOutcomes": {
+        "imported": 1066
+      }
+    },
+    {
+      "chunk": "c_3_1",
+      "before": 1498,
+      "after": 1575,
+      "sourceOutcomes": {
+        "imported": 1575
+      }
+    },
+    {
+      "chunk": "c_-4_-3",
+      "before": 1586,
+      "after": 1699,
+      "sourceOutcomes": {
+        "imported": 1699
+      }
+    },
+    {
+      "chunk": "c_-3_-4",
+      "before": 760,
+      "after": 804,
+      "sourceOutcomes": {
+        "imported": 804
+      }
+    },
+    {
+      "chunk": "c_-4_2",
+      "before": 985,
+      "after": 1046,
+      "sourceOutcomes": {
+        "imported": 1046
+      }
+    },
+    {
+      "chunk": "c_-3_3",
+      "before": 506,
+      "after": 529,
+      "sourceOutcomes": {
+        "imported": 529
+      }
+    },
+    {
+      "chunk": "c_2_-4",
+      "before": 867,
+      "after": 963,
+      "sourceOutcomes": {
+        "imported": 963
+      }
+    },
+    {
+      "chunk": "c_2_3",
+      "before": 1241,
+      "after": 1377,
+      "sourceOutcomes": {
+        "imported": 1377
+      }
+    },
+    {
+      "chunk": "c_3_-3",
+      "before": 610,
+      "after": 653,
+      "sourceOutcomes": {
+        "imported": 653
+      }
+    },
+    {
+      "chunk": "c_3_2",
+      "before": 1066,
+      "after": 1096,
+      "sourceOutcomes": {
+        "imported": 1096
+      }
+    },
+    {
+      "chunk": "c_-5_-1",
+      "before": 1278,
+      "after": 1359,
+      "sourceOutcomes": {
+        "imported": 1359
+      }
+    },
+    {
+      "chunk": "c_-5_0",
+      "before": 462,
+      "after": 483,
+      "sourceOutcomes": {
+        "imported": 483
+      }
+    },
+    {
+      "chunk": "c_-1_-5",
+      "before": 763,
+      "after": 751,
+      "sourceOutcomes": {
+        "imported": 751
+      }
+    },
+    {
+      "chunk": "c_-1_4",
+      "before": 1178,
+      "after": 1243,
+      "sourceOutcomes": {
+        "imported": 1243
+      }
+    },
+    {
+      "chunk": "c_0_-5",
+      "before": 767,
+      "after": 739,
+      "sourceOutcomes": {
+        "imported": 739
+      }
+    },
+    {
+      "chunk": "c_0_4",
+      "before": 1393,
+      "after": 1466,
+      "sourceOutcomes": {
+        "imported": 1466
+      }
+    },
+    {
+      "chunk": "c_4_-1",
+      "before": 1322,
+      "after": 1425,
+      "sourceOutcomes": {
+        "imported": 1425
+      }
+    },
+    {
+      "chunk": "c_4_0",
+      "before": 925,
+      "after": 991,
+      "sourceOutcomes": {
+        "imported": 991
+      }
+    },
+    {
+      "chunk": "c_-5_-2",
+      "before": 85,
+      "after": 90,
+      "sourceOutcomes": {
+        "imported": 90
+      }
+    },
+    {
+      "chunk": "c_-5_1",
+      "before": 914,
+      "after": 901,
+      "sourceOutcomes": {
+        "imported": 901
+      }
+    },
+    {
+      "chunk": "c_-2_-5",
+      "before": 508,
+      "after": 533,
+      "sourceOutcomes": {
+        "imported": 533
+      }
+    },
+    {
+      "chunk": "c_-2_4",
+      "before": 876,
+      "after": 936,
+      "sourceOutcomes": {
+        "imported": 936
+      }
+    },
+    {
+      "chunk": "c_1_-5",
+      "before": 389,
+      "after": 431,
+      "sourceOutcomes": {
+        "imported": 431
+      }
+    },
+    {
+      "chunk": "c_1_4",
+      "before": 976,
+      "after": 1041,
+      "sourceOutcomes": {
+        "imported": 1041
+      }
+    },
+    {
+      "chunk": "c_4_-2",
+      "before": 1807,
+      "after": 1897,
+      "sourceOutcomes": {
+        "imported": 1897
+      }
+    },
+    {
+      "chunk": "c_4_1",
+      "before": 1124,
+      "after": 1203,
+      "sourceOutcomes": {
+        "imported": 1203
+      }
+    },
+    {
+      "chunk": "c_-4_-4",
+      "before": 1218,
+      "after": 1311,
+      "sourceOutcomes": {
+        "imported": 1311
+      }
+    },
+    {
+      "chunk": "c_-4_3",
+      "before": 584,
+      "after": 613,
+      "sourceOutcomes": {
+        "imported": 613
+      }
+    },
+    {
+      "chunk": "c_3_-4",
+      "before": 1122,
+      "after": 1207,
+      "sourceOutcomes": {
+        "imported": 1207
+      }
+    },
+    {
+      "chunk": "c_3_3",
+      "before": 1062,
+      "after": 1096,
+      "sourceOutcomes": {
+        "imported": 1096
+      }
+    },
+    {
+      "chunk": "c_-5_-3",
+      "before": 442,
+      "after": 472,
+      "sourceOutcomes": {
+        "imported": 472
+      }
+    },
+    {
+      "chunk": "c_-5_2",
+      "before": 693,
+      "after": 731,
+      "sourceOutcomes": {
+        "imported": 731
+      }
+    },
+    {
+      "chunk": "c_-3_-5",
+      "before": 854,
+      "after": 891,
+      "sourceOutcomes": {
+        "imported": 891
+      }
+    },
+    {
+      "chunk": "c_-3_4",
+      "before": 667,
+      "after": 674,
+      "sourceOutcomes": {
+        "imported": 674
+      }
+    },
+    {
+      "chunk": "c_2_-5",
+      "before": 1198,
+      "after": 1173,
+      "sourceOutcomes": {
+        "imported": 1173
+      }
+    },
+    {
+      "chunk": "c_2_4",
+      "before": 1494,
+      "after": 1597,
+      "sourceOutcomes": {
+        "imported": 1597
+      }
+    },
+    {
+      "chunk": "c_4_-3",
+      "before": 955,
+      "after": 1023,
+      "sourceOutcomes": {
+        "imported": 1023
+      }
+    },
+    {
+      "chunk": "c_4_2",
+      "before": 275,
+      "after": 293,
+      "sourceOutcomes": {
+        "imported": 293
+      }
+    },
+    {
+      "chunk": "c_-5_3",
+      "before": 422,
+      "after": 427,
+      "sourceOutcomes": {
+        "imported": 427
+      }
+    },
+    {
+      "chunk": "c_-5_-4",
+      "before": 374,
+      "after": 394,
+      "sourceOutcomes": {
+        "imported": 394
+      }
+    },
+    {
+      "chunk": "c_-4_-5",
+      "before": 950,
+      "after": 1019,
+      "sourceOutcomes": {
+        "imported": 1019
+      }
+    },
+    {
+      "chunk": "c_-4_4",
+      "before": 487,
+      "after": 486,
+      "sourceOutcomes": {
+        "imported": 486
+      }
+    },
+    {
+      "chunk": "c_3_-5",
+      "before": 490,
+      "after": 498,
+      "sourceOutcomes": {
+        "imported": 498
+      }
+    },
+    {
+      "chunk": "c_3_4",
+      "before": 564,
+      "after": 602,
+      "sourceOutcomes": {
+        "imported": 602
+      }
+    },
+    {
+      "chunk": "c_4_-4",
+      "before": 266,
+      "after": 270,
+      "sourceOutcomes": {
+        "imported": 270
+      }
+    },
+    {
+      "chunk": "c_4_3",
+      "before": 70,
+      "after": 72,
+      "sourceOutcomes": {
+        "imported": 72
+      }
+    },
+    {
+      "chunk": "c_-5_-5",
+      "before": 775,
+      "after": 813,
+      "sourceOutcomes": {
+        "imported": 813
+      }
+    },
+    {
+      "chunk": "c_-5_4",
+      "before": 272,
+      "after": 279,
+      "sourceOutcomes": {
+        "imported": 279
+      }
+    },
+    {
+      "chunk": "c_4_-5",
+      "before": 111,
+      "after": 116,
+      "sourceOutcomes": {
+        "imported": 116
+      }
+    },
+    {
+      "chunk": "c_4_4",
+      "before": 57,
+      "after": 66,
+      "sourceOutcomes": {
+        "imported": 66
+      }
+    }
+  ],
+  "note": "Source-reported is not field-verified. Classification and height defaults are explicitly estimates.",
+  "before": 98359,
+  "after": 103410
+}

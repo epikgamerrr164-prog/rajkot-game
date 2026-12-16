@@ -12,12 +12,12 @@ export interface RoadNode {
   key: string;
   x: number;
   z: number;
+  y: number;
   edges: { to: string; dist: number; roadName: string; width: number }[];
 }
 
 const SPATIAL_CELL = 500;
 const NODE_CELL = 50;
-const NODE_MERGE_TOLERANCE = 1.8;
 
 export class MapLoader {
   private manifest: GridManifest | null = null;
@@ -26,7 +26,6 @@ export class MapLoader {
   private readonly inflight = new Map<string, Promise<OsmChunk | null>>();
   private readonly roadGraph = new Map<string, RoadNode>();
   private readonly nodeCells = new Map<string, RoadNode[]>();
-  private nextNodeId = 1;
 
   // Spatial indices for O(1) road/area/building lookup across the full 10 km x 10 km city.
   // Populated from city-map-overview.json at init(), completely independent of 3D chunk streaming.
@@ -314,33 +313,11 @@ export class MapLoader {
     return `${cx},${cz}`;
   }
 
-  private findNodeNear(x: number, z: number, tolerance = NODE_MERGE_TOLERANCE): RoadNode | null {
-    const cx = Math.floor(x / NODE_CELL);
-    const cz = Math.floor(z / NODE_CELL);
-    const tolSq = tolerance * tolerance;
-    let best: RoadNode | null = null;
-    let bestD = tolSq;
-    for (let ix = cx - 1; ix <= cx + 1; ix++) {
-      for (let iz = cz - 1; iz <= cz + 1; iz++) {
-        const list = this.nodeCells.get(this.nodeCellKey(ix, iz));
-        if (!list) continue;
-        for (const n of list) {
-          const d = (n.x - x) * (n.x - x) + (n.z - z) * (n.z - z);
-          if (d < bestD) {
-            bestD = d;
-            best = n;
-          }
-        }
-      }
-    }
-    return best;
-  }
-
-  private getOrCreateNode(x: number, z: number): RoadNode {
-    const existing = this.findNodeNear(x, z);
+  private getOrCreateNode(x: number, z: number, y: number, identity: string): RoadNode {
+    const existing = this.roadGraph.get(identity);
     if (existing) return existing;
-    const key = `n${this.nextNodeId++}`;
-    const node: RoadNode = { key, x, z, edges: [] };
+    const key = identity;
+    const node: RoadNode = { key, x, z, y, edges: [] };
     this.roadGraph.set(key, node);
     const ck = this.nodeCellKey(Math.floor(x / NODE_CELL), Math.floor(z / NODE_CELL));
     let list = this.nodeCells.get(ck);
@@ -418,20 +395,22 @@ export class MapLoader {
       const dist = Math.hypot(x2 - x1, z2 - z1);
       if (dist < 0.5) continue;
 
-      const n1 = this.getOrCreateNode(x1, z1);
-      const n2 = this.getOrCreateNode(x2, z2);
+      const identity = (index: number) => road.nodeIds?.[index] !== undefined
+        ? `osm:${road.nodeIds[index]}`
+        : `legacy:${road.layer}:${road.bridge}:${road.tunnel ?? 'no'}:${road.points[index].join(',')}`;
+      const n1 = this.getOrCreateNode(x1, z1, road.elevations?.[i] ?? 0, identity(i));
+      const n2 = this.getOrCreateNode(x2, z2, road.elevations?.[i+1] ?? 0, identity(i+1));
       if (n1.key === n2.key) continue;
 
       const edgeDist = Math.hypot(n2.x - n1.x, n2.z - n1.z);
       if (edgeDist < 0.3) continue;
 
-      n1.edges.push({ to: n2.key, dist: edgeDist, roadName: road.name, width: road.width });
-      this.graphEdgeCount++;
-      if (!road.oneway) {
-        n2.edges.push({ to: n1.key, dist: edgeDist, roadName: road.name, width: road.width });
+      if (!road.onewayReverse) {
+        n1.edges.push({ to: n2.key, dist: edgeDist, roadName: road.name, width: road.width });
         this.graphEdgeCount++;
-      } else {
-        n2.edges.push({ to: n1.key, dist: edgeDist * 2.4, roadName: road.name, width: road.width });
+      }
+      if (!road.oneway || road.onewayReverse) {
+        n2.edges.push({ to: n1.key, dist: edgeDist, roadName: road.name, width: road.width });
         this.graphEdgeCount++;
       }
     }
