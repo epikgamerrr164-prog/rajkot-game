@@ -103,6 +103,36 @@ export const QUALITY_PRESETS: Record<GraphicsQuality, QualityPreset> = {
 const STORAGE_KEY_QUALITY = 'rajkot3d_quality';
 const STORAGE_KEY_SENS = 'rajkot3d_mouse_sens';
 const STORAGE_KEY_EXTRA = 'rajkot3d_gfx_extra';
+const STORAGE_KEY_DENSITY = 'rajkot3d_density';
+
+export interface SimulationDensity {
+  pedestrian: number;
+  traffic: number;
+}
+
+export function loadSavedDensity(): SimulationDensity {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_DENSITY);
+    if (raw) {
+      const p = JSON.parse(raw) as Partial<SimulationDensity>;
+      return {
+        pedestrian: Math.max(0.25, Math.min(1.5, p.pedestrian ?? 1.0)),
+        traffic: Math.max(0.25, Math.min(1.5, p.traffic ?? 1.0)),
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { pedestrian: 1.0, traffic: 1.0 };
+}
+
+export function saveDensity(d: SimulationDensity): void {
+  try {
+    localStorage.setItem(STORAGE_KEY_DENSITY, JSON.stringify(d));
+  } catch {
+    // ignore
+  }
+}
 
 export function loadSavedQuality(): GraphicsQuality {
   try {

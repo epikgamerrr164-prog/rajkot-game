@@ -16,6 +16,9 @@ export interface CityShop {
   category: string;
   x: number;
   z: number;
+  openHour: number;
+  closeHour: number;
+  isOpenNow?: boolean;
   items: ShopItem[];
   ringMesh: THREE.Mesh;
   markerMesh: THREE.Mesh;
@@ -173,6 +176,7 @@ export class ShopSystem {
         s.accentHex
       );
 
+      const isCafe = s.id.includes('chai') || s.id.includes('farsan');
       this.shops.push({
         id: s.id,
         name: s.name,
@@ -180,6 +184,9 @@ export class ShopSystem {
         category: s.category,
         x: sx,
         z: sz,
+        openHour: isCafe ? 6.0 : 8.5,
+        closeHour: isCafe ? 23.5 : 21.5,
+        isOpenNow: true,
         items: s.items,
         ringMesh,
         markerMesh,
@@ -367,13 +374,20 @@ export class ShopSystem {
     return best;
   }
 
-  public update(dt: number): void {
+  public update(dt: number, timeHours = 12): void {
     this.pulseTime += dt;
     const sc = 1 + Math.sin(this.pulseTime * 4) * 0.1;
     for (const s of this.shops) {
-      s.ringMesh.scale.set(sc, sc, 1);
-      s.markerMesh.rotation.y += dt * 2.0;
-      s.markerMesh.position.y = 1.9 + Math.sin(this.pulseTime * 3.2) * 0.2;
+      const open = timeHours >= s.openHour && timeHours <= s.closeHour;
+      s.isOpenNow = open;
+      const ringMat = s.ringMesh.material as THREE.MeshBasicMaterial;
+      ringMat.opacity = open ? 0.82 : 0.22;
+      s.markerMesh.visible = open;
+      s.ringMesh.scale.set(open ? sc : 0.85, open ? sc : 0.85, 1);
+      if (open) {
+        s.markerMesh.rotation.y += dt * 2.0;
+        s.markerMesh.position.y = 1.9 + Math.sin(this.pulseTime * 3.2) * 0.2;
+      }
     }
   }
 }

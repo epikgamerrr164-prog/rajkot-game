@@ -6,6 +6,7 @@ import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import { COLLISION_GROUPS } from '../physics/PhysicsWorld';
 import type { SoundEngine } from '../audio/SoundEngine';
 import type { VehicleAssets, VehicleAssetInstance } from '../vehicles/VehicleAssets';
+import type { BusStopPoint, VehicleObstacle } from './PedestrianManager';
 
 type TrafficKind = 'auto' | 'car' | 'bus';
 
@@ -29,28 +30,17 @@ interface AiVehicle {
   progress: number;
   speed: number;
   maxSpeed: number;
+  segWidth: number;
+  passOffset: number;
+  overtakeTimer: number;
+  pauseTimer: number;
+  pauseCooldown: number;
+  turnIndicator: number;
   x: number;
   z: number;
   yaw: number;
   hornTimer: number;
   asset?: VehicleAssetInstance;
-}
-
-interface Pedestrian {
-  mesh: THREE.Group;
-  leftLeg: THREE.Object3D;
-  rightLeg: THREE.Object3D;
-  leftArm: THREE.Object3D;
-  rightArm: THREE.Object3D;
-  fromNode: RoadNode;
-  toNode: RoadNode;
-  prevKey: string;
-  progress: number;
-  speed: number;
-  sideOffset: number;
-  walkPhase: number;
-  x: number;
-  z: number;
 }
 
 export interface TrafficSignal {
@@ -74,8 +64,6 @@ interface PooledSignalRig {
 const FULL_SIM_DIST = 165; // Full AI braking, collision body, signal compliance, limb anim
 const VISUAL_DIST = 340; // Coarse visual render horizon
 const RECYCLE_DIST = 480; // Respawn far agents near player district
-const PED_FULL_DIST = 120;
-const PED_VISUAL_DIST = 210;
 
 // ---------------------------------------------------------------------------
 // Shared geometry assets for AI traffic & pedestrians.
@@ -304,7 +292,10 @@ export class TrafficSystem {
 
   private readonly traffic: AiVehicle[] = [];
   private readonly parked: ParkedVehicle[] = [];
-  private readonly pedestrians: Pedestrian[] = [];
+  private externalPedestrians: { x: number; z: number; visible: boolean }[] = [];
+  private busStops: BusStopPoint[] = [];
+  private vendorSpots: { x: number; z: number }[] = [];
+  private densityMultiplier = 1.0;
   private elapsed = 0;
   private readonly signals = new Map<string, TrafficSignal>();
   private readonly signalsList: TrafficSignal[] = [];
@@ -318,14 +309,10 @@ export class TrafficSystem {
   private readonly busBodyMat = new THREE.MeshPhysicalMaterial({ color: 0x1d4ed8, roughness: 0.32, clearcoat: 0.5 });
   private readonly busStripeMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.4 });
   private readonly carBodyMats = new Map<number, THREE.MeshPhysicalMaterial>();
-  private readonly pedHeadMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.8 });
-  private readonly pedPantsMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85 });
-  private readonly pedShirtMats = new Map<number, THREE.MeshStandardMaterial>();
 
   private nodesList: RoadNode[] = [];
   private initialized = false;
   private activeTrafficLimit = 36;
-  private activePedLimit = 44;
   private nearbyCount = 0;
 
   constructor(
@@ -410,9 +397,8 @@ export class TrafficSystem {
     }
   }
 
-  public setTargetCounts(trafficCount: number, pedestrianCount: number): void {
+  public setTargetCounts(trafficCount: number, _pedestrianCount: number): void {
     this.activeTrafficLimit = trafficCount;
-    this.activePedLimit = pedestrianCount;
   }
 
   public getNearbyCount(): number {
@@ -492,6 +478,48 @@ export class TrafficSystem {
     }
   }
 
+  public setDensityMultiplier(mult: number): void {
+    this.densityMultiplier = THREE.MathUtils.clamp(mult, 0.25, 1.5);
+  }
+
+  public getDensityMultiplier(): number {
+    return this.densityMultiplier;
+  }
+
+  public setExternalPedestrians(list: { x: number; z: number; visible: boolean }[]): void {
+    this.externalPedestrians = list;
+  }
+
+  public setActivityAnchors(busStops: BusStopPoint[], vendorSpots: { x: number; z: number }[]): void {
+    this.busStops = busStops;
+    this.vendorSpots = vendorSpots;
+  }
+
+  public phaseAt(nodeKey: string, fwdX: number, fwdZ: number): LightPhase {
+    const sig = this.signals.get(nodeKey);
+    if (!sig) return 'green';
+    const st = this.getSignalState(sig);
+    return Math.abs(fwdZ) >= Math.abs(fwdX) ? st.ns : st.ew;
+  }
+
+  public getVehicleObstacles(): VehicleObstacle[] {
+    const out: VehicleObstacle[] = [];
+    for (const v of this.traffic) {
+      if (!v.mesh.visible) continue;
+      const fx = Math.sin(v.yaw);
+      const fz = Math.cos(v.yaw);
+      out.push({
+        x: v.x,
+        z: v.z,
+        vx: fx * v.speed,
+        vz: fz * v.speed,
+        speed: v.speed,
+        radius: v.kind === 'bus' ? 4.0 : v.kind === 'auto' ? 1.6 : 2.3,
+      });
+    }
+    return out;
+  }
+
   public getSignalState(sig: TrafficSignal): { ns: LightPhase; ew: LightPhase } {
     const t = sig.cycleTime;
     const half = sig.cycleDuration * 0.5;
@@ -521,8 +549,7 @@ export class TrafficSystem {
 
     if (!this.initialized && this.nodesList.length > 20) {
       this.initialized = true;
-      this.spawnInitialTraffic(48);
-      this.spawnInitialPedestrians(56);
+      this.spawnInitialTraffic(52);
     }
   }
 
@@ -617,6 +644,12 @@ export class TrafficSystem {
         progress: prog,
         speed: 0,
         maxSpeed: kind === 'bus' ? 8.5 : kind === 'auto' ? 9.8 : 13.0,
+        segWidth: edge.width,
+        passOffset: 0,
+        overtakeTimer: 0,
+        pauseTimer: 0,
+        pauseCooldown: 0,
+        turnIndicator: 0,
         x: ix,
         z: iz,
         yaw: 0,
@@ -625,45 +658,26 @@ export class TrafficSystem {
     }
   }
 
-  private spawnInitialPedestrians(count: number): void {
-    const shirtColors = [0xf97316, 0x0ea5e9, 0xec4899, 0xeab308, 0x22c55e, 0xf8fafc, 0xa855f7];
-    for (let i = 0; i < count; i++) {
-      const start =
-        i < 16
-          ? (this.pickNodeNear(-30, -370, 18, 110) ?? this.pickRandomNode())
-          : this.pickRandomNode();
-      if (!start || start.edges.length === 0) continue;
-      const edge = start.edges[Math.floor(Math.random() * start.edges.length)];
-      const next = this.mapLoader.getGraph().get(edge.to);
-      if (!next) continue;
-
-      const { group, leftLeg, rightLeg, leftArm, rightArm } = this.createPedestrianMesh(
-        shirtColors[i % shirtColors.length]
-      );
-      this.scene.add(group);
-
-      this.pedestrians.push({
-        mesh: group,
-        leftLeg,
-        rightLeg,
-        leftArm,
-        rightArm,
-        fromNode: start,
-        toNode: next,
-        prevKey: start.key,
-        progress: Math.random(),
-        speed: 1.35 + Math.random() * 0.65,
-        sideOffset: (Math.random() > 0.5 ? 1 : -1) * (3.2 + Math.random() * 1.4),
-        walkPhase: Math.random() * Math.PI * 2,
-        x: start.x,
-        z: start.z,
-      });
-    }
-  }
-
-  public update(dt: number, playerPos: THREE.Vector3, nightFactor: number): void {
+  public update(
+    dt: number,
+    playerPos: THREE.Vector3,
+    nightFactor: number,
+    timeHours = 12,
+    camRight?: THREE.Vector3
+  ): void {
     if (!this.initialized || this.nodesList.length === 0) return;
     this.elapsed += dt;
+
+    // Time-of-day & commercial traffic density scaling
+    let timeScale = 1.0;
+    if (timeHours >= 17 && timeHours < 21.5) timeScale = 1.25;
+    else if (timeHours >= 7 && timeHours < 10.5) timeScale = 1.1;
+    else if (timeHours >= 22 || timeHours < 5.5) timeScale = 0.38;
+    const isCommercialCore = Math.hypot(playerPos.x - 90, playerPos.z + 120) < 550;
+    const effectiveLimit = Math.min(
+      this.traffic.length,
+      Math.max(6, Math.round(this.activeTrafficLimit * this.densityMultiplier * timeScale * (isCommercialCore ? 1.12 : 0.92)))
+    );
 
     // 0. Advance & position pooled nearby 3D Traffic Signal Poles (closest 12 within 220m)
     const nearbySignals: Array<{ sig: TrafficSignal; d: number }> = [];
@@ -701,7 +715,7 @@ export class TrafficSystem {
     // 1. Update AI Traffic with strict Distance LOD (full simulation ONLY nearby)
     for (let idx = 0; idx < this.traffic.length; idx++) {
       const v = this.traffic[idx];
-      if (idx >= this.activeTrafficLimit) {
+      if (idx >= effectiveLimit) {
         v.mesh.visible = false;
         v.body.position.set(0, -140, 0);
         continue;
@@ -719,13 +733,36 @@ export class TrafficSystem {
       if (isFullDetail) {
         nearTraffic++;
         if (v.hornTimer > 0) v.hornTimer -= dt;
+        if (v.pauseCooldown > 0) v.pauseCooldown -= dt;
+        if (v.pauseTimer > 0) v.pauseTimer = Math.max(0, v.pauseTimer - dt);
+
+        // Bus stop & commercial delivery pauses
+        if (v.pauseTimer <= 0 && v.pauseCooldown <= 0) {
+          if (v.asset?.key === 'bus') {
+            for (const bs of this.busStops) {
+              if (Math.hypot(v.x - bs.x, v.z - bs.z) < 11) {
+                v.pauseTimer = 3.2;
+                v.pauseCooldown = 26;
+                break;
+              }
+            }
+          } else if ((v.asset?.key === 'truck' || v.kind === 'auto') && timeHours >= 7 && timeHours <= 20) {
+            for (const vs of this.vendorSpots) {
+              if (Math.hypot(v.x - vs.x, v.z - vs.z) < 9.5) {
+                v.pauseTimer = 2.6;
+                v.pauseCooldown = 36;
+                break;
+              }
+            }
+          }
+        }
 
         // Obstacle & traffic-signal check ONLY for nearby vehicles
         let blocked = false;
         let blockedByPlayer = false;
         let safeGap = Infinity;
-        let desiredSpeed = v.maxSpeed;
-        const halfLength = v.kind === 'bus' ? 3.8 : v.kind === 'auto' ? 1.2 : 1.95;
+        let desiredSpeed = v.pauseTimer > 0 ? 0 : v.maxSpeed;
+        const halfLength = v.asset?.key === 'truck' || v.kind === 'bus' ? 3.8 : v.kind === 'auto' ? 1.35 : 2.15;
         const limitForGap = (gap: number, leadSpeed = 0) => {
           safeGap = Math.min(safeGap, Math.max(0, gap));
           desiredSpeed = Math.min(desiredSpeed, Math.sqrt(Math.max(0, leadSpeed * leadSpeed + 8 * Math.max(0, gap))));
@@ -734,14 +771,14 @@ export class TrafficSystem {
 
         // Stop for Red/Amber signal when approaching intersection stop line
         const sig = this.signals.get(v.toNode.key);
+        const remDist = (1 - v.progress) * segLen;
         if (sig) {
-          const remDist = (1 - v.progress) * segLen;
-          if (remDist > halfLength + 1 && remDist < 40) {
+          if (remDist > halfLength + 1 && remDist < 42) {
             const st = this.getSignalState(sig);
             const nsAxis = Math.abs(fwdZ) >= Math.abs(fwdX);
             const light = nsAxis ? st.ns : st.ew;
             if (light === 'red' || light === 'amber') {
-              limitForGap(remDist - halfLength - 2.5);
+              limitForGap(remDist - halfLength - 2.6);
             }
           }
         }
@@ -751,46 +788,72 @@ export class TrafficSystem {
         const pdz = playerPos.z - v.z;
         const pDist = Math.hypot(pdx, pdz);
         const playerAhead = pdx * fwdX + pdz * fwdZ;
-        if (playerAhead > 0 && playerAhead < 35 && Math.abs(pdx * fwdZ - pdz * fwdX) < 2.4) {
-          limitForGap(playerAhead - halfLength - 3);
+        if (playerAhead > 0 && playerAhead < 36 && Math.abs(pdx * fwdZ - pdz * fwdX) < 2.4) {
+          limitForGap(playerAhead - halfLength - 3.1);
           blockedByPlayer = true;
         }
 
-        // Ahead AI vehicle spacing
+        // Ahead AI vehicle spacing + Overtaking check on wide multi-lane roads
+        let slowLeadAhead = false;
+        let oncomingClear = true;
         {
           for (const other of this.traffic) {
             if (other === v || !other.mesh.visible) continue;
             const odx = other.x - v.x;
             const odz = other.z - v.z;
             const ahead = odx * fwdX + odz * fwdZ;
-            if (ahead > 0 && ahead < 50 && Math.abs(odx * fwdZ - odz * fwdX) < 2.1) {
-              const otherHalf = other.kind === 'bus' ? 3.8 : other.kind === 'auto' ? 1.2 : 1.95;
-              limitForGap(ahead - halfLength - otherHalf - 2 - v.speed * 0.65, other.speed);
+            const lat = odx * fwdZ - odz * fwdX;
+            const oFwdDot = Math.sin(other.yaw) * fwdX + Math.cos(other.yaw) * fwdZ;
+            if (ahead > 0 && ahead < 52 && Math.abs(lat) < 2.1) {
+              const otherHalf = other.asset?.key === 'truck' || other.kind === 'bus' ? 3.8 : other.kind === 'auto' ? 1.35 : 2.15;
+              limitForGap(ahead - halfLength - otherHalf - 2.3 - v.speed * 0.65, other.speed);
+              if (ahead < 18 && oFwdDot > 0.5 && other.speed < v.maxSpeed * 0.72) {
+                slowLeadAhead = true;
+              }
+            } else if (ahead > 0 && ahead < 48 && oFwdDot < -0.35 && Math.abs(lat) < 4.8) {
+              oncomingClear = false;
             }
           }
         }
 
-        for (const ped of this.pedestrians) {
-          if (!ped.mesh.visible) continue;
+        if (v.overtakeTimer > 0) v.overtakeTimer = Math.max(0, v.overtakeTimer - dt);
+        if (
+          v.kind === 'car' &&
+          !v.asset?.emergency &&
+          v.segWidth >= 9.5 &&
+          slowLeadAhead &&
+          oncomingClear &&
+          remDist > 26 &&
+          v.overtakeTimer <= 0
+        ) {
+          v.overtakeTimer = 3.4;
+          desiredSpeed = v.maxSpeed * 1.1;
+        }
+        const targetPass = v.overtakeTimer > 0 ? -2.35 : 0;
+        v.passOffset = THREE.MathUtils.damp(v.passOffset, targetPass, 4.2, dt);
+
+        for (const ped of this.externalPedestrians) {
+          if (!ped.visible) continue;
           const px = ped.x - v.x, pz = ped.z - v.z;
           const ahead = px * fwdX + pz * fwdZ;
-          if (ahead > 0 && ahead < 30 && Math.abs(px * fwdZ - pz * fwdX) < 1.8) {
-            limitForGap(ahead - halfLength - 1.5);
+          if (ahead > 0 && ahead < 28 && Math.abs(px * fwdZ - pz * fwdX) < 1.9) {
+            limitForGap(ahead - halfLength - 1.6);
           }
         }
         if (blockedByPlayer && v.hornTimer <= 0 && this.sound) {
           v.hornTimer = 4.2 + Math.random() * 4.5;
           const hornKind =
             v.kind === 'bus' ? 'ai_bus' : v.kind === 'auto' ? 'autorickshaw' : 'car';
-          this.sound.playDistantHorn(hornKind, pDist);
+          const pan = camRight ? THREE.MathUtils.clamp(((v.x - playerPos.x) * camRight.x + (v.z - playerPos.z) * camRight.z) / 28, -1, 1) : 0;
+          this.sound.playDistantHorn(hornKind, pDist, pan);
         }
 
-        const accel = desiredSpeed < v.speed ? 6 : v.kind === 'bus' ? 1.2 : 2.3;
+        const accel = desiredSpeed < v.speed ? 6.5 : v.kind === 'bus' ? 1.3 : 2.5;
         v.speed += THREE.MathUtils.clamp(desiredSpeed - v.speed, -accel * dt, accel * dt);
-        const travel = Math.min(v.speed * dt, safeGap);
+        const travel = Math.max(0, Math.min(v.speed * dt, safeGap));
         if (dt > 0) v.speed = travel / dt;
         v.progress += travel / segLen;
-        v.tailMat.emissiveIntensity = blocked ? 1.8 : 0.25 + nightFactor * 0.65;
+        v.tailMat.emissiveIntensity = blocked || v.pauseTimer > 0 ? 1.8 : 0.25 + nightFactor * 0.65;
 
         v.body.position.set(v.x, 0.75, v.z);
         v.body.quaternion.setFromEuler(0, v.yaw, 0);
@@ -808,10 +871,10 @@ export class TrafficSystem {
         fwdZ = (v.toNode.z - v.fromNode.z) / length;
       }
 
-      // Rajkot left-hand lane offset (+2.0m to the left of travel vector)
+      // Rajkot left-hand lane offset (+2.0m to the left of travel vector) + overtake offset
       const leftX = fwdZ;
       const leftZ = -fwdX;
-      const laneOffset = 2.0;
+      const laneOffset = 2.0 + v.passOffset;
 
       v.x = v.fromNode.x + (v.toNode.x - v.fromNode.x) * v.progress + leftX * laneOffset;
       v.z = v.fromNode.z + (v.toNode.z - v.fromNode.z) * v.progress + leftZ * laneOffset;
@@ -821,13 +884,16 @@ export class TrafficSystem {
       while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
       v.yaw += yawDiff * (1 - Math.exp(-8 * dt));
 
+      const activeIndicator =
+        v.overtakeTimer > 0 ? 1 : v.progress < 0.22 ? v.turnIndicator : Math.abs(yawDiff) > 0.28 ? (yawDiff > 0 ? -1 : 1) : 0;
+
       v.mesh.visible = distPlayer < VISUAL_DIST;
       if (v.mesh.visible) {
         v.mesh.position.set(v.x, v.asset ? 0 : 0.45, v.z);
         v.mesh.rotation.y = v.yaw;
         v.headMat.emissiveIntensity = 0.2 + nightFactor * 2.2;
         if (v.asset) {
-          v.asset.update(distPlayer, nightFactor, v.tailMat.emissiveIntensity > 1, false, 0, this.elapsed, v.asset.emergency);
+          v.asset.update(distPlayer, nightFactor, v.tailMat.emissiveIntensity > 1, false, activeIndicator, this.elapsed, v.asset.emergency);
           const steerCount = v.asset.wheels.length === 4 ? 2 : 1;
           for (const [i, wheel] of v.asset.wheels.entries()) {
             const rad = v.asset.wheelRadii[i] ?? 0.34;
@@ -858,80 +924,7 @@ export class TrafficSystem {
     }
     this.nearbyCount = nearTraffic;
 
-    // 2. Update NPC Pedestrians (full animation only when within PED_FULL_DIST)
-    for (let idx = 0; idx < this.pedestrians.length; idx++) {
-      const p = this.pedestrians[idx];
-      if (idx >= this.activePedLimit) {
-        p.mesh.visible = false;
-        continue;
-      }
-
-      const dx = p.toNode.x - p.fromNode.x;
-      const dz = p.toNode.z - p.fromNode.z;
-      const segLen = Math.max(0.5, Math.hypot(dx, dz));
-      const distPlayer = Math.hypot(p.x - playerPos.x, p.z - playerPos.z);
-
-      // Pause briefly near red lights if close to a crosswalk
-      let stepSpeed = p.speed;
-      if (distPlayer < PED_FULL_DIST) {
-        const pFwdX = dx / segLen;
-        const pFwdZ = dz / segLen;
-        const sig = this.signals.get(p.toNode.key);
-        const remDist = (1 - p.progress) * segLen;
-        if (sig && remDist > 5 && remDist < 9) {
-          const st = this.getSignalState(sig);
-          const nsAxis = Math.abs(pFwdZ) >= Math.abs(pFwdX);
-          if ((nsAxis ? st.ns : st.ew) === 'red') {
-            stepSpeed = 0;
-          }
-        }
-      }
-
-      p.progress += (stepSpeed * dt) / segLen;
-      if (p.progress >= 1) {
-        this.advanceNode(p);
-      }
-
-      const fwdX = dx / segLen;
-      const fwdZ = dz / segLen;
-      p.x = p.fromNode.x + dx * p.progress + fwdZ * p.sideOffset;
-      p.z = p.fromNode.z + dz * p.progress - fwdX * p.sideOffset;
-
-      p.mesh.visible = distPlayer < PED_VISUAL_DIST;
-      if (p.mesh.visible) {
-        p.mesh.position.set(p.x, 0, p.z);
-        p.mesh.rotation.y = Math.atan2(fwdX, fwdZ);
-        if (distPlayer < PED_FULL_DIST && stepSpeed > 0.1) {
-          p.walkPhase += dt * p.speed * 4.5;
-          const swing = Math.sin(p.walkPhase) * 0.55;
-          p.leftLeg.rotation.x = swing;
-          p.rightLeg.rotation.x = -swing;
-          p.leftArm.rotation.x = -swing * 0.7;
-          p.rightArm.rotation.x = swing * 0.7;
-        } else {
-          p.leftLeg.rotation.x = 0;
-          p.rightLeg.rotation.x = 0;
-          p.leftArm.rotation.x = 0;
-          p.rightArm.rotation.x = 0;
-        }
-      }
-
-      if (distPlayer > 420) {
-        const near = this.pickNodeNear(playerPos.x, playerPos.z, 55, 195);
-        if (near && near.edges.length > 0) {
-          const edge = near.edges[Math.floor(Math.random() * near.edges.length)];
-          const next = this.mapLoader.getGraph().get(edge.to);
-          if (next) {
-            p.fromNode = near;
-            p.toNode = next;
-            p.prevKey = near.key;
-            p.progress = 0;
-          }
-        }
-      }
-    }
-
-    // 3. Distance LOD / shadow culling on parked roadside vehicles
+    // 2. Distance LOD / shadow culling on parked roadside vehicles
     for (const pk of this.parked) {
       const d = Math.hypot(pk.x - playerPos.x, pk.z - playerPos.z);
       pk.mesh.visible = d < 220;
@@ -946,6 +939,8 @@ export class TrafficSystem {
     toNode: RoadNode;
     prevKey: string;
     progress: number;
+    segWidth?: number;
+    turnIndicator?: number;
   }): void {
     agent.progress = 0;
     const current = agent.toNode;
@@ -956,6 +951,18 @@ export class TrafficSystem {
     const chosen = pool[Math.floor(Math.random() * pool.length)];
     const nextNode = this.mapLoader.getGraph().get(chosen.to);
     if (!nextNode) return;
+
+    if ('segWidth' in agent) agent.segWidth = chosen.width;
+    if ('turnIndicator' in agent) {
+      const oldDx = current.x - agent.fromNode.x;
+      const oldDz = current.z - agent.fromNode.z;
+      const newDx = nextNode.x - current.x;
+      const newDz = nextNode.z - current.z;
+      const cross = oldDx * newDz - oldDz * newDx;
+      const norm = Math.max(0.1, Math.hypot(oldDx, oldDz) * Math.hypot(newDx, newDz));
+      const sinTurn = cross / norm;
+      agent.turnIndicator = sinTurn > 0.35 ? 1 : sinTurn < -0.35 ? -1 : 0;
+    }
 
     agent.prevKey = agent.fromNode.key;
     agent.fromNode = current;
@@ -1046,46 +1053,5 @@ export class TrafficSystem {
     const tl = new THREE.Mesh(assets.car.tail, tailMat);
     group.add(carMesh, top, hl, tl);
     return { group, headMat, tailMat, halfExtents: new CANNON.Vec3(0.88, 0.62, 1.95) };
-  }
-
-  private createPedestrianMesh(shirtHex: number): {
-    group: THREE.Group;
-    leftLeg: THREE.Object3D;
-    rightLeg: THREE.Object3D;
-    leftArm: THREE.Object3D;
-    rightArm: THREE.Object3D;
-  } {
-    const group = new THREE.Group();
-    const assets = getAiAssets();
-    let shirt = this.pedShirtMats.get(shirtHex);
-    if (!shirt) {
-      shirt = new THREE.MeshStandardMaterial({ color: shirtHex, roughness: 0.75 });
-      this.pedShirtMats.set(shirtHex, shirt);
-    }
-
-    const torso = new THREE.Mesh(assets.ped.torso, shirt);
-    torso.scale.set(1.05, 1.0, 0.72);
-    torso.position.y = 1.08;
-    torso.castShadow = true;
-    // Head + hair are baked into a single vertex-coloured geometry (1 draw call)
-    const head = new THREE.Mesh(assets.ped.head, this.pedHeadMat);
-
-    const makeLimb = (x: number, y: number, offY: number, geo: THREE.BufferGeometry, mat: THREE.Material) => {
-      const pivot = new THREE.Group();
-      pivot.position.set(x, y, 0);
-      const limb = new THREE.Mesh(geo, mat);
-      limb.position.y = offY;
-      pivot.add(limb);
-      group.add(pivot);
-      return pivot;
-    };
-
-    const leftLeg = makeLimb(-0.11, 0.76, -0.34, assets.ped.leg, this.pedPantsMat);
-    const rightLeg = makeLimb(0.11, 0.76, -0.34, assets.ped.leg, this.pedPantsMat);
-    const leftArm = makeLimb(-0.27, 1.24, -0.22, assets.ped.arm, shirt);
-    const rightArm = makeLimb(0.27, 1.24, -0.22, assets.ped.arm, shirt);
-
-    group.add(torso, head);
-    return { group, leftLeg, rightLeg, leftArm, rightArm };
   }
 }

@@ -11,6 +11,7 @@ import { PlayerController } from './player/PlayerController';
 import { VehicleManager } from './vehicles/VehicleManager';
 import { AtmosphereSystem } from './environment/AtmosphereSystem';
 import { TrafficSystem } from './simulation/TrafficSystem';
+import { PedestrianManager } from './simulation/PedestrianManager';
 import { MinimapAndNav } from './ui/MinimapAndNav';
 import { InteractiveMap } from './ui/InteractiveMap';
 import { MissionSystem } from './missions/MissionSystem';
@@ -24,11 +25,14 @@ import {
   loadSavedExtraOptions,
   loadSavedQuality,
   loadSavedSensitivity,
+  loadSavedDensity,
+  saveDensity,
   saveExtraOptions,
   saveQuality,
   saveSensitivity,
   type GraphicsExtraOptions,
   type GraphicsQuality,
+  type SimulationDensity,
 } from './graphics/GraphicsConfig';
 import { PostProcessingPipeline } from './graphics/PostProcessingPipeline';
 
@@ -39,6 +43,7 @@ async function initGame(): Promise<void> {
   let preset = QUALITY_PRESETS[activeQuality];
   let extraOptions = loadSavedExtraOptions();
   const initialSens = loadSavedSensitivity();
+  let densityOpts = loadSavedDensity();
 
   // 1. Renderer
   const renderer = new THREE.WebGLRenderer({
@@ -81,6 +86,7 @@ async function initGame(): Promise<void> {
   const atmosphere = new AtmosphereSystem(scene, renderer, sunLight, hemiLight);
   const weather = new WeatherSystem(scene, sound);
   const traffic = new TrafficSystem(scene, physics, mapLoader, sound);
+  const pedestrians = new PedestrianManager(scene, mapLoader, sound);
   const shops = new ShopSystem(scene);
   const saveSystem = new SaveSystem();
   const postPipeline = new PostProcessingPipeline(renderer, scene, camera);
@@ -297,6 +303,8 @@ async function initGame(): Promise<void> {
     atmosphere.setQualityOptions(preset.useClouds, preset.useEnvReflections, preset.fogDensityScale);
     cityBuilder.setNightLampBudget(preset.nightLampCount);
     traffic.setTargetCounts(preset.trafficCount, preset.pedestrianCount);
+    const mixerBudget = q === 'LOW' ? 8 : q === 'MEDIUM' ? 12 : q === 'HIGH' ? 16 : 22;
+    pedestrians.setLimits(preset.pedestrianCount + 14, mixerBudget);
     postPipeline.configure(preset, extraOptions);
   }
 
@@ -310,6 +318,10 @@ async function initGame(): Promise<void> {
   const inventory = new Set<string>();
 
   shops.initNearRoads(mapLoader, spawnRoad.x, spawnRoad.z);
+  pedestrians.initCityActivity(shops.getShops());
+  traffic.setActivityAnchors(pedestrians.getBusStops(), pedestrians.getVendorSpots());
+  pedestrians.setDensityMultiplier(densityOpts.pedestrian);
+  traffic.setDensityMultiplier(densityOpts.traffic);
 
   function syncWalletHud(): void {
     hud.setWalletAndInventory(rupees, Array.from(inventory));
@@ -488,6 +500,24 @@ async function initGame(): Promise<void> {
         player.setSensitivity(s);
         vehicles.setSensitivity(s);
       },
+      onChangeDensity: (d: SimulationDensity) => {
+        densityOpts = d;
+        saveDensity(d);
+        pedestrians.setDensityMultiplier(d.pedestrian);
+        traffic.setDensityMultiplier(d.traffic);
+      },
+      onChangeAudioVolumes: (v) => {
+        sound.setVolumes(v);
+      },
+      onTalkNpc: () => {
+        if (vehicles.getActiveVehicle()) return;
+        const reply = pedestrians.greetNearbyNpc(player.getPosition(), atmosphere.timeHours, weather.rainIntensity);
+        if (reply) {
+          hud.showToast(`${reply.npcName}: "${reply.line}"`);
+        } else {
+          hud.showToast('Walk near a pedestrian, vendor, or shopkeeper and press Q to talk');
+        }
+      },
       onMapOpened: () => {
         const p = getFocusPos();
         interactiveMap.open(p.x, p.z, vehicles.getVehicles(), nav.getDestination(), nav.getRoute());
@@ -545,7 +575,9 @@ async function initGame(): Promise<void> {
     },
     activeQuality,
     initialSens,
-    extraOptions
+    extraOptions,
+    densityOpts,
+    sound.getVolumes()
   );
 
   function setOutfit(change: Partial<OutfitColors>) {
@@ -643,6 +675,8 @@ async function initGame(): Promise<void> {
       if (!vehicles.honkActive()) {
         sound.playHorn('car', 0.5);
       }
+      const p = getFocusPos();
+      pedestrians.notifyPlayerHorn(p.x, p.z);
     } else if (e.code === 'KeyR') {
       vehicles.flipActiveVehicle();
     } else if (e.code === 'KeyT') {
@@ -897,6 +931,37 @@ async function initGame(): Promise<void> {
       return traffic.getSignalsNear(p.x, p.z, radius);
     },
     getNearbyTrafficCount: () => traffic.getNearbyCount(),
+    getPedestrianStats: () => ({
+      active: pedestrians.getActiveCount(),
+      riggedActive: pedestrians.getRiggedActiveCount(),
+      busStops: pedestrians.getBusStops().length,
+      vendorSpots: pedestrians.getVendorSpots().length,
+      density: pedestrians.getDensityMultiplier(),
+      trafficDensity: traffic.getDensityMultiplier(),
+    }),
+    getActivityAnchors: () => ({
+      busStops: pedestrians.getBusStops(),
+      vendors: pedestrians.getVendorSpots(),
+      workers: pedestrians.getConstructionZones(),
+    }),
+    greetNearbyNpc: () => {
+      if (vehicles.getActiveVehicle()) return null;
+      return pedestrians.greetNearbyNpc(player.getPosition(), atmosphere.timeHours, weather.rainIntensity);
+    },
+    getShopStates: () =>
+      shops.getShops().map((s) => ({
+        id: s.id,
+        name: s.name,
+        openHour: s.openHour,
+        closeHour: s.closeHour,
+        isOpenNow: Boolean(s.isOpenNow),
+      })),
+    getAudioVolumes: () => sound.getVolumes(),
+    setAudioVolumes: (v: Partial<ReturnType<typeof sound.getVolumes>>) => sound.setVolumes(v),
+    setDensity: (d: Partial<SimulationDensity>) => {
+      if (d.pedestrian !== undefined) pedestrians.setDensityMultiplier(d.pedestrian);
+      if (d.traffic !== undefined) traffic.setDensityMultiplier(d.traffic);
+    },
     getShops: () =>
       shops.getShops().map((s) => ({
         id: s.id,
@@ -962,6 +1027,7 @@ async function initGame(): Promise<void> {
   let fpsTimer = 0;
   let currentFps = 60;
   let lastMissionSig = '';
+  const camRightVec = new THREE.Vector3();
 
   function animate(now: number): void {
     requestAnimationFrame(animate);
@@ -994,10 +1060,41 @@ async function initGame(): Promise<void> {
     const curSpeedKmh = activeV ? vehicles.getSpeedKmh() : 0;
     postPipeline.updateAdaptiveAndMotion(dt, curSpeedKmh, nightFactor);
 
-    traffic.update(dt, focusPos, nightFactor);
-    shops.update(dt);
+    camRightVec.set(1, 0, 0).applyQuaternion(camera.quaternion);
+    const vehObstacles = traffic.getVehicleObstacles();
+    if (activeV) {
+      const avVel = activeV.chassisBody.velocity;
+      vehObstacles.push({
+        x: activeV.meshGroup.position.x,
+        z: activeV.meshGroup.position.z,
+        vx: avVel.x,
+        vz: avVel.z,
+        speed: curSpeedKmh / 3.6,
+        radius: 2.6,
+      });
+    }
+    pedestrians.update(
+      dt,
+      focusPos,
+      camera.position,
+      camRightVec,
+      atmosphere.timeHours,
+      weather.rainIntensity,
+      vehObstacles,
+      traffic
+    );
+    traffic.setExternalPedestrians(pedestrians.getPedestriansSnapshot());
+    traffic.update(dt, focusPos, nightFactor, atmosphere.timeHours, camRightVec);
+    shops.update(dt, atmosphere.timeHours);
     missions.update(dt, focusPos.x, focusPos.z);
-    sound.updateAmbience(dt, weather.rainIntensity, nightFactor, traffic.getNearbyCount());
+    sound.updateAmbience(
+      dt,
+      weather.rainIntensity,
+      nightFactor,
+      traffic.getNearbyCount(),
+      pedestrians.getActiveCount(),
+      curSpeedKmh
+    );
 
     autosaveTimer += dt;
     if (autosaveTimer >= 30) {
@@ -1052,6 +1149,7 @@ async function initGame(): Promise<void> {
       const sectorLabel = `Sector (${cx}, ${cz}) · ${streamer.getBuiltChunkCount()}/${streamer.getTotalAvailableChunks()} km² streamed`;
 
       hud.setNearbyShop(activeV ? null : shops.getNearbyShop(focusPos.x, focusPos.z));
+      hud.setNearbyNpc(activeV ? null : pedestrians.getInteractableNear(player.getPosition()));
 
       hud.updateFrame({
         street: roadInfo.name,

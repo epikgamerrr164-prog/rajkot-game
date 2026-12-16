@@ -1,9 +1,11 @@
 import type { Mission, PoiData } from '../types/world';
 import type { MissionState } from '../missions/MissionSystem';
-import type { GraphicsExtraOptions, GraphicsQuality } from '../graphics/GraphicsConfig';
+import type { GraphicsExtraOptions, GraphicsQuality, SimulationDensity } from '../graphics/GraphicsConfig';
 import type { NavTarget } from './MinimapAndNav';
 import type { CameraMode, PlayerStance } from '../player/PlayerController';
 import type { CityShop, ShopItem } from '../world/ShopSystem';
+import type { AudioVolumes } from '../audio/SoundEngine';
+import type { NpcInteractPrompt } from '../simulation/PedestrianManager';
 
 export interface HudCallbacks {
   onStartMission: (id: string) => void;
@@ -16,6 +18,9 @@ export interface HudCallbacks {
   onChangeQuality: (q: GraphicsQuality) => void;
   onChangeExtraGraphics: (opts: GraphicsExtraOptions) => void;
   onChangeSensitivity: (s: number) => void;
+  onChangeDensity: (d: SimulationDensity) => void;
+  onChangeAudioVolumes: (v: AudioVolumes) => void;
+  onTalkNpc: () => void;
   onMapOpened: () => void;
   onToggleCamera: () => void;
   onToggleMute: () => void;
@@ -48,6 +53,7 @@ export class HUD {
   private readonly mapHoverEl: HTMLElement;
   private readonly settingsModalEl: HTMLElement;
   private readonly shopPromptEl: HTMLElement;
+  private readonly npcPromptEl: HTMLElement;
   private readonly shopModalEl: HTMLElement;
   private readonly shopTitleEl: HTMLElement;
   private readonly shopItemsEl: HTMLElement;
@@ -76,7 +82,9 @@ export class HUD {
     callbacks: HudCallbacks,
     initialQuality: GraphicsQuality,
     initialSensitivity: number,
-    initialExtras: GraphicsExtraOptions
+    initialExtras: GraphicsExtraOptions,
+    initialDensity: SimulationDensity,
+    initialAudio: AudioVolumes
   ) {
     this.callbacks = callbacks;
 
@@ -114,7 +122,7 @@ export class HUD {
         <div class="hud-card" id="hud-controls-card">
           <div class="hud-controls">
             <b>Click View</b> Look (<b>ESC</b> Release) · <b>WASD</b> Move/Drive · <b>Alt</b> Walk · <b>Shift</b> Sprint · <b>Ctrl/X</b> Crouch · <b>Space</b> Jump/Brake<br/>
-            <b>F</b> Vehicle · <b>E</b> Horn · <b>B</b> Shop · <b>V</b> Cam · <b>O</b> Weather · <b>M</b> Map · <b>F5/F9</b> Save/Load · <b>N</b> Mute · <b>H</b> Help
+            <b>F</b> Vehicle · <b>E</b> Horn · <b>Q</b> Talk NPC · <b>B</b> Shop · <b>V</b> Cam · <b>O</b> Weather · <b>M</b> Map · <b>F5/F9</b> Save/Load · <b>N</b> Mute · <b>H</b> Help
           </div>
           <div class="osm-credit" style="margin-top:4px;">Map Data © OpenStreetMap contributors (ODbL 1.0)</div>
         </div>
@@ -192,11 +200,27 @@ export class HUD {
             <input type="checkbox" id="opt-dof" ${initialExtras.depthOfField ? 'checked' : ''}/> Depth of Field
           </label>
         </div>
-        <div style="font-size:12px;color:#cbd5e1;display:flex;justify-content:space-between;margin-bottom:6px;">
+        <div style="font-size:12px;color:#cbd5e1;display:flex;justify-content:space-between;margin-bottom:4px;">
           <span>Mouse Camera Sensitivity</span>
           <b id="sens-val">${initialSensitivity.toFixed(2)}x</b>
         </div>
-        <input id="sens-slider" type="range" min="0.25" max="2.5" step="0.05" value="${initialSensitivity}" style="width:100%;cursor:pointer;margin-bottom:14px;" />
+        <input id="sens-slider" type="range" min="0.25" max="2.5" step="0.05" value="${initialSensitivity}" style="width:100%;cursor:pointer;margin-bottom:10px;" />
+        <div style="border-top:1px solid rgba(255,255,255,0.12);padding-top:8px;margin-bottom:10px;">
+          <div style="font-size:11.5px;color:#ffd166;font-weight:700;margin-bottom:4px;">City Crowd & Traffic Density</div>
+          <div style="display:flex;justify-content:space-between;font-size:11px;color:#cbd5e1;"><span>Pedestrians</span><b id="ped-dens-val">${Math.round(initialDensity.pedestrian * 100)}%</b></div>
+          <input id="ped-dens-slider" type="range" min="0.25" max="1.5" step="0.05" value="${initialDensity.pedestrian}" style="width:100%;cursor:pointer;margin-bottom:6px;" />
+          <div style="display:flex;justify-content:space-between;font-size:11px;color:#cbd5e1;"><span>Traffic</span><b id="traf-dens-val">${Math.round(initialDensity.traffic * 100)}%</b></div>
+          <input id="traf-dens-slider" type="range" min="0.25" max="1.5" step="0.05" value="${initialDensity.traffic}" style="width:100%;cursor:pointer;" />
+        </div>
+        <div style="border-top:1px solid rgba(255,255,255,0.12);padding-top:8px;margin-bottom:10px;">
+          <div style="font-size:11.5px;color:#ffd166;font-weight:700;margin-bottom:4px;">Audio Volume Mixers</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;font-size:11px;color:#cbd5e1;">
+            <label>Master <input id="vol-master" type="range" min="0" max="1" step="0.05" value="${initialAudio.master}" style="width:100%;"/></label>
+            <label>Engines/Horns <input id="vol-engines" type="range" min="0" max="1" step="0.05" value="${initialAudio.engines}" style="width:100%;"/></label>
+            <label>Crowd/City <input id="vol-crowd" type="range" min="0" max="1" step="0.05" value="${initialAudio.crowd}" style="width:100%;"/></label>
+            <label>Rain/Weather <input id="vol-weather" type="range" min="0" max="1" step="0.05" value="${initialAudio.weather}" style="width:100%;"/></label>
+          </div>
+        </div>
         <div style="border-top:1px solid rgba(255,255,255,0.12);padding-top:10px;">
           <div style="font-size:12px;color:#cbd5e1;display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
             <span>City Progress (Save & Load)</span>
@@ -210,6 +234,7 @@ export class HUD {
         </div>
       </div>
 
+      <div class="shop-prompt" id="npc-prompt" style="display:none;bottom:174px;border-color:#38bdf8;"></div>
       <div class="shop-prompt" id="shop-prompt" style="display:none;"></div>
 
       <div class="nav-modal" id="shop-modal" style="display:none;width:min(460px,92vw);height:auto;">
@@ -250,6 +275,7 @@ export class HUD {
     this.mapHoverEl = document.getElementById('map-hover-pill')!;
     this.settingsModalEl = document.getElementById('settings-modal')!;
     this.shopPromptEl = document.getElementById('shop-prompt')!;
+    this.npcPromptEl = document.getElementById('npc-prompt')!;
     this.shopModalEl = document.getElementById('shop-modal')!;
     this.shopTitleEl = document.getElementById('shop-title')!;
     this.shopItemsEl = document.getElementById('shop-items')!;
@@ -292,6 +318,27 @@ export class HUD {
       this.sensLabelEl.textContent = `${val.toFixed(2)}x`;
       this.callbacks.onChangeSensitivity(val);
     });
+    const pedSlider = document.getElementById('ped-dens-slider') as HTMLInputElement;
+    const trafSlider = document.getElementById('traf-dens-slider') as HTMLInputElement;
+    const pushDensity = () => {
+      const d = { pedestrian: parseFloat(pedSlider.value), traffic: parseFloat(trafSlider.value) };
+      document.getElementById('ped-dens-val')!.textContent = `${Math.round(d.pedestrian * 100)}%`;
+      document.getElementById('traf-dens-val')!.textContent = `${Math.round(d.traffic * 100)}%`;
+      this.callbacks.onChangeDensity(d);
+    };
+    pedSlider.addEventListener('input', pushDensity);
+    trafSlider.addEventListener('input', pushDensity);
+
+    const vm = document.getElementById('vol-master') as HTMLInputElement;
+    const ve = document.getElementById('vol-engines') as HTMLInputElement;
+    const vc = document.getElementById('vol-crowd') as HTMLInputElement;
+    const vw = document.getElementById('vol-weather') as HTMLInputElement;
+    const pushVol = () => this.callbacks.onChangeAudioVolumes({
+      master: parseFloat(vm.value), engines: parseFloat(ve.value),
+      crowd: parseFloat(vc.value), weather: parseFloat(vw.value),
+    });
+    for (const s of [vm, ve, vc, vw]) s.addEventListener('input', pushVol);
+    this.npcPromptEl.addEventListener('click', () => this.callbacks.onTalkNpc());
 
     document.getElementById('btn-cam')!.addEventListener('click', () => this.callbacks.onToggleCamera());
     this.muteBtn.addEventListener('click', () => this.callbacks.onToggleMute());
@@ -332,10 +379,17 @@ export class HUD {
         if (this.shopOpen) {
           this.toggleShopModal(false);
         } else if (this.nearbyShop) {
-          this.openShop(this.nearbyShop);
+          if (this.nearbyShop.isOpenNow === false) {
+            this.showToast(`${this.nearbyShop.name} is closed right now (Hours: ${this.nearbyShop.openHour}:00–${Math.floor(this.nearbyShop.closeHour)}:${this.nearbyShop.closeHour % 1 ? '30' : '00'})`);
+          } else {
+            this.openShop(this.nearbyShop);
+          }
         } else {
           this.showToast('Walk near a green Rajkot Shop marker to shop (check minimap)');
         }
+      }
+      if (e.code === 'KeyQ' && !e.repeat) {
+        this.callbacks.onTalkNpc();
       }
       if (e.code === 'KeyH') {
         this.controlsVisible = !this.controlsVisible;
@@ -399,10 +453,22 @@ export class HUD {
   public setNearbyShop(shop: CityShop | null): void {
     this.nearbyShop = shop;
     if (shop && !this.shopOpen) {
-      this.shopPromptEl.textContent = `${shop.name} — Press B or Click to Shop`;
+      this.shopPromptEl.textContent =
+        shop.isOpenNow === false
+          ? `${shop.name} — Closed right now`
+          : `${shop.name} — Press B or Click to Shop`;
       this.shopPromptEl.style.display = 'block';
     } else {
       this.shopPromptEl.style.display = 'none';
+    }
+  }
+
+  public setNearbyNpc(npc: NpcInteractPrompt | null): void {
+    if (npc && !this.shopOpen && !this.navOpen && !this.settingsOpen) {
+      this.npcPromptEl.textContent = `${npc.name} (${npc.roleLabel}) — Press Q to Talk`;
+      this.npcPromptEl.style.display = 'block';
+    } else {
+      this.npcPromptEl.style.display = 'none';
     }
   }
 
