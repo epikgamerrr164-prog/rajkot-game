@@ -2,6 +2,7 @@ import type { MapLoader } from '../world/MapLoader';
 import type { PoiData, RoadData } from '../types/world';
 import type { DrivableVehicle } from '../vehicles/VehicleManager';
 import type { NavTarget } from './MinimapAndNav';
+import { RAJKOT_LANDMARKS, type LandmarkCategory } from '../world/LandmarkCatalog';
 
 /** Road styling shared by the full-screen GPS map and the HUD minimap. */
 export function getRoadMapStyle(road: RoadData, scale: number, minWidth: number): {
@@ -80,6 +81,12 @@ export class InteractiveMap {
   private activeDest: NavTarget | null = null;
   private route: [number, number][] = [];
   private shops: { name: string; x: number; z: number }[] = [];
+  private discoveredIds = new Set<string>();
+
+  public setDiscoveredIds(ids: string[]): void {
+    this.discoveredIds = new Set(ids);
+    this.render();
+  }
 
   public setShops(shops: { name: string; x: number; z: number }[]): void {
     this.shops = shops;
@@ -169,9 +176,24 @@ export class InteractiveMap {
   }
 
   private findPoiAt(wx: number, wz: number): PoiData | null {
-    const hitRadiusWorld = 16 / this.zoom;
+    const hitRadiusWorld = 18 / this.zoom;
     let best: PoiData | null = null;
     let bestD = hitRadiusWorld;
+    for (const lm of RAJKOT_LANDMARKS) {
+      const d = Math.hypot(lm.x - wx, lm.z - wz);
+      if (d < bestD) {
+        bestD = d;
+        const disc = this.discoveredIds.has(lm.id) ? 'Discovered' : 'Undiscovered';
+        best = {
+          id: lm.id,
+          name: `${lm.name} (${lm.gujaratiName}) · ${disc}`,
+          category: lm.category,
+          x: lm.x,
+          z: lm.z,
+        };
+      }
+    }
+    if (best) return best;
     for (const p of this.mapLoader.getPois()) {
       if (p.x < wx - hitRadiusWorld || p.x > wx + hitRadiusWorld) continue;
       if (p.z < wz - hitRadiusWorld || p.z > wz + hitRadiusWorld) continue;
@@ -548,6 +570,60 @@ export class InteractiveMap {
           ctx.font = 'bold 11px "Segoe UI", sans-serif';
           ctx.fillText(sh.name, sx + 8, sy + 4);
         }
+      }
+    }
+
+    // 5c. Signature Rajkot Iconic Landmarks (with category icon glyph & discovered badge)
+    if (this.filters.landmarks) {
+      const catGlyph: Record<LandmarkCategory, string> = {
+        park: 'P',
+        museum: 'M',
+        school: 'S',
+        temple: 'T',
+        station: 'R',
+        mall: 'C',
+        junction: 'J',
+        corridor: 'A',
+      };
+      for (const lm of RAJKOT_LANDMARKS) {
+        const px = toScreenX(lm.x);
+        const py = toScreenY(lm.z);
+        if (px < -40 || px > w + 40 || py < -40 || py > h + 40) continue;
+        const discovered = this.discoveredIds.has(lm.id);
+        const isHovered = this.hoveredPoi?.id === lm.id;
+        const r = isHovered ? 11 : 9;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fillStyle = discovered ? '#e7af5d' : 'rgba(16, 21, 24, 0.92)';
+        ctx.fill();
+        if (!discovered) {
+          ctx.setLineDash([3, 2]);
+        }
+        ctx.strokeStyle = isHovered ? '#ffffff' : discovered ? '#fff8eb' : '#e7af5d';
+        ctx.lineWidth = isHovered ? 2.4 : 1.6;
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = discovered ? '#101518' : '#e7af5d';
+        ctx.font = 'bold 10px "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(catGlyph[lm.category] || '★', px, py + 0.5);
+
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        const isActiveDest = this.activeDest && Math.hypot(lm.x - this.activeDest.x, lm.z - this.activeDest.z) < 28;
+        const tooClose = !isHovered && placedPoiLabels.some(([lx, ly]) => Math.abs(lx - px) < 92 && Math.abs(ly - py) < 16);
+        if (!isActiveDest && (isHovered || !tooClose)) {
+          placedPoiLabels.push([px, py]);
+          const tag = discovered ? `${lm.name} ✓` : lm.name;
+          ctx.font = 'bold 11px "Segoe UI", sans-serif';
+          ctx.fillStyle = isHovered ? '#ffffff' : discovered ? '#f7cf86' : '#e2e8f0';
+          ctx.fillText(tag, px + 12, py + 4);
+        }
+        ctx.restore();
       }
     }
 

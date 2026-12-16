@@ -1,6 +1,11 @@
 import type { GraphicsQuality } from '../graphics/GraphicsConfig';
 import type { WeatherType } from '../environment/WeatherSystem';
 import type { PoiData } from '../types/world';
+import {
+  OUT_OF_BOUNDS_LANDMARKS,
+  RAJKOT_LANDMARKS,
+  type RajkotLandmarkDef,
+} from '../world/LandmarkCatalog';
 import type { CityShop, ShopItem } from '../world/ShopSystem';
 import type { VehicleTelemetry } from '../vehicles/VehicleManager';
 import type { MapLayerFilters } from './InteractiveMap';
@@ -125,6 +130,7 @@ export class HUD {
   private outfit: OutfitColors;
   private saveSlots: SaveSlotSummary[] = [];
   private pois: PoiData[] = [];
+  private discoveredLandmarkIds = new Set<string>();
   private expandedMapDone = false;
   private missions: HUDMissionEntry[] = [];
   private mapFilters: MapLayerFilters = {
@@ -170,7 +176,9 @@ export class HUD {
   private staminaFill!: HTMLElement;
   private promptEl!: HTMLElement;
   private toastEl!: HTMLElement;
+  private discoveryEl!: HTMLElement;
   private dialogueEl!: HTMLElement;
+  private discoveryTimer = 0;
   private debugOverlay!: HTMLElement;
 
   private vehicleCard!: HTMLElement;
@@ -191,6 +199,8 @@ export class HUD {
   private mapSelect!: HTMLSelectElement;
   private mapExpandBtn!: HTMLButtonElement;
   private mapFilterBar!: HTMLElement;
+  private mapLandmarkList!: HTMLElement;
+  private mapDiscoveredBadge!: HTMLElement;
 
   private missionsScreen!: HTMLElement;
   private missionsList!: HTMLElement;
@@ -365,6 +375,7 @@ export class HUD {
 
         <div id="hud-prompt" class="hud-prompt-pill hidden"></div>
         <div id="hud-toast" class="hud-toast hidden"></div>
+        <div id="hud-discovery" class="hud-discovery-banner hidden"></div>
         <div id="hud-dialogue" class="hud-toast hidden" style="top:auto;bottom:145px;border-color:rgba(102,168,140,0.65);"></div>
       </div>
 
@@ -411,16 +422,25 @@ export class HUD {
             <button id="btn-map-zoom-out" class="ui-btn">−</button>
             <div id="map-filter-bar" style="display:flex;gap:6px;flex-wrap:wrap;margin-left:auto;"></div>
           </div>
-          <div class="map-stage">
-            <canvas id="gps-canvas"></canvas>
-            <div id="map-hover-pill" class="map-hover-pill">Hover roads or landmarks · Click to set GPS waypoint</div>
-            <div class="map-legend">
-              <div class="legend-item"><span class="legend-dot" style="background:#f59e0b;"></span>Highways & Waypoint</div>
-              <div class="legend-item"><span class="legend-dot" style="background:#66a88c;"></span>Parks & Shops</div>
-              <div class="legend-item"><span class="legend-dot" style="background:#22c55e;"></span>Player</div>
-              <div class="legend-item"><span class="legend-dot" style="background:#e2e8f0;"></span>Cars</div>
-              <div class="legend-item"><span class="legend-dot" style="background:#fb7185;"></span>Two-Wheelers</div>
+          <div class="map-body-split">
+            <div class="map-stage">
+              <canvas id="gps-canvas"></canvas>
+              <div id="map-hover-pill" class="map-hover-pill">Hover landmarks or roads · Click to set GPS waypoint</div>
+              <div class="map-legend">
+                <div class="legend-item"><span class="legend-dot" style="background:#f59e0b;"></span>Highways & Discovered</div>
+                <div class="legend-item"><span class="legend-dot" style="background:#66a88c;"></span>Parks & Shops</div>
+                <div class="legend-item"><span class="legend-dot" style="background:#22c55e;"></span>Player</div>
+                <div class="legend-item"><span class="legend-dot" style="background:#e2e8f0;"></span>Cars</div>
+                <div class="legend-item"><span class="legend-dot" style="background:#fb7185;"></span>Two-Wheelers</div>
+              </div>
             </div>
+            <aside class="map-sidebar" aria-label="Rajkot Landmarks">
+              <div class="map-sidebar-head">
+                <span>RAJKOT LANDMARKS</span>
+                <span id="map-discovered-badge">0 / ${RAJKOT_LANDMARKS.length}</span>
+              </div>
+              <div id="map-landmark-list" class="map-landmark-list"></div>
+            </aside>
           </div>
         </div>
       </div>
@@ -551,6 +571,7 @@ export class HUD {
     this.staminaFill = this.q('#stamina-fill');
     this.promptEl = this.q('#hud-prompt');
     this.toastEl = this.q('#hud-toast');
+    this.discoveryEl = this.q('#hud-discovery');
     this.dialogueEl = this.q('#hud-dialogue');
     this.debugOverlay = this.q('#hud-debug');
 
@@ -572,6 +593,8 @@ export class HUD {
     this.mapSelect = this.q('#map-poi-select') as HTMLSelectElement;
     this.mapExpandBtn = this.q('#btn-map-expand') as HTMLButtonElement;
     this.mapFilterBar = this.q('#map-filter-bar');
+    this.mapLandmarkList = this.q('#map-landmark-list');
+    this.mapDiscoveredBadge = this.q('#map-discovered-badge');
 
     this.missionsScreen = this.q('#screen-missions');
     this.missionsList = this.q('#missions-list');
@@ -667,7 +690,13 @@ export class HUD {
     this.q('#btn-map-zoom-out').addEventListener('click', () => this.cb.onMapZoom(1 / 1.3));
     this.mapSearchInput.addEventListener('input', () => this.filterPoiDropdown());
     this.mapSelect.addEventListener('change', () => {
-      const poi = this.pois.find((p) => p.id === this.mapSelect.value);
+      const id = this.mapSelect.value;
+      const lm = RAJKOT_LANDMARKS.find((l) => l.id === id);
+      if (lm) {
+        this.cb.onFocusLandmark({ id: lm.id, name: lm.name, category: lm.category, x: lm.x, z: lm.z });
+        return;
+      }
+      const poi = this.pois.find((p) => p.id === id);
       if (poi) this.cb.onFocusLandmark(poi);
     });
 
@@ -816,6 +845,7 @@ export class HUD {
     if (section === 'settings') this.renderSettingsBody();
     if (section === 'missions') this.renderMissionsList();
     if (section === 'saves') this.renderSavesList();
+    if (section === 'map') this.renderMapLandmarksSidebar();
 
     this.cb.onModalStateChanged(this.uiMode !== 'playing' || section !== 'none');
   }
@@ -914,6 +944,23 @@ export class HUD {
     this.filterPoiDropdown();
   }
 
+  public setDiscoveredLandmarks(ids: string[]): void {
+    this.discoveredLandmarkIds = new Set(ids);
+    this.mapDiscoveredBadge.textContent = `${this.discoveredLandmarkIds.size} / ${RAJKOT_LANDMARKS.length}`;
+    if (this.activeSection === 'map') {
+      this.renderMapLandmarksSidebar();
+    }
+  }
+
+  public showDiscoveryBanner(lm: RajkotLandmarkDef, discoveredCount: number, totalCount: number): void {
+    this.discoveryEl.innerHTML = `
+      <div style="font-size:10px;font-weight:800;letter-spacing:0.14em;color:var(--amber);">LANDMARK DISCOVERED · સ્થળ શોધાયું (${discoveredCount}/${totalCount})</div>
+      <div style="font-size:15px;font-weight:700;color:#ffffff;margin-top:2px;">${lm.name} <span style="color:var(--teal);font-weight:600;margin-left:6px;">${lm.gujaratiName}</span></div>
+    `;
+    this.discoveryEl.classList.remove('hidden');
+    this.discoveryTimer = 3.6;
+  }
+
   public isMapExpanded(): boolean {
     return this.expandedMapDone;
   }
@@ -997,6 +1044,10 @@ export class HUD {
       this.toastTimer -= dt;
       if (this.toastTimer <= 0) this.toastEl.classList.add('hidden');
     }
+    if (this.discoveryTimer > 0) {
+      this.discoveryTimer -= dt;
+      if (this.discoveryTimer <= 0) this.discoveryEl.classList.add('hidden');
+    }
     if (this.dialogueTimer > 0) {
       this.dialogueTimer -= dt;
       if (this.dialogueTimer <= 0) this.dialogueEl.classList.add('hidden');
@@ -1054,14 +1105,65 @@ export class HUD {
 
   private filterPoiDropdown(): void {
     const q = this.mapSearchInput.value.trim().toLowerCase();
-    const list = this.pois.filter((p) => !q || p.name.toLowerCase().includes(q));
+    const landmarksAsPois: PoiData[] = RAJKOT_LANDMARKS.map((l) => ({
+      id: l.id,
+      name: `★ ${l.name}`,
+      category: l.category,
+      x: l.x,
+      z: l.z,
+    }));
+    const combined = [...landmarksAsPois, ...this.pois];
+    const list = combined.filter((p) => !q || p.name.toLowerCase().includes(q));
     this.mapSelect.innerHTML = '<option value="">Jump to Landmark...</option>';
-    for (const poi of list.slice(0, 80)) {
+    for (const poi of list.slice(0, 90)) {
       const opt = document.createElement('option');
       opt.value = poi.id;
       opt.textContent = poi.name;
       this.mapSelect.appendChild(opt);
     }
+    if (this.activeSection === 'map') {
+      this.renderMapLandmarksSidebar();
+    }
+  }
+
+  private renderMapLandmarksSidebar(): void {
+    const q = this.mapSearchInput.value.trim().toLowerCase();
+    const el = this.mapLandmarkList;
+    el.innerHTML = '';
+
+    for (const lm of RAJKOT_LANDMARKS) {
+      if (
+        q &&
+        !lm.name.toLowerCase().includes(q) &&
+        !lm.gujaratiName.toLowerCase().includes(q) &&
+        !lm.category.toLowerCase().includes(q)
+      ) {
+        continue;
+      }
+      const discovered = this.discoveredLandmarkIds.has(lm.id);
+      const card = document.createElement('button');
+      card.className = `landmark-card ${discovered ? 'discovered' : ''}`;
+      card.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+          <strong style="font-size:12px;color:#ffffff;">${lm.name}</strong>
+          <span style="font-size:10px;font-weight:700;color:${discovered ? 'var(--teal)' : 'var(--text-muted)'};">
+            ${discovered ? '✓ Found' : 'GPS →'}
+          </span>
+        </div>
+        <div style="font-size:11px;color:var(--amber);margin-top:2px;">${lm.gujaratiName}</div>
+        <div style="font-size:11px;color:var(--text-muted);margin-top:4px;line-height:1.35;">${lm.description}</div>
+      `;
+      card.addEventListener('click', () => {
+        this.cb.onFocusLandmark({ id: lm.id, name: lm.name, category: lm.category, x: lm.x, z: lm.z });
+      });
+      el.appendChild(card);
+    }
+
+    const expBox = document.createElement('div');
+    expBox.style.cssText = 'margin-top:6px;padding:10px;border-radius:7px;background:rgba(15,21,24,0.8);border:1px dashed rgba(231,175,93,0.3);font-size:11px;color:var(--text-muted);line-height:1.45;';
+    expBox.innerHTML = `<strong style="color:var(--amber);display:block;margin-bottom:4px;">Future Expansion (Outside 10×10 km)</strong>` +
+      OUT_OF_BOUNDS_LANDMARKS.map((o) => `<div>• <strong>${o.name}</strong> (${o.gujaratiName}): ${o.reason}</div>`).join('');
+    el.appendChild(expBox);
   }
 
   private renderMapFilterBar(): void {

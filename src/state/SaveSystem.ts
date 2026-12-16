@@ -20,6 +20,7 @@ export interface RajkotSaveData {
   weather: WeatherType;
   rupees: number;
   completedMissions: string[];
+  discoveredLandmarks?: string[];
   activeMissionId?: string | null;
   activeMissionStage?: number;
   waypoint: { x: number; z: number; label: string } | null;

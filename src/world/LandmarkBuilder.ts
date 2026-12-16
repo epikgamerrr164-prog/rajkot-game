@@ -1,0 +1,899 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type * as CANNON from 'cannon-es';
+import type { BuildingData, OsmChunk, PoiData, RoadData } from '../types/world';
+import type { PhysicsWorld } from '../physics/PhysicsWorld';
+
+class PartBatcher {
+  private readonly buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
+
+  public add(
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    x: number,
+    y: number,
+    z: number,
+    rotY = 0,
+    rotX = 0,
+    rotZ = 0,
+    sx = 1,
+    sy = 1,
+    sz = 1
+  ): void {
+    const g = geo.index ? geo.toNonIndexed() : geo.clone();
+    if (!g.getAttribute('normal')) g.computeVertexNormals();
+    if (!g.getAttribute('uv')) {
+      const c = g.getAttribute('position').count;
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(c * 2), 2));
+    }
+    for (const k of Object.keys(g.attributes)) {
+      if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k);
+    }
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rotX, rotY, rotZ));
+    m.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(sx, sy, sz));
+    g.applyMatrix4(m);
+    let arr = this.buckets.get(mat);
+    if (!arr) {
+      arr = [];
+      this.buckets.set(mat, arr);
+    }
+    arr.push(g);
+  }
+
+  public flushInto(target: THREE.Group, castShadow = true, receiveShadow = true): void {
+    for (const [mat, geos] of this.buckets) {
+      if (geos.length === 0) continue;
+      const merged = mergeGeometries(geos, false);
+      for (const g of geos) g.dispose();
+      if (!merged) continue;
+      const mesh = new THREE.Mesh(merged, mat);
+      mesh.castShadow = castShadow;
+      mesh.receiveShadow = receiveShadow;
+      target.add(mesh);
+    }
+    this.buckets.clear();
+  }
+}
+
+export class LandmarkBuilder {
+  private readonly physics: PhysicsWorld;
+
+  private readonly creamStoneMat: THREE.MeshStandardMaterial;
+  private readonly warmSandstoneMat: THREE.MeshStandardMaterial;
+  private readonly pinkSandstoneMat: THREE.MeshStandardMaterial;
+  private readonly roofTileMat: THREE.MeshStandardMaterial;
+  private readonly darkSteelMat: THREE.MeshStandardMaterial;
+  private readonly brassGoldMat: THREE.MeshStandardMaterial;
+  private readonly acpCladMat: THREE.MeshStandardMaterial;
+  private readonly windowDarkMat: THREE.MeshStandardMaterial;
+  private readonly glassMat: THREE.MeshPhysicalMaterial;
+  private readonly waterMat: THREE.MeshPhysicalMaterial;
+  private readonly lanternMats: THREE.MeshStandardMaterial[] = [];
+  private readonly signTexCache = new Map<string, THREE.CanvasTexture>();
+
+  constructor(physics: PhysicsWorld, waterMat: THREE.MeshPhysicalMaterial) {
+    this.physics = physics;
+    this.waterMat = waterMat;
+
+    this.creamStoneMat = new THREE.MeshStandardMaterial({ color: 0xe6dac3, roughness: 0.78, metalness: 0.04 });
+    this.warmSandstoneMat = new THREE.MeshStandardMaterial({ color: 0xd19f6c, roughness: 0.74, metalness: 0.05 });
+    this.pinkSandstoneMat = new THREE.MeshStandardMaterial({ color: 0xd68466, roughness: 0.72, metalness: 0.05 });
+    this.roofTileMat = new THREE.MeshStandardMaterial({ color: 0xa13822, roughness: 0.68, metalness: 0.08 });
+    this.darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x26323c, roughness: 0.44, metalness: 0.72 });
+    this.brassGoldMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.25, metalness: 0.85 });
+    this.acpCladMat = new THREE.MeshStandardMaterial({ color: 0xb96839, roughness: 0.38, metalness: 0.32 });
+    this.windowDarkMat = new THREE.MeshStandardMaterial({
+      color: 0x1e3346,
+      emissive: 0x2c1f10,
+      emissiveIntensity: 0.15,
+      roughness: 0.22,
+      metalness: 0.55,
+    });
+    this.lanternMats.push(this.windowDarkMat);
+
+    this.glassMat = new THREE.MeshPhysicalMaterial({
+      color: 0x4b93bf,
+      roughness: 0.14,
+      metalness: 0.2,
+      reflectivity: 0.85,
+      clearcoat: 0.8,
+    });
+  }
+
+  public updateNightEmissive(nightFactor: number): void {
+    const glow = Math.max(0, nightFactor);
+    for (const m of this.lanternMats) {
+      m.emissiveIntensity = m === this.windowDarkMat ? glow * 0.95 : 0.25 + glow * 2.2;
+    }
+  }
+
+  private makeEmissiveMat(hex: number, emissiveHex: number): THREE.MeshStandardMaterial {
+    const mat = new THREE.MeshStandardMaterial({
+      color: hex,
+      emissive: emissiveHex,
+      emissiveIntensity: 0.25,
+      roughness: 0.35,
+    });
+    this.lanternMats.push(mat);
+    return mat;
+  }
+
+  private getSignTexture(titleEn: string, titleGu: string, accent = '#e7af5d'): THREE.CanvasTexture {
+    const key = `${titleEn}|${titleGu}|${accent}`;
+    const existing = this.signTexCache.get(key);
+    if (existing) return existing;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#0f161b';
+    ctx.fillRect(0, 0, 512, 128);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 6;
+    ctx.strokeRect(6, 6, 500, 116);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 34px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(titleEn, 256, 46, 476);
+
+    ctx.fillStyle = accent;
+    ctx.font = '600 28px "Noto Sans Gujarati", "Segoe UI", sans-serif';
+    ctx.fillText(titleGu, 256, 90, 476);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.signTexCache.set(key, tex);
+    return tex;
+  }
+
+  private createSignBoard(
+    w: number,
+    h: number,
+    titleEn: string,
+    titleGu: string,
+    doubleSided = true,
+    accent = '#e7af5d',
+    mountThickness = 0.24
+  ): THREE.Group {
+    const g = new THREE.Group();
+    const tex = this.getSignTexture(titleEn, titleGu, accent);
+    const faceMat = new THREE.MeshStandardMaterial({
+      map: tex,
+      emissive: 0x2a1f10,
+      emissiveMap: tex,
+      emissiveIntensity: 0.55,
+      roughness: 0.45,
+    });
+    this.lanternMats.push(faceMat);
+
+    const halfZ = mountThickness * 0.5 + 0.08;
+    const front = new THREE.Mesh(new THREE.PlaneGeometry(w, h), faceMat);
+    front.position.z = halfZ;
+    g.add(front);
+
+    if (doubleSided) {
+      const back = new THREE.Mesh(new THREE.PlaneGeometry(w, h), faceMat);
+      back.position.z = -halfZ;
+      back.rotation.y = Math.PI;
+      g.add(back);
+    }
+    return g;
+  }
+
+  private findRoadHeadingNear(roads: RoadData[], tx: number, tz: number, nameHint?: string): {
+    x: number;
+    z: number;
+    heading: number;
+    width: number;
+  } {
+    let bestDist = Infinity;
+    let best = { x: tx, z: tz, heading: 0, width: 10 };
+    const hint = nameHint?.toLowerCase();
+
+    for (const r of roads) {
+      if (r.points.length < 2) continue;
+      if (hint && !(r.name || '').toLowerCase().includes(hint)) continue;
+      for (let i = 0; i < r.points.length - 1; i++) {
+        const [ax, az] = r.points[i];
+        const [bx, bz] = r.points[i + 1];
+        const dx = bx - ax;
+        const dz = bz - az;
+        const l2 = dx * dx + dz * dz;
+        if (l2 < 1) continue;
+        const t = Math.max(0, Math.min(1, ((tx - ax) * dx + (tz - az) * dz) / l2));
+        const px = ax + dx * t;
+        const pz = az + dz * t;
+        const d = Math.hypot(px - tx, pz - tz);
+        if (d < bestDist) {
+          bestDist = d;
+          best = { x: px, z: pz, heading: Math.atan2(dx, dz), width: r.width || 10 };
+        }
+      }
+    }
+    if (bestDist === Infinity && hint) {
+      return this.findRoadHeadingNear(roads, tx, tz);
+    }
+    return best;
+  }
+
+  private findBuilding(chunk: OsmChunk, id: number): BuildingData | undefined {
+    return chunk.buildings.find((b) => b.id === id);
+  }
+
+  private getRingAngle(ring: [number, number][]): {
+    cx: number;
+    cz: number;
+    lenX: number;
+    lenZ: number;
+    angle: number;
+  } {
+    let bestLen = 0;
+    let angle = 0;
+    for (let i = 0; i < ring.length; i++) {
+      const [ax, az] = ring[i];
+      const [bx, bz] = ring[(i + 1) % ring.length];
+      const dx = bx - ax;
+      const dz = bz - az;
+      const l2 = dx * dx + dz * dz;
+      if (l2 > bestLen) {
+        bestLen = l2;
+        angle = Math.atan2(dx, dz);
+      }
+    }
+    const cos = Math.cos(-angle);
+    const sin = Math.sin(-angle);
+    let minU = Infinity,
+      maxU = -Infinity,
+      minV = Infinity,
+      maxV = -Infinity;
+    for (const [x, z] of ring) {
+      const u = x * cos - z * sin;
+      const v = x * sin + z * cos;
+      if (u < minU) minU = u;
+      if (u > maxU) maxU = u;
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
+    }
+    const cu = (minU + maxU) * 0.5;
+    const cv = (minV + maxV) * 0.5;
+    return {
+      cx: cu * Math.cos(angle) - cv * Math.sin(angle),
+      cz: cu * Math.sin(angle) + cv * Math.cos(angle),
+      lenX: Math.max(4, maxU - minU),
+      lenZ: Math.max(4, maxV - minV),
+      angle: -angle,
+    };
+  }
+
+  public buildChunkLandmarks(
+    chunk: OsmChunk,
+    buildingsGroup: THREE.Group,
+    farGroup: THREE.Group,
+    bodies: CANNON.Body[]
+  ): void {
+    const key = chunk.meta.district;
+
+    if (key === 'c_-1_-1') {
+      this.buildRaceCourse(chunk, buildingsGroup, farGroup, bodies);
+    } else if (key === 'c_-1_0') {
+      this.buildKotechaChowk(chunk, buildingsGroup, farGroup, bodies);
+    } else if (key === 'c_0_0') {
+      this.buildRoadPortal(chunk.roads, 525, 440, 'yagnik', 'DR. YAGNIK ROAD', 'ડો. યાજ્ઞિક રોડ', buildingsGroup, farGroup, bodies);
+    } else if (key === 'c_-2_0') {
+      this.buildRoadPortal(chunk.roads, -1190, 495, 'kalawad', 'KALAWAD ROAD', 'કાલાવડ રોડ', buildingsGroup, farGroup, bodies);
+    } else if (key === 'c_1_0') {
+      this.buildTrikonBaug(chunk, buildingsGroup, farGroup, bodies);
+    } else if (key === 'c_1_-1') {
+      this.buildJubileeWatsonAlfred(chunk, buildingsGroup, farGroup, bodies);
+    } else if (key === 'c_1_-2') {
+      this.buildRailwayStation(chunk, buildingsGroup, farGroup, bodies);
+    } else if (key === 'c_-2_1') {
+      this.buildSwaminarayanMandir(chunk, buildingsGroup, farGroup, bodies);
+      this.buildKkvRingRoad(chunk, buildingsGroup, farGroup, bodies);
+    } else if (key === 'c_-3_1') {
+      this.buildCrystalMall(chunk, buildingsGroup, farGroup, bodies);
+    } else if (key === 'c_-3_0') {
+      this.buildRaiyaCircle(buildingsGroup, farGroup, bodies);
+    }
+  }
+
+  // ==================== 1. RACE COURSE ====================
+  private buildRaceCourse(
+    chunk: OsmChunk,
+    buildingsGroup: THREE.Group,
+    farGroup: THREE.Group,
+    bodies: CANNON.Body[]
+  ): void {
+    const rcPark: PoiData | undefined = chunk.pois.find((p) => p.name === 'Race Course Park');
+    const px = rcPark?.x ?? -134;
+    const pz = rcPark?.z ?? -405;
+
+    const batch = new PartBatcher();
+    const g = new THREE.Group();
+    g.position.set(px, 0, pz);
+
+    batch.add(new THREE.CylinderGeometry(16.5, 17.5, 0.24, 32), this.creamStoneMat, 0, 0.12, 0);
+    const armGeo = new THREE.BoxGeometry(5.2, 0.12, 34);
+    for (let a = 0; a < 4; a++) {
+      const ang = (a * Math.PI) / 2;
+      batch.add(armGeo, this.warmSandstoneMat, Math.sin(ang) * 24, 0.06, Math.cos(ang) * 24, ang);
+    }
+
+    batch.add(new THREE.CylinderGeometry(7.2, 7.8, 0.72, 24), this.warmSandstoneMat, 0, 0.48, 0);
+    batch.add(new THREE.CylinderGeometry(6.4, 6.4, 0.35, 24), this.waterMat, 0, 0.76, 0);
+    batch.add(new THREE.CylinderGeometry(2.1, 2.5, 1.5, 12), this.creamStoneMat, 0, 1.45, 0);
+    batch.add(new THREE.CylinderGeometry(0.68, 1.5, 11.2, 8), this.creamStoneMat, 0, 7.4, 0);
+    batch.add(new THREE.OctahedronGeometry(1.0), this.brassGoldMat, 0, 13.5, 0);
+
+    const lanternMat = this.makeEmissiveMat(0xfff1c4, 0xfbbf24);
+    const postGeo = new THREE.CylinderGeometry(0.14, 0.2, 2.8, 8);
+    const bulbGeo = new THREE.SphereGeometry(0.28, 10, 8);
+    for (let i = 0; i < 4; i++) {
+      const ang = (i * Math.PI) / 2 + Math.PI / 4;
+      batch.add(postGeo, this.darkSteelMat, Math.cos(ang) * 11.5, 1.4, Math.sin(ang) * 11.5);
+      batch.add(bulbGeo, lanternMat, Math.cos(ang) * 11.5, 2.9, Math.sin(ang) * 11.5);
+    }
+
+    // East Gate with double-sided signage mounted clear of lintel faces
+    const colGeo = new THREE.BoxGeometry(0.95, 5.2, 0.95);
+    batch.add(colGeo, this.warmSandstoneMat, 22, 2.6, -4.2);
+    batch.add(colGeo, this.warmSandstoneMat, 22, 2.6, 4.2);
+    batch.add(new THREE.BoxGeometry(1.15, 1.3, 10.2), this.creamStoneMat, 22, 5.6, 0);
+    const sign = this.createSignBoard(7.8, 1.5, 'RAJKOT RACE COURSE', 'રેસકોર્સ બગીચો', true, '#e7af5d', 1.15);
+    sign.rotation.y = Math.PI / 2;
+    sign.position.set(22, 5.65, 0);
+    g.add(sign);
+
+    // Veer Savarkar Indoor Stadium (OSM building 1009993623 in c_-1_-1)
+    const stadium = this.findBuilding(chunk, 1009993623);
+    if (stadium) {
+      const box = this.getRingAngle(stadium.ring);
+      const sx = box.cx - px;
+      const sz = box.cz - pz;
+      const cos = Math.cos(box.angle);
+      const sin = Math.sin(box.angle);
+      const rotPt = (lx: number, lz: number): [number, number] => [sx + lx * cos + lz * sin, sz - lx * sin + lz * cos];
+
+      batch.add(new THREE.BoxGeometry(box.lenX, 7.6, box.lenZ), this.creamStoneMat, sx, 3.8, sz, box.angle);
+      batch.add(new THREE.BoxGeometry(box.lenX + 1.4, 1.0, box.lenZ + 1.4), this.warmSandstoneMat, sx, 7.8, sz, box.angle);
+      // Low stepped dome vault (height ~4.8m above parapet, never oversized)
+      batch.add(
+        new THREE.CylinderGeometry(1.0, 1.0, 1.0, 18),
+        this.acpCladMat,
+        sx,
+        9.4,
+        sz,
+        box.angle,
+        0,
+        0,
+        box.lenX * 0.44,
+        2.6,
+        box.lenZ * 0.44
+      );
+      batch.add(
+        new THREE.BoxGeometry(box.lenX * 0.84, 2.2, 0.2),
+        this.windowDarkMat,
+        ...((() => {
+          const [wx, wz] = rotPt(0, box.lenZ * 0.5 + 0.12);
+          return [wx, 4.2, wz, box.angle] as [number, number, number, number];
+        })())
+      );
+
+      const stSign = this.createSignBoard(14, 2.2, 'VEER SAVARKAR STADIUM', 'વીર સાવરકર સ્ટેડિયમ', false);
+      const [sgx, sgz] = rotPt(0, box.lenZ * 0.5 + 0.35);
+      stSign.position.set(sgx, 6.4, sgz);
+      stSign.rotation.y = box.angle;
+      g.add(stSign);
+
+      const farSt = new THREE.Mesh(new THREE.BoxGeometry(box.lenX, 10, box.lenZ), this.creamStoneMat);
+      farSt.position.set(box.cx, 5.0, box.cz);
+      farSt.rotation.y = box.angle;
+      farGroup.add(farSt);
+      bodies.push(this.physics.addStaticBox(box.cx, 5.0, box.cz, box.lenX * 0.5, 5.0, box.lenZ * 0.5, box.angle));
+    }
+
+    // Scindia Cricket Pavilion & 4 Floodlight Masts
+    const pavX = -398 - px;
+    const pavZ = -660 - pz;
+    batch.add(new THREE.BoxGeometry(8, 5.2, 34), this.warmSandstoneMat, pavX, 2.6, pavZ);
+    batch.add(new THREE.BoxGeometry(10.5, 0.7, 36), this.roofTileMat, pavX, 5.55, pavZ);
+    const cgSign = this.createSignBoard(9.2, 1.5, 'SCINDIA CRICKET GROUND', 'માધવરાવ સિંધિયા ગ્રાઉન્ડ', false);
+    cgSign.rotation.y = Math.PI / 2;
+    cgSign.position.set(pavX + 4.3, 4.2, pavZ);
+    g.add(cgSign);
+    bodies.push(this.physics.addStaticBox(-398, 2.6, -660, 4.0, 2.6, 17.0));
+
+    const mastGeo = new THREE.CylinderGeometry(0.42, 0.82, 22, 8);
+    const bankGeo = new THREE.BoxGeometry(4.6, 1.8, 0.9);
+    for (const [tx, tz] of [
+      [-392, -735],
+      [-232, -735],
+      [-392, -588],
+      [-232, -588],
+    ]) {
+      batch.add(mastGeo, this.darkSteelMat, tx - px, 11, tz - pz);
+      const yaw = Math.atan2(-311 - tx, -662 - tz);
+      batch.add(bankGeo, lanternMat, tx - px, 21.8, tz - pz, yaw);
+      const farMast = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.9, 22, 5), this.darkSteelMat);
+      farMast.position.set(tx, 11, tz);
+      farGroup.add(farMast);
+    }
+
+    batch.flushInto(g);
+    buildingsGroup.add(g);
+    bodies.push(this.physics.addStaticBox(px, 2.5, pz, 7.2, 2.5, 7.2));
+
+    const farObelisk = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1.8, 13.5, 6), this.creamStoneMat);
+    farObelisk.position.set(px, 6.75, pz);
+    farGroup.add(farObelisk);
+  }
+
+  // ==================== 2. KOTECHA CHOWK + MAHILA CIRCLE ====================
+  private buildKotechaChowk(
+    chunk: OsmChunk,
+    buildingsGroup: THREE.Group,
+    farGroup: THREE.Group,
+    bodies: CANNON.Body[]
+  ): void {
+    this.buildRoadPortal(
+      chunk.roads,
+      -948,
+      339,
+      'kalawad',
+      'KOTECHA CHOWK',
+      'કોટેચા ચોક',
+      buildingsGroup,
+      farGroup,
+      bodies,
+      16.2
+    );
+
+    const g = new THREE.Group();
+    const batch = new PartBatcher();
+
+    // South shoulder stone chhatri pavilion (-920, 353)
+    const pX = -920;
+    const pZ = 353;
+    batch.add(new THREE.BoxGeometry(6.8, 0.2, 6.8), this.warmSandstoneMat, pX, 0.1, pZ);
+    const colGeo = new THREE.CylinderGeometry(0.24, 0.3, 3.6, 10);
+    for (const [ox, oz] of [[-2.5, -2.5], [2.5, -2.5], [-2.5, 2.5], [2.5, 2.5]]) {
+      batch.add(colGeo, this.creamStoneMat, pX + ox, 1.8, pZ + oz);
+    }
+    batch.add(new THREE.ConeGeometry(4.4, 2.1, 4), this.roofTileMat, pX, 4.6, pZ, Math.PI / 4);
+    batch.add(new THREE.SphereGeometry(0.32, 10, 8), this.brassGoldMat, pX, 5.8, pZ);
+    bodies.push(this.physics.addStaticBox(pX, 1.8, pZ, 3.2, 1.8, 3.2));
+
+    // Nearby Mahila College Circle roundabout central monument (-665, 171)
+    batch.add(new THREE.CylinderGeometry(4.6, 5.2, 0.85, 20), this.warmSandstoneMat, -665, 0.42, 171);
+    batch.add(new THREE.CylinderGeometry(0.65, 0.95, 6.2, 12), this.creamStoneMat, -665, 3.4, 171);
+    batch.add(new THREE.SphereGeometry(0.95, 14, 10), this.brassGoldMat, -665, 6.9, 171);
+    bodies.push(this.physics.addStaticBox(-665, 2.0, 171, 4.5, 2.0, 4.5));
+
+    batch.flushInto(g);
+    buildingsGroup.add(g);
+  }
+
+  private buildRoadPortal(
+    roads: RoadData[],
+    tx: number,
+    tz: number,
+    hint: string,
+    titleEn: string,
+    titleGu: string,
+    buildingsGroup: THREE.Group,
+    farGroup: THREE.Group,
+    bodies: CANNON.Body[],
+    spanOverride?: number
+  ): void {
+    const rd = this.findRoadHeadingNear(roads, tx, tz, hint);
+    const span = spanOverride ?? Math.max(14.0, rd.width + 4.8);
+    const halfSpan = span * 0.5;
+    const beamDepth = 0.72;
+
+    const g = new THREE.Group();
+    g.position.set(rd.x, 0, rd.z);
+    g.rotation.y = rd.heading;
+
+    const batch = new PartBatcher();
+    batch.add(new THREE.BoxGeometry(1.1, 6.6, 1.1), this.warmSandstoneMat, -halfSpan, 3.3, 0);
+    batch.add(new THREE.BoxGeometry(1.1, 6.6, 1.1), this.warmSandstoneMat, halfSpan, 3.3, 0);
+    batch.add(new THREE.BoxGeometry(span + 1.6, 1.8, beamDepth), this.darkSteelMat, 0, 6.55, 0);
+    batch.add(new THREE.BoxGeometry(4.8, 0.6, 0.9), this.acpCladMat, 0, 7.65, 0);
+    batch.flushInto(g);
+
+    // Mount signboard faces OUTSIDE the steel beam thickness (z = ±(beamDepth*0.5 + 0.08))
+    const sign = this.createSignBoard(
+      Math.min(11.6, span - 2.2),
+      1.7,
+      titleEn,
+      titleGu,
+      true,
+      '#e7af5d',
+      beamDepth
+    );
+    sign.position.set(0, 6.55, 0);
+    g.add(sign);
+
+    buildingsGroup.add(g);
+
+    const farGate = new THREE.Mesh(new THREE.BoxGeometry(span + 1.5, 1.6, 1.0), this.warmSandstoneMat);
+    farGate.position.set(rd.x, 6.5, rd.z);
+    farGate.rotation.y = rd.heading;
+    farGroup.add(farGate);
+
+    const cos = Math.cos(rd.heading);
+    const sin = Math.sin(rd.heading);
+    bodies.push(this.physics.addStaticBox(rd.x - cos * halfSpan, 3.2, rd.z + sin * halfSpan, 0.7, 3.2, 0.7));
+    bodies.push(this.physics.addStaticBox(rd.x + cos * halfSpan, 3.2, rd.z - sin * halfSpan, 0.7, 3.2, 0.7));
+  }
+
+  // ==================== 3. TRIKON BAUG ====================
+  private buildTrikonBaug(
+    chunk: OsmChunk,
+    buildingsGroup: THREE.Group,
+    farGroup: THREE.Group,
+    bodies: CANNON.Body[]
+  ): void {
+    this.buildRoadPortal(
+      chunk.roads,
+      1102,
+      94,
+      'lakhaj',
+      'TRIKON BAUG',
+      'ત્રિકોણ બાગ',
+      buildingsGroup,
+      farGroup,
+      bodies,
+      13.6
+    );
+
+    const rd = this.findRoadHeadingNear(chunk.roads, 1102, 94, 'lakhaj');
+    const tower = new THREE.Group();
+    tower.position.set(rd.x, 7.5, rd.z);
+    tower.rotation.y = rd.heading;
+    const batch = new PartBatcher();
+    batch.add(new THREE.BoxGeometry(2.6, 3.0, 2.6), this.creamStoneMat, 0, 1.5, 0);
+    const clockMat = this.makeEmissiveMat(0xfef3c7, 0xfde68a);
+    batch.add(new THREE.CylinderGeometry(0.82, 0.82, 0.2, 16), clockMat, 0, 1.65, 1.32, 0, Math.PI / 2);
+    batch.add(new THREE.CylinderGeometry(0.82, 0.82, 0.2, 16), clockMat, 0, 1.65, -1.32, 0, Math.PI / 2);
+    batch.add(new THREE.ConeGeometry(2.2, 1.8, 4), this.roofTileMat, 0, 3.9, 0, Math.PI / 4);
+    batch.flushInto(tower);
+    buildingsGroup.add(tower);
+  }
+
+  // ==================== 4. JUBILEE GARDEN, WATSON MUSEUM & ALFRED HIGH SCHOOL ====================
+  private buildJubileeWatsonAlfred(
+    chunk: OsmChunk,
+    buildingsGroup: THREE.Group,
+    farGroup: THREE.Group,
+    bodies: CANNON.Body[]
+  ): void {
+    // A. Watson Museum (OSM building 1192158114)
+    const wm = this.findBuilding(chunk, 1192158114);
+    const wx = wm ? this.getRingAngle(wm.ring).cx : 1019;
+    const wz = wm ? this.getRingAngle(wm.ring).cz : -469;
+    const wLenX = wm ? Math.min(36, this.getRingAngle(wm.ring).lenX * 0.86) : 34;
+    const wLenZ = wm ? Math.min(64, this.getRingAngle(wm.ring).lenZ * 0.88) : 60;
+    const wRot = wm ? this.getRingAngle(wm.ring).angle : 0;
+
+    const wmGroup = new THREE.Group();
+    wmGroup.position.set(wx, 0, wz);
+    wmGroup.rotation.y = wRot;
+    const wmBatch = new PartBatcher();
+
+    wmBatch.add(new THREE.BoxGeometry(wLenX + 4, 1.1, wLenZ + 4), this.warmSandstoneMat, 0, 0.55, 0);
+    wmBatch.add(new THREE.BoxGeometry(wLenX - 4, 10.6, wLenZ - 6), this.creamStoneMat, 0, 6.2, 0);
+    // Ground & upper arched gallery windows on east/west facades
+    const winGeo = new THREE.BoxGeometry(0.25, 3.0, 2.4);
+    const colGeo = new THREE.CylinderGeometry(0.32, 0.36, 9.6, 10);
+    for (let z = -wLenZ * 0.4; z <= wLenZ * 0.4; z += 7.2) {
+      wmBatch.add(colGeo, this.warmSandstoneMat, -(wLenX * 0.5 - 0.5), 5.6, z);
+      wmBatch.add(colGeo, this.warmSandstoneMat, wLenX * 0.5 - 0.5, 5.6, z);
+      wmBatch.add(winGeo, this.windowDarkMat, -(wLenX * 0.5 - 1.95), 3.6, z + 3.4);
+      wmBatch.add(winGeo, this.windowDarkMat, -(wLenX * 0.5 - 1.95), 8.0, z + 3.4);
+      wmBatch.add(winGeo, this.windowDarkMat, wLenX * 0.5 - 1.95, 3.6, z + 3.4);
+      wmBatch.add(winGeo, this.windowDarkMat, wLenX * 0.5 - 1.95, 8.0, z + 3.4);
+    }
+
+    wmBatch.add(new THREE.BoxGeometry(wLenX + 4.8, 12.2, 11.5), this.warmSandstoneMat, 0, 6.5, 0);
+    wmBatch.add(new THREE.CylinderGeometry(5.2, 5.6, 2.8, 16), this.creamStoneMat, 0, 13.8, 0);
+    wmBatch.add(
+      new THREE.SphereGeometry(5.1, 20, 14, 0, Math.PI * 2, 0, Math.PI / 2),
+      this.roofTileMat,
+      0,
+      15.1,
+      0
+    );
+    wmBatch.add(new THREE.ConeGeometry(0.55, 3.8, 8), this.brassGoldMat, 0, 21.8, 0);
+
+    for (const [cx, cz] of [
+      [-wLenX * 0.44, -wLenZ * 0.44],
+      [wLenX * 0.44, -wLenZ * 0.44],
+      [-wLenX * 0.44, wLenZ * 0.44],
+      [wLenX * 0.44, wLenZ * 0.44],
+    ]) {
+      wmBatch.add(new THREE.CylinderGeometry(1.5, 1.7, 3.2, 8), this.creamStoneMat, cx, 13.0, cz);
+      wmBatch.add(new THREE.ConeGeometry(1.9, 2.2, 8), this.roofTileMat, cx, 15.6, cz);
+    }
+    wmBatch.flushInto(wmGroup);
+
+    const wmSign = this.createSignBoard(11.5, 1.9, 'WATSON MUSEUM · 1888', 'વોટસન મ્યુઝિયમ', false);
+    wmSign.rotation.y = -Math.PI / 2;
+    wmSign.position.set(-(wLenX * 0.5 + 2.65), 8.2, 0);
+    wmGroup.add(wmSign);
+    buildingsGroup.add(wmGroup);
+
+    const farWm = new THREE.Mesh(new THREE.BoxGeometry(wLenX, 14, wLenZ), this.creamStoneMat);
+    farWm.position.set(wx, 7, wz);
+    farWm.rotation.y = wRot;
+    farGroup.add(farWm);
+    bodies.push(this.physics.addStaticBox(wx, 6.0, wz, wLenX * 0.5, 6.0, wLenZ * 0.5, wRot));
+
+    // B. Jubilee Garden Victorian Bandstand Pavilion (1048, -552)
+    const band = new THREE.Group();
+    band.position.set(1048, 0, -552);
+    const bBatch = new PartBatcher();
+    bBatch.add(new THREE.CylinderGeometry(5.6, 6.2, 0.9, 8), this.warmSandstoneMat, 0, 0.45, 0);
+    for (let i = 0; i < 8; i++) {
+      const ang = (i * Math.PI) / 4;
+      bBatch.add(new THREE.CylinderGeometry(0.2, 0.24, 3.8, 8), this.creamStoneMat, Math.cos(ang) * 4.5, 2.6, Math.sin(ang) * 4.5);
+    }
+    bBatch.add(new THREE.ConeGeometry(6.4, 2.8, 8), this.roofTileMat, 0, 5.8, 0);
+    bBatch.flushInto(band);
+    const jSign = this.createSignBoard(7.2, 1.4, 'JUBILEE GARDEN', 'જ્યુબિલી ગાર્ડન', true);
+    jSign.position.set(0, 4.8, 5.6);
+    band.add(jSign);
+    buildingsGroup.add(band);
+    bodies.push(this.physics.addStaticBox(1048, 2.2, -552, 5.5, 2.2, 5.5));
+
+    // C. Alfred High School (Mahatma Gandhi Museum) with arched veranda columns & gallery windows
+    const alf = new THREE.Group();
+    alf.position.set(981, 0, -495);
+    const aBatch = new PartBatcher();
+    aBatch.add(new THREE.BoxGeometry(15, 7.6, 38), this.creamStoneMat, 0, 3.8, 0);
+    aBatch.add(new THREE.BoxGeometry(16, 0.65, 39), this.warmSandstoneMat, 0, 7.7, 0);
+    for (let z = -16; z <= 16; z += 4.5) {
+      aBatch.add(new THREE.CylinderGeometry(0.26, 0.3, 6.8, 8), this.warmSandstoneMat, -7.8, 3.4, z);
+      aBatch.add(new THREE.BoxGeometry(0.22, 2.6, 2.2), this.windowDarkMat, -7.55, 2.4, z + 2.1);
+      aBatch.add(new THREE.BoxGeometry(0.22, 2.4, 2.2), this.windowDarkMat, -7.55, 5.6, z + 2.1);
+    }
+    aBatch.add(new THREE.ConeGeometry(13.5, 3.6, 4), this.roofTileMat, 0, 9.6, 0, Math.PI / 4, 0, 0, 0.95, 1, 2.2);
+    aBatch.add(new THREE.BoxGeometry(4.5, 6.4, 11), this.warmSandstoneMat, -7.8, 3.2, 0);
+    aBatch.flushInto(alf);
+
+    const alfSign = this.createSignBoard(9.6, 1.65, 'ALFRED HIGH SCHOOL', 'આલ્ફ્રેડ હાઇસ્કૂલ · ગાંધી મ્યુઝિયમ', false);
+    alfSign.rotation.y = -Math.PI / 2;
+    alfSign.position.set(-10.25, 5.2, 0);
+    alf.add(alfSign);
+    buildingsGroup.add(alf);
+
+    const farAlf = new THREE.Mesh(new THREE.BoxGeometry(15, 9.5, 38), this.warmSandstoneMat);
+    farAlf.position.set(981, 4.75, -495);
+    farGroup.add(farAlf);
+    bodies.push(this.physics.addStaticBox(981, 3.8, -495, 8.2, 3.8, 19.0));
+  }
+
+  // ==================== 5. RAJKOT RAILWAY STATION ====================
+  private buildRailwayStation(
+    chunk: OsmChunk,
+    buildingsGroup: THREE.Group,
+    farGroup: THREE.Group,
+    bodies: CANNON.Body[]
+  ): void {
+    const b = this.findBuilding(chunk, 1082451768);
+    const box = b
+      ? this.getRingAngle(b.ring)
+      : { cx: 1089, cz: -1810, lenX: 36, lenZ: 240, angle: -0.22 };
+    const sx = box.cx;
+    const sz = box.cz;
+    const spanZ = Math.min(240, Math.max(90, box.lenZ));
+    const spanX = Math.min(48, Math.max(24, box.lenX));
+
+    const st = new THREE.Group();
+    st.position.set(sx, 0, sz);
+    st.rotation.y = box.angle;
+    const batch = new PartBatcher();
+
+    batch.add(new THREE.BoxGeometry(spanX, 0.9, spanZ), this.creamStoneMat, 0, 0.45, 0);
+
+    const hx = -(spanX * 0.5 - 6);
+    batch.add(new THREE.BoxGeometry(11, 9.2, 52), this.creamStoneMat, hx, 4.6, 0);
+    batch.add(new THREE.BoxGeometry(11.6, 1.4, 53), this.acpCladMat, hx, 9.4, 0);
+    // Arched facade windows along terminal headhouse
+    for (let z = -22; z <= 22; z += 6) {
+      batch.add(new THREE.BoxGeometry(0.25, 3.2, 2.8), this.windowDarkMat, hx - 5.55, 3.4, z);
+      batch.add(new THREE.BoxGeometry(0.25, 2.4, 2.8), this.windowDarkMat, hx - 5.55, 6.8, z);
+    }
+
+    batch.add(new THREE.BoxGeometry(7.2, 18.5, 7.2), this.warmSandstoneMat, hx, 9.25, 0);
+    const clockFaceMat = this.makeEmissiveMat(0xfef3c7, 0xfde68a);
+    batch.add(new THREE.CylinderGeometry(1.5, 1.5, 0.25, 18), clockFaceMat, hx - 3.65, 15.0, 0, 0, 0, Math.PI / 2);
+    batch.add(new THREE.ConeGeometry(4.8, 3.6, 4), this.roofTileMat, hx, 20.3, 0, Math.PI / 4);
+
+    const canopyMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.52, metalness: 0.45 });
+    const postGeo = new THREE.CylinderGeometry(0.2, 0.24, 6.0, 8);
+    const canopyGeo = new THREE.CylinderGeometry(5.2, 5.2, spanZ * 0.88, 12, 1, false, -Math.PI * 0.5, Math.PI);
+    for (const laneX of [2, 14]) {
+      batch.add(canopyGeo, canopyMat, laneX, 6.2, 0, 0, Math.PI / 2, 0, 1, 1, 0.38);
+      for (let pz = -spanZ * 0.4; pz <= spanZ * 0.4; pz += 22) {
+        batch.add(postGeo, this.darkSteelMat, laneX, 3.0, pz);
+      }
+    }
+
+    const railGeo = new THREE.BoxGeometry(0.18, 0.16, spanZ + 40);
+    for (const trackX of [8, 20]) {
+      batch.add(railGeo, this.darkSteelMat, trackX - 0.84, 0.12, 0);
+      batch.add(railGeo, this.darkSteelMat, trackX + 0.84, 0.12, 0);
+    }
+    batch.flushInto(st);
+
+    const stSign = this.createSignBoard(18, 2.4, 'RAJKOT JUNCTION RAILWAY', 'રાજકોટ જંક્શન રેલ્વે સ્ટેશન', false);
+    stSign.rotation.y = -Math.PI / 2;
+    stSign.position.set(hx - 6.0, 9.6, 0);
+    st.add(stSign);
+    buildingsGroup.add(st);
+
+    const farSt = new THREE.Mesh(new THREE.BoxGeometry(spanX * 0.65, 11, spanZ * 0.88), this.creamStoneMat);
+    farSt.position.set(sx, 5.5, sz);
+    farSt.rotation.y = box.angle;
+    farGroup.add(farSt);
+
+    bodies.push(
+      this.physics.addStaticBox(
+        sx - Math.cos(box.angle) * (spanX * 0.32),
+        4.6,
+        sz + Math.sin(box.angle) * (spanX * 0.32),
+        6.0,
+        4.6,
+        26,
+        box.angle
+      )
+    );
+  }
+
+  // ==================== 6. SWAMINARAYAN MANDIR & 150 FT RING ROAD ====================
+  private buildSwaminarayanMandir(
+    chunk: OsmChunk,
+    buildingsGroup: THREE.Group,
+    farGroup: THREE.Group,
+    bodies: CANNON.Body[]
+  ): void {
+    const b = this.findBuilding(chunk, 475590831);
+    const box = b ? this.getRingAngle(b.ring) : { cx: -1745, cz: 1101, lenX: 54, lenZ: 44, angle: 0 };
+
+    const g = new THREE.Group();
+    g.position.set(box.cx, 0, box.cz);
+    g.rotation.y = box.angle;
+    const batch = new PartBatcher();
+
+    batch.add(new THREE.BoxGeometry(42, 1.8, 34), this.pinkSandstoneMat, 0, 0.9, 0);
+    batch.add(new THREE.BoxGeometry(28, 7.6, 22), this.pinkSandstoneMat, 0, 5.4, 0);
+    batch.add(new THREE.SphereGeometry(5.6, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2), this.creamStoneMat, 0, 9.2, 4);
+
+    for (const [sx, sH, sRad] of [
+      [0, 17.5, 4.4],
+      [-9.5, 13.0, 3.2],
+      [9.5, 13.0, 3.2],
+    ]) {
+      batch.add(new THREE.ConeGeometry(sRad, sH, 8), this.pinkSandstoneMat, sx, 9.0 + sH * 0.5, -5.5);
+      batch.add(new THREE.SphereGeometry(0.65, 10, 8), this.brassGoldMat, sx, 9.0 + sH + 0.5, -5.5);
+      batch.add(new THREE.CylinderGeometry(0.08, 0.08, 2.2, 6), this.brassGoldMat, sx, 9.0 + sH + 1.8, -5.5);
+    }
+
+    batch.add(new THREE.BoxGeometry(1.4, 5.8, 1.4), this.pinkSandstoneMat, -4.5, 3.2, 15.5);
+    batch.add(new THREE.BoxGeometry(1.4, 5.8, 1.4), this.pinkSandstoneMat, 4.5, 3.2, 15.5);
+    batch.add(new THREE.BoxGeometry(11.4, 1.6, 1.2), this.pinkSandstoneMat, 0, 6.4, 15.5);
+    batch.flushInto(g);
+
+    const tSign = this.createSignBoard(11, 1.75, 'SWAMINARAYAN MANDIR', 'શ્રી સ્વામિનારાયણ મંદિર', true, '#e7af5d', 1.2);
+    tSign.position.set(0, 6.4, 15.5);
+    g.add(tSign);
+    buildingsGroup.add(g);
+
+    const farMandir = new THREE.Mesh(new THREE.ConeGeometry(6.5, 22, 6), this.pinkSandstoneMat);
+    farMandir.position.set(box.cx, 11, box.cz);
+    farGroup.add(farMandir);
+
+    bodies.push(this.physics.addStaticBox(box.cx, 5.0, box.cz, 20.5, 5.0, 16.5, box.angle));
+  }
+
+  private buildKkvRingRoad(
+    chunk: OsmChunk,
+    buildingsGroup: THREE.Group,
+    farGroup: THREE.Group,
+    bodies: CANNON.Body[]
+  ): void {
+    this.buildRoadPortal(
+      chunk.roads,
+      -1741,
+      1158,
+      '150',
+      '150 FEET RING ROAD · KKV',
+      '૧૫૦ ફૂટ રીંગ રોડ',
+      buildingsGroup,
+      farGroup,
+      bodies,
+      18.0
+    );
+  }
+
+  // ==================== 7. CRYSTAL MALL ====================
+  private buildCrystalMall(
+    chunk: OsmChunk,
+    buildingsGroup: THREE.Group,
+    farGroup: THREE.Group,
+    bodies: CANNON.Body[]
+  ): void {
+    const b = this.findBuilding(chunk, 1840408778);
+    const box = b ? this.getRingAngle(b.ring) : { cx: -2403, cz: 1427, lenX: 38, lenZ: 28, angle: 0.45 };
+
+    const g = new THREE.Group();
+    g.position.set(box.cx, 0, box.cz);
+    g.rotation.y = box.angle;
+    const w = Math.min(40, Math.max(24, box.lenX));
+    const d = Math.min(30, Math.max(20, box.lenZ));
+
+    const batch = new PartBatcher();
+    batch.add(new THREE.BoxGeometry(w, 17.5, d), this.acpCladMat, 0, 8.75, 0);
+    batch.add(new THREE.BoxGeometry(w * 0.7, 15.6, d + 0.6), this.glassMat, 0, 8.4, 0);
+    batch.add(new THREE.BoxGeometry(w + 0.6, 14.8, d * 0.66), this.glassMat, 0, 8.4, 0);
+    // Architectural horizontal floor bands & steel mullions around all 4 facades
+    for (let fy = 4.2; fy <= 16.8; fy += 4.2) {
+      batch.add(new THREE.BoxGeometry(w + 0.9, 0.48, d + 0.9), this.darkSteelMat, 0, fy, 0);
+    }
+    for (let mx = -w * 0.3; mx <= w * 0.3; mx += 4.8) {
+      batch.add(new THREE.BoxGeometry(0.32, 16.5, d + 0.8), this.darkSteelMat, mx, 8.5, 0);
+    }
+    batch.add(new THREE.BoxGeometry(w * 0.56, 0.7, 5.2), this.darkSteelMat, 0, 4.6, -(d * 0.5 + 2.4));
+    batch.flushInto(g);
+
+    const crownSignF = this.createSignBoard(14, 2.4, 'CRYSTAL MALL', 'ક્રિસ્ટલ મોલ', true, '#f59e0b', 0.4);
+    crownSignF.position.set(0, 18.9, -(d * 0.46));
+    const crownSignS = this.createSignBoard(12, 2.4, 'CRYSTAL MALL', 'ક્રિસ્ટલ મોલ', true, '#f59e0b', 0.4);
+    crownSignS.rotation.y = Math.PI / 2;
+    crownSignS.position.set(w * 0.46, 18.9, 0);
+    g.add(crownSignF, crownSignS);
+    buildingsGroup.add(g);
+
+    const farMall = new THREE.Mesh(new THREE.BoxGeometry(w, 18, d), this.acpCladMat);
+    farMall.position.set(box.cx, 9, box.cz);
+    farMall.rotation.y = box.angle;
+    farGroup.add(farMall);
+
+    bodies.push(this.physics.addStaticBox(box.cx, 8.8, box.cz, w * 0.5, 8.8, d * 0.5, box.angle));
+  }
+
+  // ==================== 8. RAIYA CIRCLE ====================
+  private buildRaiyaCircle(
+    buildingsGroup: THREE.Group,
+    farGroup: THREE.Group,
+    bodies: CANNON.Body[]
+  ): void {
+    const cx = -2285;
+    const cz = 198;
+    const g = new THREE.Group();
+    g.position.set(cx, 0, cz);
+
+    const batch = new PartBatcher();
+    batch.add(new THREE.CylinderGeometry(6.2, 6.8, 0.85, 24), this.warmSandstoneMat, 0, 0.42, 0);
+    batch.add(new THREE.CylinderGeometry(5.2, 5.2, 0.3, 24), this.waterMat, 0, 0.76, 0);
+    batch.add(new THREE.CylinderGeometry(0.7, 1.05, 8.4, 14), this.creamStoneMat, 0, 4.6, 0);
+    batch.add(new THREE.OctahedronGeometry(1.1), this.brassGoldMat, 0, 9.4, 0);
+    batch.flushInto(g);
+
+    const sign = this.createSignBoard(7.8, 1.5, 'RAIYA CIRCLE', 'રૈયા ચોકડી', true, '#e7af5d', 0.6);
+    sign.position.set(0, 5.8, 0);
+    g.add(sign);
+    buildingsGroup.add(g);
+
+    const farCol = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 1.2, 9.5, 6), this.creamStoneMat);
+    farCol.position.set(cx, 4.75, cz);
+    farGroup.add(farCol);
+
+    bodies.push(this.physics.addStaticBox(cx, 2.2, cz, 5.8, 2.2, 5.8));
+  }
+}

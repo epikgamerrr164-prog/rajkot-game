@@ -6,6 +6,8 @@ import type { AreaData, BuildingData, ChunkLOD, OsmChunk, RoadData } from '../ty
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import { COLLISION_GROUPS } from '../physics/PhysicsWorld';
 import { createCityTextures, type CityTextureSet } from '../graphics/ProceduralTextures';
+import { LandmarkBuilder } from './LandmarkBuilder';
+import { REPLACED_LANDMARK_BUILDING_IDS } from './LandmarkCatalog';
 
 export interface LampPlacement {
   pos: THREE.Vector3;
@@ -58,6 +60,7 @@ export class CityBuilder {
   private readonly lampLights: THREE.PointLight[] = [];
   private readonly allLampPositions: THREE.Vector3[] = [];
   private nightLampBudget = 8;
+  private readonly landmarkBuilder: LandmarkBuilder;
 
   private applyAntiTiling(mat: THREE.MeshStandardMaterial, freq: number, strength: number): void {
     mat.onBeforeCompile = (shader) => {
@@ -264,6 +267,7 @@ export class CityBuilder {
 
     this.buildBaseGround();
     this.buildDistantSkyline();
+    this.landmarkBuilder = new LandmarkBuilder(this.physics, this.waterMaterial);
   }
 
   public setAnisotropy(level: number): void {
@@ -284,6 +288,7 @@ export class CityBuilder {
     }
     this.lampBulbMaterial.emissiveIntensity = 0.2 + nightFactor * 3.4;
     this.lampPoolMaterial.opacity = Math.max(0, (nightFactor - 0.16) / 0.84) * 0.48;
+    this.landmarkBuilder.updateNightEmissive(nightFactor);
 
     // Dynamically assign pooled streetlamp PointLights onto closest lamps within 115m
     const budget = this.nightLampBudget;
@@ -443,7 +448,7 @@ export class CityBuilder {
     );
     this.buildStreetLamps(lampPlacements, detailGroup);
     this.buildUtilityPolesAndWires(utilityPlacements, wireSegments, detailGroup);
-    this.buildLandmarks(chunk, group, bodies);
+    this.landmarkBuilder.buildChunkLandmarks(chunk, buildingsGroup, farGroup, bodies);
 
     const lampPositions = lampPlacements.map((l) => l.pos);
 
@@ -1330,7 +1335,7 @@ export class CityBuilder {
     let renderedCount = 0;
 
     for (const b of buildings) {
-      if (b.ring.length < 3) continue;
+      if (b.ring.length < 3 || REPLACED_LANDMARK_BUILDING_IDS.has(b.id)) continue;
 
       const shape = new THREE.Shape();
       shape.moveTo(b.ring[0][0], -b.ring[0][1]);
@@ -1821,57 +1826,6 @@ export class CityBuilder {
         opacity: 0.72,
       });
       parent.add(new THREE.LineSegments(lineGeo, lineMat));
-    }
-  }
-
-  private buildLandmarks(chunk: OsmChunk, parent: THREE.Group, bodies: CANNON.Body[]): void {
-    const watson = chunk.pois.find((p) => p.name.toLowerCase().includes('watson'));
-    if (watson) {
-      const domeGroup = new THREE.Group();
-      domeGroup.position.set(watson.x, 12.2, watson.z);
-      const stoneMat = new THREE.MeshStandardMaterial({ color: 0xe7dec8, roughness: 0.72 });
-      const domeMat = new THREE.MeshStandardMaterial({ color: 0xb93815, roughness: 0.45, metalness: 0.15 });
-      const spireMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.85, roughness: 0.2 });
-      const drum = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 4.1, 1.8, 16), stoneMat);
-      drum.position.y = 0.8;
-      const dome = new THREE.Mesh(
-        new THREE.SphereGeometry(3.6, 20, 14, 0, Math.PI * 2, 0, Math.PI / 2),
-        domeMat
-      );
-      dome.position.y = 1.6;
-      const spire = new THREE.Mesh(new THREE.ConeGeometry(0.42, 3.4, 8), spireMat);
-      spire.position.y = 6.2;
-      domeGroup.add(drum, dome, spire);
-      parent.add(domeGroup);
-    }
-
-    const rcPark = chunk.pois.find((p) => p.name === 'Race Course Park');
-    if (rcPark) {
-      const mon = new THREE.Group();
-      mon.position.set(rcPark.x, 0, rcPark.z);
-      const stoneMat = new THREE.MeshStandardMaterial({ color: 0xe7dec8, roughness: 0.72 });
-      const goldMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.8, roughness: 0.25 });
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 7.0, 0.85, 24), stoneMat);
-      base.position.y = 0.42;
-      const pool = new THREE.Mesh(new THREE.CylinderGeometry(5.1, 5.1, 0.4, 24), this.waterMaterial);
-      pool.position.y = 0.74;
-      const obelisk = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 1.4, 10.5, 8), stoneMat);
-      obelisk.position.y = 5.6;
-      obelisk.castShadow = true;
-      const cap = new THREE.Mesh(new THREE.OctahedronGeometry(0.95), goldMat);
-      cap.position.y = 11.4;
-      mon.add(base, pool, obelisk, cap);
-      parent.add(mon);
-      bodies.push(this.physics.addStaticBox(rcPark.x, 2.5, rcPark.z, 5.0, 2.5, 5.0));
-    }
-
-    const kkv = chunk.pois.find((p) => p.name.toLowerCase().includes('kkv'));
-    if (kkv) {
-      const pylonMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.35, metalness: 0.55 });
-      const arch = new THREE.Mesh(new THREE.TorusGeometry(6.5, 0.6, 10, 28, Math.PI), pylonMat);
-      arch.position.set(kkv.x, 0, kkv.z);
-      arch.castShadow = true;
-      parent.add(arch);
     }
   }
 

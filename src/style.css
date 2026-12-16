@@ -677,11 +677,80 @@ canvas {
   color: var(--amber);
 }
 
+.map-body-split {
+  display: flex;
+  flex: 1;
+  min-height: 420px;
+  overflow: hidden;
+}
+
 .map-stage {
   position: relative;
   flex: 1;
   min-height: 420px;
   background: #0d1316;
+}
+
+.map-sidebar {
+  width: 292px;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(11, 16, 19, 0.92);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.map-sidebar-head {
+  padding: 12px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--amber);
+}
+
+.map-landmark-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.landmark-card {
+  padding: 9px 11px;
+  border-radius: 7px;
+  background: rgba(20, 28, 32, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.landmark-card:hover {
+  border-color: var(--border-active);
+  background: rgba(30, 40, 46, 0.92);
+}
+
+.landmark-card.discovered {
+  border-left: 3px solid var(--amber);
+}
+
+.hud-discovery-banner {
+  position: absolute;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 10px 22px;
+  border-radius: 10px;
+  background: rgba(13, 19, 22, 0.94);
+  border: 1px solid var(--border-active);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  text-align: center;
+  z-index: 15;
 }
 
 #gps-canvas {

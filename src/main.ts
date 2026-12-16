@@ -19,6 +19,8 @@ import { SoundEngine } from './audio/SoundEngine';
 import { WeatherSystem } from './environment/WeatherSystem';
 import { ShopSystem } from './world/ShopSystem';
 import { SaveSystem, type RajkotSaveData, type SaveSlotId } from './state/SaveSystem';
+import { LandmarkDiscovery } from './state/LandmarkDiscovery';
+import { OUT_OF_BOUNDS_LANDMARKS, RAJKOT_LANDMARKS } from './world/LandmarkCatalog';
 import {
   QUALITY_PRESETS,
   type GraphicsExtraOptions,
@@ -92,6 +94,7 @@ async function initGame(): Promise<void> {
   const traffic = new TrafficSystem(scene, physics, mapLoader, sound);
   const pedestrians = new PedestrianManager(scene, mapLoader, sound);
   const shops = new ShopSystem(scene);
+  const discovery = new LandmarkDiscovery();
   const postPipeline = new PostProcessingPipeline(renderer, scene, camera);
   sound.setVolumes(gameSettings.audio);
 
@@ -288,6 +291,7 @@ async function initGame(): Promise<void> {
       weather: weather.current,
       rupees: rupeeCount,
       completedMissions: Array.from(missions.state.completedIds),
+      discoveredLandmarks: discovery.getDiscoveredIds(),
       activeMissionId: missions.state.active?.id ?? null,
       activeMissionStage: missions.state.waypointIndex,
       waypoint: dest ? { x: dest.x, z: dest.z, label: dest.name } : null,
@@ -311,6 +315,11 @@ async function initGame(): Promise<void> {
     atmosphere.setTimeHours(data.timeHours ?? 10.5);
     weather.setWeather(data.weather ?? 'clear');
     missions.setCompletedIds(data.completedMissions ?? []);
+    if (Array.isArray(data.discoveredLandmarks)) {
+      discovery.setDiscoveredIds(data.discoveredLandmarks);
+      interactiveMap?.setDiscoveredIds(data.discoveredLandmarks);
+      hud?.setDiscoveredLandmarks(data.discoveredLandmarks);
+    }
     if (data.outfit) {
       setOutfit(data.outfit);
     }
@@ -351,6 +360,9 @@ async function initGame(): Promise<void> {
 
   hud = new HUD(uiRoot, gameSettings, loadOutfit(), {
     onNewGame: () => {
+      discovery.reset();
+      interactiveMap?.setDiscoveredIds([]);
+      hud?.setDiscoveredLandmarks([]);
       resetSpawn?.();
       setGameMode('playing');
       hud.showToast('New Game started · Explore Rajkot');
@@ -746,6 +758,9 @@ async function initGame(): Promise<void> {
   );
   missions.initFromPois(mapLoader.getPois());
   hud.setPois(mapLoader.getPois());
+  const initialDiscovered = discovery.getDiscoveredIds();
+  interactiveMap.setDiscoveredIds(initialDiscovered);
+  hud.setDiscoveredLandmarks(initialDiscovered);
   const shopList = shops.getShops();
   const shopPins = shopList.map((s) => ({ name: s.name, x: s.x, z: s.z }));
   nav.setShops(shopPins);
@@ -1205,6 +1220,14 @@ async function initGame(): Promise<void> {
       }
     },
     toggleDebugOverlay: () => hud.toggleDebugOverlay(),
+    getLandmarksCatalog: () => ({
+      inBounds: RAJKOT_LANDMARKS,
+      outOfBounds: OUT_OF_BOUNDS_LANDMARKS,
+    }),
+    getDiscoveredLandmarks: () => ({
+      ids: discovery.getDiscoveredIds(),
+      ...discovery.getProgress(),
+    }),
     getUiState: () => ({
       mode: uiMode,
       section: hud.getActiveSection(),
@@ -1307,6 +1330,17 @@ async function initGame(): Promise<void> {
     if (uiMode === 'playing') {
       shops.update(dt, atmosphere.timeHours);
       missions.update(dt, focusPos.x, focusPos.z);
+
+      const newlyFound = discovery.checkProximity(focusPos.x, focusPos.z);
+      if (newlyFound) {
+        const ids = discovery.getDiscoveredIds();
+        const prog = discovery.getProgress();
+        interactiveMap.setDiscoveredIds(ids);
+        hud.setDiscoveredLandmarks(ids);
+        hud.showDiscoveryBanner(newlyFound, prog.count, prog.total);
+        sound.playShopChime();
+      }
+
       sound.updateAmbience(
         dt,
         weather.rainIntensity,
