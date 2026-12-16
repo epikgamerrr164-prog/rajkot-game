@@ -5,6 +5,8 @@ import { COLLISION_GROUPS } from '../physics/PhysicsWorld';
 import type { VehicleKind } from '../types/world';
 import type { SoundEngine } from '../audio/SoundEngine';
 import type { CameraMode } from '../player/PlayerController';
+import { Transmission } from './Transmission';
+import type { VehicleAssets, VehicleAssetInstance } from './VehicleAssets';
 
 export interface VehicleTelemetry {
   speedKmh: number;
@@ -37,6 +39,9 @@ export interface DrivableVehicle {
   topSpeedKmh: number;
   steerState: number;
   throttleState: number;
+  asset?: VehicleAssetInstance;
+  indicator?: number;
+  indicatorMats?: [THREE.MeshStandardMaterial, THREE.MeshStandardMaterial];
 }
 
 export class VehicleManager {
@@ -67,6 +72,11 @@ export class VehicleManager {
   private modeBlend = 1;
   private readonly previousEye = new THREE.Vector3();
   private readonly previousView = new THREE.Quaternion();
+  private readonly gearboxes = new WeakMap<DrivableVehicle, Transmission>();
+  private readonly grip = new WeakMap<DrivableVehicle, number[]>();
+  private elapsed = 0;
+  private previousSpeed = 0;
+  private cameraSurge = 0;
 
   constructor(
     scene: THREE.Scene,
@@ -87,8 +97,16 @@ export class VehicleManager {
         return;
       }
       this.keys.add(e.code);
+      if (this.activeVehicle && !e.repeat) {
+        const direction = e.code === 'Comma' ? -1 : e.code === 'Period' ? 1 : e.code === 'Slash' ? 2 : undefined;
+        if (direction !== undefined) {
+          e.preventDefault();
+          this.activeVehicle.indicator = this.activeVehicle.indicator === direction ? 0 : direction;
+        }
+      }
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('blur', () => { this.keys.clear(); this.isDragging = false; });
 
     domElement.addEventListener('mousedown', (e) => {
       if (e.button === 0 || e.button === 2) this.isDragging = true;
@@ -158,12 +176,9 @@ export class VehicleManager {
         isReversing: true,
       };
     }
-    const gearSpan = active.kind === 'car' ? 32 : 26;
-    const gear = speedKmh < 2 && Math.abs(this.lastThrottle) < 0.1 ? 0 : Math.min(5, Math.floor(speedKmh / gearSpan) + 1);
-    const rpmNorm =
-      gear === 0
-        ? 0.15
-        : Math.min(1, 0.22 + ((speedKmh % gearSpan) / gearSpan) * 0.62 + Math.abs(this.lastThrottle) * 0.16);
+    const box = this.gearboxes.get(active);
+    const gear = speedKmh < 2 && Math.abs(this.lastThrottle) < 0.1 ? 0 : box?.gear ?? 1;
+    const rpmNorm = box?.rpm ?? 0.15;
     return {
       speedKmh,
       rpmNorm,
@@ -175,6 +190,33 @@ export class VehicleManager {
 
   public getVehicles(): DrivableVehicle[] {
     return this.vehicles;
+  }
+
+  public async loadHatchback(assets: VehicleAssets): Promise<void> {
+    // The first car is the acceptance vehicle. Fleet expansion is deliberately
+    // gated on an artist-supplied, licensed model and driving review.
+    const v = this.vehicles.find(car => car.id === 'car-hatch');
+    if (!v || v.asset) return;
+    const asset = await assets.createHatchback();
+    if (!asset) return;
+    for (const child of v.bodyMesh.children) {
+      if (child !== v.seatMount && child !== v.headSpot && child !== v.headSpot?.target) child.visible = false;
+    }
+    v.bodyMesh.add(asset.root);
+    asset.wheels.forEach((wheel, i) => {
+      this.scene.remove(v.wheelMeshes[i]);
+      asset.root.remove(wheel);
+      const pivot = new THREE.Group();
+      wheel.position.set(0, 0, 0);
+      pivot.add(wheel);
+      this.scene.add(pivot);
+      v.wheelMeshes[i] = pivot;
+    });
+    v.seatMount.position.copy(asset.seat).sub(new THREE.Vector3(0.003, 0.539, -0.31));
+    v.cockpitEyeLocal.copy(asset.eye);
+    v.steeringWheel = asset.steering;
+    v.asset = asset;
+    v.label = 'Rajkot Compact';
   }
 
   public getActiveVehicle(): DrivableVehicle | null {
@@ -428,15 +470,18 @@ export class VehicleManager {
 
     // Rajkot GJ-03 number plate
     const plateCanvas = document.createElement('canvas');
-    plateCanvas.width = 128;
-    plateCanvas.height = 36;
+    plateCanvas.width = 256;
+    plateCanvas.height = 64;
     const pctx = plateCanvas.getContext('2d')!;
     pctx.fillStyle = isCab ? '#facc15' : '#f8fafc';
-    pctx.fillRect(0, 0, 128, 36);
+    pctx.fillRect(0, 0, 256, 64);
     pctx.fillStyle = '#0f172a';
-    pctx.font = 'bold 20px monospace';
+    pctx.font = 'bold 26px monospace';
     pctx.textAlign = 'center';
-    pctx.fillText('GJ-03-RJ', 64, 25);
+    const serial = [...id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 10000, 0);
+    pctx.fillText(`GJ 03 RK ${String(serial).padStart(4, '0')}`, 128, 40);
+    pctx.font = '9px sans-serif';
+    pctx.fillText('FICTIONAL', 128, 57);
     const plateTex = new THREE.CanvasTexture(plateCanvas);
     plateTex.colorSpace = THREE.SRGBColorSpace;
     const plateMat = new THREE.MeshStandardMaterial({ map: plateTex, roughness: 0.4 });
@@ -542,6 +587,17 @@ export class VehicleManager {
     this.addBeam(bodyMesh, new THREE.Vector3(-0.35, 0.77, 0.2), new THREE.Vector3(-0.35, 0.74, 0.56), 0.05, trimMat);
 
     bodyMesh.add(grille, bumperF, bumperR, plateF, plateR);
+    const indicatorMats = [-1, 1].map(() => new THREE.MeshStandardMaterial({
+      color: 0xffa51f, emissive: 0xff8100, emissiveIntensity: 0, roughness: 0.35,
+    })) as [THREE.MeshStandardMaterial, THREE.MeshStandardMaterial];
+    for (const [index, side] of [-1, 1].entries()) {
+      for (const end of [-1, 1]) {
+        const lamp = new THREE.Mesh(new THREE.PlaneGeometry(0.12, 0.07), indicatorMats[index]);
+        lamp.position.set(side * 0.78, 0.35, end * 2.085);
+        if (end < 0) lamp.rotation.y = Math.PI;
+        bodyMesh.add(lamp);
+      }
+    }
     this.scene.add(meshGroup);
 
     chassisBody.addEventListener('collide', (ev: { contact: CANNON.ContactEquation }) => {
@@ -570,7 +626,8 @@ export class VehicleManager {
       seatMount: this.createSeatMount(bodyMesh, new THREE.Vector3(-0.35, 0.37, -0.26)),
       cockpitEyeLocal: new THREE.Vector3(-0.35, 1.1, -0.19),
       maxSteer: 0.56,
-      engineForce: 9200,
+      indicatorMats,
+      engineForce: 3600,
       brakeForce: 145,
       topSpeedKmh: 165,
       steerState: 0,
@@ -957,7 +1014,9 @@ export class VehicleManager {
   }
 
   private activateVehicle(v: DrivableVehicle): void {
-    this.modeBlend = 1;
+    this.modeBlend = 0;
+    this.previousSpeed = 0;
+    this.cameraSurge = 0;
     this.activeVehicle = v;
     this.camOrbitYaw = 0;
     this.camPitch = v.kind === 'motorcycle' ? 0.22 : 0.25;
@@ -1013,6 +1072,7 @@ export class VehicleManager {
   }
 
   public update(dt: number, camera: THREE.PerspectiveCamera, nightFactor: number): void {
+    this.elapsed += dt;
     const active = this.activeVehicle;
     let rawThrottle = 0;
     let steerInput = 0;
@@ -1026,10 +1086,10 @@ export class VehicleManager {
       handbrake = this.keys.has('Space');
 
       // Snappy throttle & responsive speed-mapped steering
-      active.throttleState += (rawThrottle - active.throttleState) * (1 - Math.exp(-15 * dt));
+      active.throttleState += (rawThrottle - active.throttleState) * (1 - Math.exp(-6 * dt));
 
       const speedKmh = this.getSpeedKmh();
-      const speedSteerScale = THREE.MathUtils.clamp(1.0 - speedKmh / 185, 0.38, 1.0);
+      const speedSteerScale = THREE.MathUtils.clamp(1 / (1 + (speedKmh / 55) ** 2), 0.18, 1);
       const targetSteer = steerInput * active.maxSteer * speedSteerScale;
       const steerRate = Math.abs(steerInput) > 0.01 ? 12 : 15;
       active.steerState += (targetSteer - active.steerState) * (1 - Math.exp(-steerRate * dt));
@@ -1043,14 +1103,21 @@ export class VehicleManager {
         (rawThrottle < 0 && forwardSpeed > 0.9) ||
         (rawThrottle > 0 && forwardSpeed < -0.9);
       const isReversing = !isBraking && rawThrottle < -0.05 && forwardSpeed <= 0.9;
+      let gearbox = this.gearboxes.get(active);
+      if (!gearbox) { gearbox = new Transmission(); this.gearboxes.set(active, gearbox); }
+      if (gearbox.update(dt, speedKmh, rawThrottle, isReversing)) this.sound.playGearShift();
+      const acceleration = dt > 0 ? (forwardSpeed - this.previousSpeed) / dt : 0;
+      this.previousSpeed = forwardSpeed;
+      this.cameraSurge = THREE.MathUtils.damp(this.cameraSurge,
+        THREE.MathUtils.clamp(acceleration * 0.012, -0.10, 0.10), 4, dt);
 
       const maxReached =
         (speedKmh >= active.topSpeedKmh && rawThrottle > 0) ||
-        (isReversing && Math.abs(forwardSpeed) * 3.6 >= 48);
+        (isReversing && Math.abs(forwardSpeed) * 3.6 >= 25);
 
       let force = 0;
       if (!isBraking && !maxReached) {
-        force = active.throttleState * active.engineForce * (isReversing ? 0.72 : 1.0);
+        force = active.throttleState * active.engineForce * (isReversing ? 0.5 : gearbox.torqueScale);
       }
 
       // In cannon-es (indexForwardAxis=2, axleLocal=(-1,0,0)), negative engineForce drives forward (+Z)
@@ -1062,6 +1129,11 @@ export class VehicleManager {
         active.vehicle.applyEngineForce(driveForce * 0.4, 1);
         active.vehicle.applyEngineForce(driveForce * 0.6, 2);
         active.vehicle.applyEngineForce(driveForce * 0.6, 3);
+      } else if (active.kind === 'autorickshaw') {
+        active.vehicle.setSteeringValue(active.steerState, 0);
+        active.vehicle.applyEngineForce(0, 0);
+        active.vehicle.applyEngineForce(driveForce * 0.5, 1);
+        active.vehicle.applyEngineForce(driveForce * 0.5, 2);
       } else {
         active.vehicle.setSteeringValue(active.steerState, 0);
         active.vehicle.applyEngineForce(driveForce * 0.45, 0);
@@ -1076,9 +1148,17 @@ export class VehicleManager {
             ? 2.8
             : 0;
 
+      if (!this.grip.has(active)) this.grip.set(active, active.vehicle.wheelInfos.map(w => w.frictionSlip));
+      const baseGrip = this.grip.get(active)!;
       for (let i = 0; i < active.vehicle.wheelInfos.length; i++) {
-        active.vehicle.setBrake(bForce, i);
+        const rear = active.kind === 'car' ? i >= 2 : i >= 1;
+        const wheel = active.vehicle.wheelInfos[i];
+        active.vehicle.setBrake(handbrake ? (rear ? bForce : 0) : bForce, i);
+        const targetGrip = baseGrip[i] * (handbrake && rear && speedKmh > 8 ? 0.42 : 1);
+        wheel.frictionSlip = THREE.MathUtils.damp(wheel.frictionSlip, targetGrip, 10, dt);
       }
+      const skid = active.vehicle.wheelInfos.some(w => w.raycastResult.hasHit && w.skidInfo < 0.75);
+      if (speedKmh > 12 && skid) this.sound.playSkid(Math.min(1, speedKmh / 60));
 
       this.lastBraking = isBraking;
       this.lastReversing = isReversing;
@@ -1100,10 +1180,22 @@ export class VehicleManager {
       this.lastThrottle = 0;
     }
 
-    this.sound.updateEngine(active?.kind ?? null, this.getSpeedKmh(), rawThrottle);
+    this.sound.updateEngine(active?.kind ?? null, this.getSpeedKmh(), rawThrottle,
+      active ? this.gearboxes.get(active)?.rpm : undefined);
 
     // Sync all vehicles (motorcycle stabilization runs in physics preStep)
     for (const v of this.vehicles) {
+      const distance = camera.position.distanceTo(v.meshGroup.position);
+      v.asset?.update(distance, nightFactor, v === active && this.lastBraking,
+        v === active && this.lastReversing, v.indicator ?? 0, this.elapsed);
+      v.indicatorMats?.forEach((mat, i) => {
+        mat.emissiveIntensity = Math.floor(this.elapsed / 0.42) % 2 === 0 &&
+          (v.indicator === 2 || v.indicator === (i === 0 ? -1 : 1)) ? 3 : 0;
+      });
+      if (v !== active) {
+        v.tailLightMat.emissiveIntensity = 0.2 + nightFactor * 0.8;
+        v.reverseLightMat.emissiveIntensity = 0;
+      }
       v.headLightMat.emissiveIntensity = 0.25 + nightFactor * 2.4;
       if (v.headSpot) {
         v.headSpot.intensity = v === active ? nightFactor * 54 : 0;
@@ -1182,9 +1274,8 @@ export class VehicleManager {
           },
           res
         );
-        const safeDist = res.hasHit ? Math.max(2.1, res.distance - 0.5) : this.camDistance;
-        const distRate = safeDist < this.currentCamDist ? 22 : 8;
-        this.currentCamDist += (safeDist - this.currentCamDist) * (1 - Math.exp(-distRate * dt));
+        const safeDist = res.hasHit ? Math.max(0.1, res.distance - 0.5) : this.camDistance;
+        this.currentCamDist = Math.min(safeDist, THREE.MathUtils.damp(this.currentCamDist, safeDist, 8, dt));
 
         const finalHoriz = Math.cos(this.camPitch) * this.currentCamDist;
         const finalPos = new THREE.Vector3(
@@ -1194,7 +1285,7 @@ export class VehicleManager {
         );
         const finalTarget = new THREE.Vector3(
           pos.x + vehFwd.x * 2.2,
-          pivotY - 0.15,
+          pivotY - 0.15 + this.cameraSurge,
           pos.z + vehFwd.z * 2.2
         );
 
@@ -1216,6 +1307,19 @@ export class VehicleManager {
         const k = 1 - THREE.MathUtils.smoothstep(this.modeBlend, 0, 1);
         camera.position.sub(pos).lerp(this.previousEye, k).add(pos);
         camera.quaternion.slerp(this.previousView, k);
+      }
+      if (this.cameraMode === 'third') {
+        // Recheck the actual interpolated camera, including entry transitions.
+        const origin = new CANNON.Vec3(pos.x, pos.y + 1.35, pos.z);
+        const hit = new CANNON.RaycastResult();
+        this.physics.world.raycastClosest(origin, new CANNON.Vec3(camera.position.x, camera.position.y, camera.position.z),
+          { collisionFilterMask: COLLISION_GROUPS.BUILDING | COLLISION_GROUPS.BRIDGE | COLLISION_GROUPS.GROUND }, hit);
+        if (hit.hasHit) {
+          const pivot = new THREE.Vector3(origin.x, origin.y, origin.z);
+          const length = camera.position.distanceTo(pivot);
+          camera.position.lerp(pivot, 1 - Math.max(0, hit.distance - 0.45) / Math.max(0.001, length));
+          this.camPosSmoothed.copy(camera.position);
+        }
       }
       const targetFov = THREE.MathUtils.clamp(60 + speedKmh * 0.08, 60, 72);
       if (Math.abs(camera.fov - targetFov) > 0.05) {

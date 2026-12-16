@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoadClearance } from './RoadClearance';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type * as CANNON from 'cannon-es';
 import type { AreaData, BuildingData, ChunkLOD, OsmChunk, RoadData } from '../types/world';
@@ -313,11 +314,13 @@ export class CityBuilder {
   }
 
   public setWeatherWetness(wetness: number): void {
-    const baseRough = [0.85, 0.9, 0.88, 0.78];
+    wetness = THREE.MathUtils.clamp(wetness, 0, 1);
+    const baseRough = [1, 1, 0.96, 0.9];
     for (let i = 0; i < this.roadMaterials.length; i++) {
       const b = baseRough[i] ?? 0.85;
       this.roadMaterials[i].roughness = b - wetness * 0.45;
-      this.roadMaterials[i].envMapIntensity = 0.7 + wetness * 0.85;
+      this.roadMaterials[i].envMapIntensity = 0.12 + wetness * 0.85;
+      this.roadMaterials[i].metalness = 0;
     }
   }
 
@@ -831,6 +834,7 @@ export class CityBuilder {
     wireSegments: [THREE.Vector3, THREE.Vector3][]
   ): void {
     const buckets: THREE.BufferGeometry[][] = [[], [], [], [], []];
+    const clearance = new RoadClearance(roads);
     const swPos: number[] = [];
     const swNorm: number[] = [];
     const swUv: number[] = [];
@@ -973,12 +977,19 @@ export class CityBuilder {
             const outerOff = (halfW + swWidth) * side;
             const a = Math.min(innerOff, outerOff);
             const b = Math.max(innerOff, outerOff);
+            const mid = (a + b) / 2;
+            const spans = clearance.intervals(road,
+              [x1 + nx * mid, z1 + nz * mid], [x2 + nx * mid, z2 + nz * mid], swWidth / 2);
+            for (const [start, end] of spans) {
+            if ((end - start) * horizLen < 0.3) continue;
+            const ax = x1 + dx * start, az = z1 + dz * start;
+            const bx = x1 + dx * end, bz = z1 + dz * end;
             // Top surface quad
             swPos.push(
-              x1 + nx * a, swY, z1 + nz * a,
-              x1 + nx * b, swY, z1 + nz * b,
-              x2 + nx * b, swY, z2 + nz * b,
-              x2 + nx * a, swY, z2 + nz * a
+              ax + nx * a, swY, az + nz * a,
+              ax + nx * b, swY, az + nz * b,
+              bx + nx * b, swY, bz + nz * b,
+              bx + nx * a, swY, bz + nz * a
             );
             swNorm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
             swUv.push(0, 0, 1, 0, 1, vLen, 0, vLen);
@@ -989,15 +1000,16 @@ export class CityBuilder {
             const curbX = nx * innerOff;
             const curbZ = nz * innerOff;
             swPos.push(
-              x1 + curbX, 0.0, z1 + curbZ,
-              x1 + curbX, swY, z1 + curbZ,
-              x2 + curbX, swY, z2 + curbZ,
-              x2 + curbX, 0.0, z2 + curbZ
+              ax + curbX, 0.0, az + curbZ,
+              ax + curbX, swY, az + curbZ,
+              bx + curbX, swY, bz + curbZ,
+              bx + curbX, 0.0, bz + curbZ
             );
             swNorm.push(-nx * side, 0, -nz * side, -nx * side, 0, -nz * side, -nx * side, 0, -nz * side, -nx * side, 0, -nz * side);
             swUv.push(0, 0, 0.15, 0, 0.15, vLen, 0, vLen);
             swIdx.push(swVert, swVert + 1, swVert + 2, swVert, swVert + 2, swVert + 3);
             swVert += 4;
+            }
           }
         }
 
@@ -1348,7 +1360,8 @@ export class CityBuilder {
           const px = pos.getX(i);
           const py = pos.getY(i);
           const pz = pos.getZ(i);
-          const horiz = Math.abs(norm.getX(i)) > Math.abs(norm.getZ(i)) ? pz : px;
+          // Outward-facing horizontal tangent: readable on every facade.
+          const horiz = px * norm.getZ(i) - pz * norm.getX(i);
           uv.setXY(i, horiz / 13.8, py / 14.0);
         }
       }

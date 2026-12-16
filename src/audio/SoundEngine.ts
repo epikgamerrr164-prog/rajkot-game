@@ -17,6 +17,7 @@ export class SoundEngine {
   private rainFilter: BiquadFilterNode | null = null;
   private chirpCooldown = 3.5;
   private hornCooldown = 0;
+  private lastSkid = -1;
 
   private muted = false;
   private unlocked = false;
@@ -211,7 +212,8 @@ export class SoundEngine {
   public updateEngine(
     activeKind: VehicleKind | null,
     speedKmh: number,
-    throttle: number
+    throttle: number,
+    gearboxRpm?: number
   ): void {
     if (!this.ctx || !this.engineGain || !this.engineOsc1 || !this.engineOsc2 || !this.engineFilter) {
       return;
@@ -225,7 +227,7 @@ export class SoundEngine {
     // Simulate multi-gear RPM sawtooth curve from speed + throttle load
     const gearSpan = activeKind === 'car' ? 32 : 26;
     const gearSpeed = (speedKmh % gearSpan) / gearSpan;
-    const rpmNorm = Math.min(
+    const rpmNorm = gearboxRpm ?? Math.min(
       1,
       0.18 + gearSpeed * 0.62 + Math.abs(throttle) * 0.22 + Math.min(0.25, speedKmh / 240)
     );
@@ -292,6 +294,34 @@ export class SoundEngine {
       osc.start(now);
       osc.stop(now + dur + 0.02);
     }
+  }
+
+  public playGearShift(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator(), gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(120, now);
+    osc.frequency.exponentialRampToValueAtTime(45, now + 0.08);
+    gain.gain.setValueAtTime(0.045, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    osc.connect(gain); gain.connect(this.masterGain);
+    osc.start(now); osc.stop(now + 0.1);
+  }
+
+  public playSkid(intensity: number): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastSkid < 0.1) return;
+    this.lastSkid = now;
+    const src = this.ctx.createBufferSource(), filter = this.ctx.createBiquadFilter(), gain = this.ctx.createGain();
+    src.buffer = this.noiseBuffer;
+    filter.type = 'bandpass'; filter.frequency.value = 1700; filter.Q.value = 2.8;
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(Math.min(0.12, intensity * 0.12), now + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    src.connect(filter); filter.connect(gain); gain.connect(this.masterGain);
+    src.start(now); src.stop(now + 0.14);
   }
 
   public playDistantHorn(kind: VehicleKind | 'ai_bus', distanceMeters: number): void {

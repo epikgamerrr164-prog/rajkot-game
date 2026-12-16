@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import { RoadClearance } from '../src/world/RoadClearance.ts';
+import { Transmission } from '../src/vehicles/Transmission.ts';
+
+const road = { points: [[-30, 0], [30, 0]], width: 8, highway: 'primary' };
+const cross = { points: [[0, -30], [0, 30]], width: 10, highway: 'primary' };
+const index = new RoadClearance([road, cross]);
+const spans = index.intervals(road, [-30, 5], [30, 5], 1);
+assert.equal(spans.length, 2, 'X junction must split the sidewalk');
+assert(spans[0][1] * 60 - 30 < -6, 'stop before cross street');
+assert(spans[1][0] * 60 - 30 > 6, 'resume beyond cross street');
+const bridge = new RoadClearance([road, { ...cross, bridge: true }]);
+assert.deepEqual(bridge.intervals(road, [-30, 5], [30, 5], 1), [[0, 1]], 'grade separated road must not cut pavement');
+const parallel = new RoadClearance([road, { ...cross, points: [[-30, 20], [30, 20]] }]);
+assert.deepEqual(parallel.intervals(road, [-30, 5], [30, 5], 1), [[0, 1]]);
+const tee = new RoadClearance([road, { ...cross, points: [[0, 0], [0, 30]] }]);
+assert.equal(tee.intervals(road, [-30, 5], [30, 5], 1).length, 2);
+assert.deepEqual(tee.intervals(road, [-30, -5], [30, -5], 1), [[0, 1]], 'opposite T-side sidewalk stays continuous');
+
+const gearbox = new Transmission();
+assert(gearbox.update(1 / 60, 23, 1, false));
+assert.equal(gearbox.gear, 2);
+assert.equal(gearbox.torqueScale, 0.15);
+for (let i = 0; i < 60; i++) gearbox.update(1 / 60, 21.5, 1, false);
+assert.equal(gearbox.gear, 2, 'hysteresis prevents gear hunting near threshold');
+gearbox.update(1 / 60, 10, 0, false);
+assert.equal(gearbox.gear, 1);
+gearbox.update(1 / 60, 0, -1, true);
+assert.equal(gearbox.gear, -1);
+gearbox.update(1 / 60, 0, 1, false);
+assert.equal(gearbox.gear, 1);
+console.log('PASS: X/T junction clearance, bridges, parallel roads, shifts, hysteresis and reverse.');

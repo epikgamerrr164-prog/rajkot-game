@@ -1,6 +1,7 @@
 import './style.css';
 import { loadOutfit, saveOutfit, normalizeOutfit, type OutfitColors } from './player/OutfitConfig';
 import { installWardrobe } from './ui/Wardrobe';
+import { VehicleAssets } from './vehicles/VehicleAssets';
 import * as THREE from 'three';
 import { PhysicsWorld } from './physics/PhysicsWorld';
 import { MapLoader } from './world/MapLoader';
@@ -121,6 +122,7 @@ async function initGame(): Promise<void> {
 
   // Drivable cars, motorcycles & auto-rickshaws parked cleanly along Race Course Ring Road & Jubilee/Shastri
   const vehicles = new VehicleManager(scene, physics, renderer.domElement, sound);
+  const vehicleAssets = new VehicleAssets(renderer);
   vehicles.setSensitivity(initialSens);
 
   const fwdX = Math.sin(spawnRoad.heading);
@@ -133,7 +135,7 @@ async function initGame(): Promise<void> {
 
   vehicles.spawnCar(
     'car-hatch',
-    'Swift Hatchback',
+    'Rajkot Compact (legacy model)',
     spawnRoad.x + fwdX * 5.0 + sideX * 1.4,
     spawnRoad.z + fwdZ * 5.0 + sideZ * 1.4,
     spawnRoad.heading,
@@ -598,7 +600,18 @@ async function initGame(): Promise<void> {
   renderer.info.autoReset = false;
 
   // Expose debug handle for automated runtime verification
+  void vehicles.loadHatchback(vehicleAssets).then(() => traffic.loadHatchbackTraffic(vehicleAssets));
   (window as unknown as Record<string, unknown>).__RAJKOT_GAME__ = {
+    getVehicleAssetStatus: () => vehicleAssets.status,
+    getVehicleTelemetry: () => vehicles.getTelemetry(),
+    getVehicleDiagnostics: () => vehicles.getVehicles().map(v => ({
+      id: v.id, imported: Boolean(v.asset), indicator: v.indicator ?? 0,
+      steering: v.steerState, throttle: v.throttleState,
+      wheels: v.vehicle.wheelInfos.map(w => ({
+        rotation: w.rotation, steering: w.steering, suspension: w.suspensionLength,
+        grip: w.frictionSlip, brake: w.brake, engineForce: w.engineForce, contact: w.raycastResult.hasHit,
+      })),
+    })),
     getPerfStats: () => ({
       fps: currentFps,
       frameMs: Number(perfStats.frameMs.toFixed(2)),
