@@ -104,12 +104,42 @@ export interface PersistedGameSettings {
   mobile: MobileSettings;
 }
 
+export type JoystickMode = 'fixed' | 'floating';
+export type SteeringMode = 'buttons' | 'wheel';
+export type HandednessMode = 'right' | 'left';
+
+export interface MobileControlTransform {
+  dx: number;
+  dy: number;
+  scale: number;
+}
+
 export interface MobileSettings {
   touchSensitivity: number;
+  joystickSensitivity: number;
   joystickSize: number;
   joystickOpacity: number;
+  joystickMode: JoystickMode;
+  steeringMode: SteeringMode;
+  handedness: HandednessMode;
   fpsLimit: 30 | 60;
   batterySaver: boolean;
+  customLayout: Record<string, MobileControlTransform>;
+}
+
+export function getDefaultMobileSettings(): MobileSettings {
+  return {
+    touchSensitivity: 1.2,
+    joystickSensitivity: 1.15,
+    joystickSize: 128,
+    joystickOpacity: 0.72,
+    joystickMode: 'fixed',
+    steeringMode: 'buttons',
+    handedness: 'right',
+    fpsLimit: 30,
+    batterySaver: false,
+    customLayout: {},
+  };
 }
 
 const SETTINGS_KEY = 'rajkot_game_settings_v2';
@@ -190,7 +220,7 @@ export function getDefaultGameSettings(): PersistedGameSettings {
     version: 2,
     language: 'en_gu',
     graphics: presetToGraphicsDefaults(isMobileDevice() ? 'MOBILE_LOW' : 'HIGH'),
-    mobile: { touchSensitivity: 1.2, joystickSize: 132, joystickOpacity: 0.65, fpsLimit: 30, batterySaver: false },
+    mobile: getDefaultMobileSettings(),
     audio: {
       master: 0.72,
       music: 0.52,
@@ -226,10 +256,15 @@ export function loadGameSettings(): PersistedGameSettings {
       graphics,
       mobile: {
         touchSensitivity: Math.max(0.3, Math.min(3, Number(parsed.mobile?.touchSensitivity) || def.mobile.touchSensitivity)),
+        joystickSensitivity: Math.max(0.5, Math.min(2, Number(parsed.mobile?.joystickSensitivity) || def.mobile.joystickSensitivity)),
         joystickSize: Math.max(96, Math.min(180, Number(parsed.mobile?.joystickSize) || def.mobile.joystickSize)),
         joystickOpacity: Math.max(0.25, Math.min(1, Number(parsed.mobile?.joystickOpacity) || def.mobile.joystickOpacity)),
+        joystickMode: parsed.mobile?.joystickMode === 'floating' ? 'floating' : 'fixed',
+        steeringMode: parsed.mobile?.steeringMode === 'wheel' ? 'wheel' : 'buttons',
+        handedness: parsed.mobile?.handedness === 'left' ? 'left' : 'right',
         fpsLimit: parsed.mobile?.fpsLimit === 60 ? 60 : 30,
         batterySaver: parsed.mobile?.batterySaver === true,
+        customLayout: sanitizeCustomLayout(parsed.mobile?.customLayout),
       },
       audio: { ...def.audio, ...(parsed.audio ?? {}) },
       controls: {
@@ -244,6 +279,20 @@ export function loadGameSettings(): PersistedGameSettings {
   } catch {
     return def;
   }
+}
+
+function sanitizeCustomLayout(raw: unknown): Record<string, MobileControlTransform> {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: Record<string, MobileControlTransform> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!val || typeof val !== 'object') continue;
+    const rec = val as Partial<MobileControlTransform>;
+    const dx = Number.isFinite(rec.dx) ? Math.max(-420, Math.min(420, Number(rec.dx))) : 0;
+    const dy = Number.isFinite(rec.dy) ? Math.max(-280, Math.min(280, Number(rec.dy))) : 0;
+    const scale = Number.isFinite(rec.scale) ? Math.max(0.65, Math.min(1.6, Number(rec.scale))) : 1;
+    out[key] = { dx, dy, scale };
+  }
+  return out;
 }
 
 export function saveGameSettings(settings: PersistedGameSettings): void {

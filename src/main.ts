@@ -147,7 +147,11 @@ async function initGame(): Promise<void> {
   }
 
   function syncInputLock(): void {
-    const unlocked = uiMode === 'playing' && hud.getActiveSection() === 'none' && !devMapTools?.isOpen();
+    const unlocked =
+      uiMode === 'playing' &&
+      hud.getActiveSection() === 'none' &&
+      !devMapTools?.isOpen() &&
+      !mobileControls?.isCustomizing();
     player?.setInputEnabled(unlocked);
     vehicles?.setInputEnabled(unlocked);
     mobileControls?.setState(unlocked && !contextLost, Boolean(vehicles?.getActiveVehicle()));
@@ -549,6 +553,12 @@ async function initGame(): Promise<void> {
       }
       syncInputLock();
     },
+    onCustomizeMobileHud: () => {
+      const mc = ensureMobileControls();
+      setGameMode('playing');
+      mc.openCustomizer(Boolean(vehicles.getActiveVehicle()));
+      syncInputLock();
+    },
   });
 
   const streamer = new ChunkStreamer(mapLoader, cityBuilder, () => {
@@ -948,17 +958,78 @@ async function initGame(): Promise<void> {
     }
   });
 
-  if (mobileDevice) {
-    mobileControls = new MobileControls(gameSettings.mobile, action => {
-      const code = action === 'pause' ? 'Escape' : gameSettings.controls.bindings[action as keyof typeof gameSettings.controls.bindings];
-      if (!code) return;
-      window.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true }));
-      window.dispatchEvent(new KeyboardEvent('keyup', { code, bubbles: true }));
-      syncInputLock();
-    }, (dx, dy) => {
-      if (vehicles.getActiveVehicle()) vehicles.orbitBy(dx, dy);
-      else player.orbitBy(dx, dy);
+  function syncMobileContext(): void {
+    if (!mobileControls || !player || !vehicles) return;
+    const activeV = vehicles.getActiveVehicle();
+    const pPos = player.getPosition();
+    let nearVehicle = false;
+    if (!activeV) {
+      for (const v of vehicles.getVehicles()) {
+        if (Math.hypot(v.chassisBody.position.x - pPos.x, v.chassisBody.position.z - pPos.z) < 5.5) {
+          nearVehicle = true;
+          break;
+        }
+      }
+    }
+    const nearShop = !activeV && Boolean(shops.getNearbyShop(pPos.x, pPos.z));
+    const nearNpc = !activeV && !nearShop && Boolean(pedestrians.getInteractableNear(pPos));
+    mobileControls.setContext({
+      nearVehicle,
+      nearShop,
+      nearNpc,
+      hasSiren: Boolean(activeV?.isEmergency),
+      sirenOn: Boolean(activeV?.isEmergency && activeV?.sirenOn),
+      crouched: player.isCrouched(),
+      sprinting: touchInput.sprint,
     });
+  }
+
+  function ensureMobileControls(): MobileControls {
+    if (mobileControls) return mobileControls;
+    mobileControls = new MobileControls(
+      gameSettings.mobile,
+      (action) => {
+        if (action === 'siren') {
+          window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyU', bubbles: true, cancelable: true }));
+          window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyU', bubbles: true }));
+          return;
+        }
+        let mappedAction = action;
+        if (action === 'interact-world') {
+          const pPos = player.getPosition();
+          mappedAction = shops.getNearbyShop(pPos.x, pPos.z) ? 'shop' : 'talk';
+        }
+        const code =
+          mappedAction === 'pause'
+            ? 'Escape'
+            : gameSettings.controls.bindings[mappedAction as keyof typeof gameSettings.controls.bindings];
+        if (!code) return;
+        window.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true }));
+        window.dispatchEvent(new KeyboardEvent('keyup', { code, bubbles: true }));
+        syncInputLock();
+        syncMobileContext();
+      },
+      (dx, dy) => {
+        if (vehicles.getActiveVehicle()) vehicles.orbitBy(dx, dy);
+        else player.orbitBy(dx, dy);
+      },
+      (nextMobile) => {
+        gameSettings.mobile = nextMobile;
+        applyGameSettings(gameSettings);
+        hud.showToast('Mobile HUD layout saved');
+      },
+      (open) => {
+        if (!open && !mobileDevice) {
+          mobileControls?.setState(false, false);
+        }
+        syncInputLock();
+      }
+    );
+    return mobileControls;
+  }
+
+  if (mobileDevice) {
+    ensureMobileControls();
   }
   const recovery = document.createElement('div');
   recovery.id = 'context-recovery';
@@ -1046,6 +1117,18 @@ async function initGame(): Promise<void> {
     openDevGisTools: (tab?: 'compare' | 'editor') => devMapTools?.show(tab ?? 'compare'),
     closeDevGisTools: () => devMapTools?.hide(),
     reloadManualCorrections: () => devMapTools?.reloadFromDisk(false),
+    openMobileHudCustomizer: (driving?: boolean) => {
+      const mc = ensureMobileControls();
+      mc.openCustomizer(driving ?? Boolean(vehicles.getActiveVehicle()));
+      syncInputLock();
+      return true;
+    },
+    closeMobileHudCustomizer: (save = true) => {
+      mobileControls?.closeCustomizer(save);
+      syncInputLock();
+      return true;
+    },
+    getMobileControlsContext: () => mobileControls?.getContext() ?? null,
     getSceneRoots: () => {
       return scene.children.map((child) => {
         let visibleMeshes = 0;
@@ -1304,6 +1387,7 @@ async function initGame(): Promise<void> {
       if (activeV) return false;
       player.restorePose(x, 1.4, z, yaw);
       cityBuilder.syncPhysicsProximity(x, z, true);
+      syncMobileContext();
       return true;
     },
     teleportToRoad: (x: number, z: number, yaw?: number) => {
@@ -1311,6 +1395,7 @@ async function initGame(): Promise<void> {
       const road = mapLoader.findNearestRoadInfo(x, z, true);
       player.restorePose(road.x, 0.6, road.z, yaw ?? road.heading + Math.PI);
       cityBuilder.syncPhysicsProximity(road.x, road.z, true);
+      syncMobileContext();
       return { x: road.x, z: road.z, name: road.name };
     },
     saveGame: () => saveToSlot('slot1', false),
@@ -1396,8 +1481,11 @@ async function initGame(): Promise<void> {
     }
 
     const focusPos = getFocusPos();
-    mobileControls?.setState(uiMode === 'playing' && hud.getActiveSection() === 'none',
-      Boolean(vehicles.getActiveVehicle()));
+    mobileControls?.setState(
+      uiMode === 'playing' && hud.getActiveSection() === 'none' && !mobileControls.isCustomizing(),
+      Boolean(vehicles.getActiveVehicle())
+    );
+    syncMobileContext();
     if (uiMode === 'menu') {
       menuOrbitAngle += dt * 0.14;
       const ox = spawnRoad.x + Math.cos(menuOrbitAngle) * 115;

@@ -13,6 +13,7 @@ import {
   ACTION_LABELS,
   DEFAULT_KEY_BINDINGS,
   formatKeyCode,
+  getDefaultMobileSettings,
   type BindableAction,
   type DensityOption,
   type GameLanguage,
@@ -79,6 +80,7 @@ export interface HUDCallbacks {
 
   onBuyShopItem: (shop: CityShop, item: ShopItem) => boolean;
   onModalStateChanged: (isModalOpen: boolean) => void;
+  onCustomizeMobileHud?: () => void;
 }
 
 export interface HUDUpdatePayload {
@@ -346,7 +348,7 @@ export class HUD {
         </div>
 
         <div class="hud-bottom-left">
-          <div class="minimap-circle-frame">
+          <div class="minimap-circle-frame" role="button" tabindex="0" data-action="map" title="Open Full City Map [M]" aria-label="Open Full City Map">
             <canvas id="minimap-canvas" width="168" height="168"></canvas>
           </div>
           <div class="vitals-stack" title="Health (teal) & Stamina (amber)">
@@ -739,6 +741,18 @@ export class HUD {
       const fn = this.confirmAction;
       this.closeConfirm();
       fn?.();
+    });
+
+    const minimapFrame = this.q('.minimap-circle-frame');
+    const openMapFromMinimap = (e: Event) => {
+      if (this.uiMode === 'playing' && this.activeSection === 'none') {
+        e.preventDefault();
+        this.openSection('map', false);
+      }
+    };
+    minimapFrame.addEventListener('click', openMapFromMinimap);
+    minimapFrame.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') openMapFromMinimap(e);
     });
   }
 
@@ -1502,20 +1516,54 @@ export class HUD {
     const grid = document.createElement('div');
     grid.className = 'settings-grid';
     const m = this.settings.mobile;
+    const customRow = this.makeSettingRow('Customize Mobile HUD', 'Drag buttons, resize icons, and test walking/driving layout');
+    const customBtn = document.createElement('button');
+    customBtn.id = 'btn-customize-hud';
+    customBtn.className = 'ui-btn amber';
+    customBtn.textContent = 'Customize Controls';
+    customBtn.addEventListener('click', () => this.cb.onCustomizeMobileHud?.());
+    customRow.querySelector('.setting-control')!.appendChild(customBtn);
+    grid.appendChild(customRow);
+
     grid.appendChild(this.makeSliderRow('Touch Sensitivity', 'Drag camera rotation speed', 0.3, 3, 0.1,
       m.touchSensitivity, `${m.touchSensitivity.toFixed(1)}x`,
       v => { m.touchSensitivity = v; this.cb.onSettingsChanged(this.settings); }));
+    grid.appendChild(this.makeSliderRow('Joystick Sensitivity', 'Analog stick deflection multiplier', 0.5, 2, 0.05,
+      m.joystickSensitivity, `${m.joystickSensitivity.toFixed(2)}x`,
+      v => { m.joystickSensitivity = v; this.cb.onSettingsChanged(this.settings); }));
     grid.appendChild(this.makeSliderRow('Joystick Size', 'Touch movement pad diameter', 96, 180, 4,
       m.joystickSize, `${m.joystickSize}px`,
       v => { m.joystickSize = v; this.cb.onSettingsChanged(this.settings); }));
-    grid.appendChild(this.makeSliderRow('Joystick Opacity', 'Touch control visibility', 0.25, 1, 0.05,
+    grid.appendChild(this.makeSliderRow('Control Opacity', 'Touch button and stick visibility', 0.25, 1, 0.05,
       m.joystickOpacity, `${Math.round(m.joystickOpacity * 100)}%`,
       v => { m.joystickOpacity = v; this.cb.onSettingsChanged(this.settings); }));
+    grid.appendChild(this.makeSelectRow('Joystick Mode', 'Fixed anchor or follow touch thumb',
+      [{ v: 'fixed', l: 'Fixed' }, { v: 'floating', l: 'Floating' }], m.joystickMode,
+      v => { m.joystickMode = v === 'floating' ? 'floating' : 'fixed'; this.cb.onSettingsChanged(this.settings); }));
+    grid.appendChild(this.makeSelectRow('Steering Mode', 'Left/right arrows or interactive wheel',
+      [{ v: 'buttons', l: 'Steer Buttons' }, { v: 'wheel', l: 'Steering Wheel' }], m.steeringMode,
+      v => { m.steeringMode = v === 'wheel' ? 'wheel' : 'buttons'; this.cb.onSettingsChanged(this.settings); }));
+    grid.appendChild(this.makeSelectRow('Control Layout', 'Right-handed standard or Left-handed mirrored',
+      [{ v: 'right', l: 'Right-Handed' }, { v: 'left', l: 'Left-Handed' }], m.handedness,
+      v => { m.handedness = v === 'left' ? 'left' : 'right'; this.cb.onSettingsChanged(this.settings); }));
     grid.appendChild(this.makeSelectRow('Mobile FPS Limit', '30 FPS reduces battery and heat load',
       [{ v: '30', l: '30 FPS' }, { v: '60', l: '60 FPS' }], String(m.fpsLimit),
       v => { m.fpsLimit = v === '60' ? 60 : 30; this.cb.onSettingsChanged(this.settings); }));
     grid.appendChild(this.makeToggleRow('Battery Saver', 'Mobile Low budget and 30 FPS cap on touch devices',
       m.batterySaver, v => { m.batterySaver = v; this.cb.onSettingsChanged(this.settings); }));
+
+    const resetLayoutRow = this.makeSettingRow('Reset Mobile Layout', 'Restore default touch button positions and sizes');
+    const resetLayoutBtn = document.createElement('button');
+    resetLayoutBtn.className = 'ui-btn';
+    resetLayoutBtn.textContent = 'Restore Default Layout';
+    resetLayoutBtn.addEventListener('click', () => {
+      this.settings.mobile = getDefaultMobileSettings();
+      this.cb.onSettingsChanged(this.settings);
+      this.renderSettingsBody();
+      this.showToast('Mobile HUD layout restored to defaults');
+    });
+    resetLayoutRow.querySelector('.setting-control')!.appendChild(resetLayoutBtn);
+    grid.appendChild(resetLayoutRow);
 
     grid.appendChild(this.makeSelectRow(
       'Interface Language',
