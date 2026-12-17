@@ -5,14 +5,14 @@ import { COLLISION_GROUPS, PhysicsWorld } from '../physics/PhysicsWorld';
 export const GANDHIGRAM_HOME = {
   id: 'gandhigram-home',
   name: 'Shanti Nivas · Player Home',
-  gujaratiName: 'શાંતિ નિવાસ (ગાંધીગ્રામ ઘર)',
-  x: -2237,
-  z: -891,
-  roadEntryX: -2239,
-  roadEntryZ: -909,
-  /** Facing -Z toward residential street 372938398 */
-  yaw: 0.1106,
-  chunkKey: 'c_-3_-1',
+  gujaratiName: 'શાંતિ નિવાસ (ગાંધીગ્રામ · ગાંધીનગર)',
+  x: -2060,
+  z: -1061,
+  roadEntryX: -2072,
+  roadEntryZ: -1079,
+  /** Facing NNW (-Z_local) parallel to corner street 372938131 near Gandhinagar */
+  yaw: 0.28,
+  chunkKey: 'c_-3_-2',
 } as const;
 
 export type HomeInteractionKind =
@@ -671,9 +671,9 @@ export class GandhigramHome {
     yardFloor.receiveShadow = true;
     this.root.add(yardFloor);
 
-    // Seamless driveway apron meeting residential street curb without overlapping asphalt lanes
-    const drivewayApron = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.05, 2.55), apronMat);
-    drivewayApron.position.set(-6.5, 0.02, -14.28);
+    // Seamless driveway apron meeting residential/corner street edge without overlapping traffic lanes
+    const drivewayApron = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.05, 4.1), apronMat);
+    drivewayApron.position.set(-6.5, 0.02, -15.05);
     drivewayApron.receiveShadow = true;
     this.root.add(drivewayApron);
 

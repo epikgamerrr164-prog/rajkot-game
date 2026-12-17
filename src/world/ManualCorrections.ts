@@ -112,10 +112,17 @@ export class ManualCorrectionsStore {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (raw) {
           const local = JSON.parse(raw) as Partial<ManualCorrectionsDoc>;
+          const localBuildings = Array.isArray(local.buildings) ? local.buildings : [];
+          const mergedBuildings = [...localBuildings];
+          for (const b of base.buildings) {
+            if (!mergedBuildings.some((m) => m.id === b.id && m.chunkKey === b.chunkKey)) {
+              mergedBuildings.push(b);
+            }
+          }
           this.doc = {
             ...base,
             updatedAt: local.updatedAt ?? base.updatedAt,
-            buildings: Array.isArray(local.buildings) && local.buildings.length > 0 ? local.buildings : base.buildings,
+            buildings: mergedBuildings.length > 0 ? mergedBuildings : base.buildings,
             roads: Array.isArray(local.roads) && local.roads.length > 0 ? local.roads : base.roads,
             walls: Array.isArray(local.walls) && local.walls.length > 0 ? local.walls : base.walls,
             landmarks: Array.isArray(local.landmarks) && local.landmarks.length > 0 ? local.landmarks : base.landmarks,

@@ -477,6 +477,8 @@ async function initGame(): Promise<void> {
   }
 
   async function startNewGameAtHome(): Promise<void> {
+    setGameMode('loading');
+    hud.setLoadingProgress(0.82, 'Preparing Shanti Nivas · Gandhigram...');
     discovery.reset();
     interactiveMap?.setDiscoveredIds([]);
     hud?.setDiscoveredLandmarks([]);

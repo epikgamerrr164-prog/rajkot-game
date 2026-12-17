@@ -2,7 +2,13 @@
   "version": 1,
   "description": "Developer manual geographic corrections kept strictly separate from raw Overture/OSM data.",
   "updatedAt": null,
-  "buildings": [],
+  "buildings": [
+    {
+      "id": -230437753908555,
+      "action": "delete",
+      "chunkKey": "c_-3_-2"
+    }
+  ],
   "roads": [],
   "walls": [],
   "landmarks": []

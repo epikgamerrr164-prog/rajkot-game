@@ -119,10 +119,16 @@ export class MapLoader {
     }
 
     const blocks = Array.isArray(overview.buildings) ? overview.buildings : [];
+    const hasDeletedRoadBlock = this.corrections
+      .getDoc()
+      .buildings.some((b) => b.id === -230437753908555 && b.action === 'delete');
     this.overviewBuildingCount = blocks.length;
     for (const rect of blocks) {
       if (!rect || rect.length < 4) continue;
       const [cx, cz, hx, hz] = rect;
+      if (hasDeletedRoadBlock && Math.abs(cx - -2117.954) < 0.25 && Math.abs(cz - -1043.8465) < 0.25) {
+        continue;
+      }
       const cMinX = Math.floor((cx - hx) / SPATIAL_CELL);
       const cMaxX = Math.floor((cx + hx) / SPATIAL_CELL);
       const cMinZ = Math.floor((cz - hz) / SPATIAL_CELL);
