@@ -57,6 +57,14 @@ bilingual sign, a far-LOD proxy and one static physics body. Geometry is
 batched per material with the existing `PartBatcher`, so the cost is a small,
 bounded number of draw calls per chunk.
 
+The main massing stays aligned to the real source footprint. The entrance,
+porch, canopy, steps and sign are built in a child group rotated toward the
+**nearest mapped road**, so the frontage does not face a blank wall onto the
+street. The per-site local rotations were measured with
+`scripts/check-road-facing.py` from the actual OSM road segments; for example
+Kaba Gandhi No Delo's nearest road is 15 m south of the footprint, so its
+frontage was turned 180° toward it.
+
 `LandmarkCategory` gained `community_centre` and `cinema`, with map glyphs in
 `InteractiveMap`. The catalog now has 25 in-bounds and 3 documented
 out-of-bounds landmarks.
@@ -86,7 +94,7 @@ out-of-bounds landmarks.
 
 ## 5. Verification
 
-- `npm run typecheck` and `npm run build` pass. Final bundle: `index-ZEXRZaH4.js`.
+- `npm run typecheck` and `npm run build` pass. Final bundle: `index-DEEe5xOY.js`.
 - Local production preview on `127.0.0.1:5183` served the new bundle; menu
   showed both buttons labelled `PLAYER HOME`.
 - Free Roam produced player position `(-2137.6, -1021)`, `insideCompound: true`,

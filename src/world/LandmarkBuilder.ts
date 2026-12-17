@@ -17,6 +17,8 @@ interface MajorPlaceSpec {
   gu: string;
   accent: string;
   height: number;
+  /** Local-Y rotation applied to the entrance/sign side so it faces the nearest mapped road. */
+  frontRotation: number;
 }
 
 /**
@@ -26,31 +28,31 @@ interface MajorPlaceSpec {
  */
 const MAJOR_PLACE_SPECS: MajorPlaceSpec[] = [
   { landmarkId: 'kaba-gandhi-no-delo', chunkKey: 'c_1_-1', buildingId: -150968414547016,
-    fallback: [1335, -112, 18, 28, 0], style: 'heritage', height: 8,
+    fallback: [1335, -112, 18, 28, 0], style: 'heritage', height: 8, frontRotation: Math.PI,
     en: 'KABA GANDHI NO DELO', gu: 'કાબા ગાંધી નો દેલો', accent: '#e7af5d' },
   { landmarkId: 'gsrtc-central-bus-station', chunkKey: 'c_1_0', buildingId: -194815993507153,
-    fallback: [1049, 548, 90, 90, 0], style: 'terminal', height: 11,
+    fallback: [1049, 548, 90, 90, 0], style: 'terminal', height: 11, frontRotation: -Math.PI / 2,
     en: 'GSRTC CENTRAL BUS STATION', gu: 'કેન્દ્રીય બસ સ્ટેશન', accent: '#38bdf8' },
   { landmarkId: 'rajkot-new-bus-station', chunkKey: 'c_0_0', buildingId: -81238748786691,
-    fallback: [790, 74, 90, 90, 0], style: 'terminal', height: 12,
+    fallback: [790, 74, 90, 90, 0], style: 'terminal', height: 12, frontRotation: Math.PI,
     en: 'RAJKOT NEW BUS STATION', gu: 'રાજકોટ નવું બસ સ્ટેશન', accent: '#38bdf8' },
   { landmarkId: 'pdu-medical-college', chunkKey: 'c_0_-1', buildingId: -174621416592262,
-    fallback: [690, -987, 90, 80, 0], style: 'institution', height: 17,
+    fallback: [690, -987, 90, 80, 0], style: 'institution', height: 17, frontRotation: Math.PI / 2,
     en: 'PDU MEDICAL COLLEGE', gu: 'પી.ડી.યુ. મેડિકલ કોલેજ', accent: '#34d399' },
   { landmarkId: 'atmiya-university', chunkKey: 'c_-3_1', buildingId: -259493312512411,
-    fallback: [-2468, 1576, 30, 41, 0], style: 'institution', height: 16,
+    fallback: [-2468, 1576, 30, 41, 0], style: 'institution', height: 16, frontRotation: -Math.PI / 2,
     en: 'ATMIYA UNIVERSITY', gu: 'આત્મિયા યુનિવર્સિટી', accent: '#a78bfa' },
   { landmarkId: 'kkv-hall', chunkKey: 'c_-3_1', buildingId: -147572357822825,
-    fallback: [-2007, 1079, 32, 36, 0], style: 'hall', height: 13,
+    fallback: [-2007, 1079, 32, 36, 0], style: 'hall', height: 13, frontRotation: 0,
     en: 'KKV HALL', gu: 'કે.કે.વી. હોલ', accent: '#f59e0b' },
   { landmarkId: 'akshardham', chunkKey: 'c_-3_1', buildingId: -71199635638921,
-    fallback: [-2103, 1682, 14, 17, 0], style: 'temple', height: 11,
+    fallback: [-2103, 1682, 14, 17, 0], style: 'temple', height: 11, frontRotation: -Math.PI / 2,
     en: 'AKSHARDHAM', gu: 'અક્ષરધામ', accent: '#fb923c' },
   { landmarkId: 'galaxy-cinema', chunkKey: 'c_0_-1', buildingId: -29696650774377,
-    fallback: [3, -381, 60, 46, 0], style: 'cinema', height: 12,
+    fallback: [3, -381, 60, 46, 0], style: 'cinema', height: 12, frontRotation: -Math.PI / 2,
     en: 'GALAXY CINEMA', gu: 'ગેલેક્સી સિનેમા', accent: '#f472b6' },
   { landmarkId: 'qutbi-masjid', chunkKey: 'c_2_-1', buildingId: -145668525084944,
-    fallback: [2024, -617, 20, 23, 0], style: 'mosque', height: 9,
+    fallback: [2024, -617, 20, 23, 0], style: 'mosque', height: 9, frontRotation: Math.PI,
     en: 'QUTBI MASJID', gu: 'કુત્બી મસ્જિદ', accent: '#4ade80' },
 ];
 
@@ -367,100 +369,107 @@ export class LandmarkBuilder {
     g.position.set(box.cx, 0, box.cz);
     g.rotation.y = box.angle;
 
-    const batch = new PartBatcher();
-    batch.add(new THREE.BoxGeometry(w, h, d), bodyMat, 0, h / 2, 0);
-    batch.add(new THREE.BoxGeometry(w * 0.7, 0.5, 3.2), this.warmSandstoneMat, 0, 0.25, -(d / 2 + 1.4));
+    const bodyBatch = new PartBatcher();
+    const frontBatch = new PartBatcher();
+    bodyBatch.add(new THREE.BoxGeometry(w, h, d), bodyMat, 0, h / 2, 0);
+    // Entrances, porches and signage live in a child group rotated toward the
+    // nearest mapped road; the massing stays aligned to the source footprint.
+    frontBatch.add(new THREE.BoxGeometry(w * 0.7, 0.5, 3.2), this.warmSandstoneMat, 0, 0.25, -(d / 2 + 1.4));
 
     if (style === 'heritage') {
       // Hipped red-tile bungalow with a full-length verandah.
-      batch.add(new THREE.BoxGeometry(w + 1.2, 0.7, d + 1.2), this.roofTileMat, 0, h + 0.35, 0);
-      batch.add(new THREE.BoxGeometry(w + 0.6, 0.5, 5.2), this.roofTileMat, 0, h * 0.68, -(d / 2 + 2.2));
+      bodyBatch.add(new THREE.BoxGeometry(w + 1.2, 0.7, d + 1.2), this.roofTileMat, 0, h + 0.35, 0);
+      frontBatch.add(new THREE.BoxGeometry(w + 0.6, 0.5, 5.2), this.roofTileMat, 0, h * 0.68, -(d / 2 + 2.2));
       for (let i = 0; i < 5; i++) {
         const px = -w * 0.4 + (i * w * 0.8) / 4;
-        batch.add(new THREE.CylinderGeometry(0.32, 0.36, h * 0.62, 8), this.creamStoneMat,
+        frontBatch.add(new THREE.CylinderGeometry(0.32, 0.36, h * 0.62, 8), this.creamStoneMat,
           px, h * 0.31 + 0.4, -(d / 2 + 2.2));
       }
       for (let i = 0; i < 3; i++) {
-        batch.add(new THREE.BoxGeometry(2.4, 3.2, 0.18), this.windowDarkMat,
+        frontBatch.add(new THREE.BoxGeometry(2.4, 3.2, 0.18), this.windowDarkMat,
           -w * 0.28 + i * w * 0.28, h * 0.52, -(d / 2 + 0.12));
       }
     } else if (style === 'terminal') {
       // Glazed concourse band, floor bands, long canopy and support columns.
-      batch.add(new THREE.BoxGeometry(w * 0.94, 1.1, d * 0.94), this.glassMat, 0, h * 0.62, 0);
+      bodyBatch.add(new THREE.BoxGeometry(w * 0.94, 1.1, d * 0.94), this.glassMat, 0, h * 0.62, 0);
       for (let fy = 3; fy < h; fy += 3) {
-        batch.add(new THREE.BoxGeometry(w + 0.6, 0.35, d + 0.6), this.darkSteelMat, 0, fy, 0);
+        bodyBatch.add(new THREE.BoxGeometry(w + 0.6, 0.35, d + 0.6), this.darkSteelMat, 0, fy, 0);
       }
-      batch.add(new THREE.BoxGeometry(w * 0.96, 0.7, 7.5), this.darkSteelMat, 0, h * 0.55, -(d / 2 + 3.2));
+      frontBatch.add(new THREE.BoxGeometry(w * 0.96, 0.7, 7.5), this.darkSteelMat, 0, h * 0.55, -(d / 2 + 3.2));
       for (let i = 0; i < 7; i++) {
         const px = -w * 0.42 + (i * w * 0.84) / 6;
-        batch.add(new THREE.BoxGeometry(0.35, h * 0.55, 0.35), this.hospitalWhiteMat,
+        frontBatch.add(new THREE.BoxGeometry(0.35, h * 0.55, 0.35), this.hospitalWhiteMat,
           px, h * 0.275, -(d / 2 + 6.4));
       }
     } else if (style === 'institution') {
       for (let fy = 4; fy < h; fy += 4) {
-        batch.add(new THREE.BoxGeometry(w + 0.7, 0.42, d + 0.7), this.creamStoneMat, 0, fy, 0);
+        bodyBatch.add(new THREE.BoxGeometry(w + 0.7, 0.42, d + 0.7), this.creamStoneMat, 0, fy, 0);
       }
-      batch.add(new THREE.BoxGeometry(w + 1, 0.8, 5.6), this.creamStoneMat, 0, h * 0.5, -(d / 2 + 2.4));
+      frontBatch.add(new THREE.BoxGeometry(w + 1, 0.8, 5.6), this.creamStoneMat, 0, h * 0.5, -(d / 2 + 2.4));
       for (let i = 0; i < 6; i++) {
         const px = -w * 0.4 + (i * w * 0.8) / 5;
-        batch.add(new THREE.CylinderGeometry(0.45, 0.5, h * 0.48, 10), this.creamStoneMat,
+        frontBatch.add(new THREE.CylinderGeometry(0.45, 0.5, h * 0.48, 10), this.creamStoneMat,
           px, h * 0.24 + 0.5, -(d / 2 + 2.4));
       }
-      batch.add(new THREE.BoxGeometry(w * 0.35, h * 0.42, 0.2), this.glassMat, 0, h * 0.3, -(d / 2 + 0.15));
+      frontBatch.add(new THREE.BoxGeometry(w * 0.35, h * 0.42, 0.2), this.glassMat, 0, h * 0.3, -(d / 2 + 0.15));
     } else if (style === 'hall') {
-      batch.add(new THREE.BoxGeometry(w + 1.4, 1.1, 6.2), this.creamStoneMat, 0, h * 0.56, -(d / 2 + 2.8));
+      frontBatch.add(new THREE.BoxGeometry(w + 1.4, 1.1, 6.2), this.creamStoneMat, 0, h * 0.56, -(d / 2 + 2.8));
       for (let i = 0; i < 6; i++) {
         const px = -w * 0.42 + (i * w * 0.84) / 5;
-        batch.add(new THREE.CylinderGeometry(0.55, 0.6, h * 0.55, 10), this.creamStoneMat,
+        frontBatch.add(new THREE.CylinderGeometry(0.55, 0.6, h * 0.55, 10), this.creamStoneMat,
           px, h * 0.275 + 0.4, -(d / 2 + 2.8));
       }
-      batch.add(new THREE.BoxGeometry(w * 0.55, 2.6, 0.25), this.glassMat, 0, h * 0.34, -(d / 2 + 0.16));
+      frontBatch.add(new THREE.BoxGeometry(w * 0.55, 2.6, 0.25), this.glassMat, 0, h * 0.34, -(d / 2 + 0.16));
       for (let s = 0; s < 3; s++) {
-        batch.add(new THREE.BoxGeometry(w * 0.7 - s * 1.2, 0.22, 1.0), this.warmSandstoneMat,
+        frontBatch.add(new THREE.BoxGeometry(w * 0.7 - s * 1.2, 0.22, 1.0), this.warmSandstoneMat,
           0, 0.18 + s * 0.22, -(d / 2 + 1.6 - s * 0.3));
       }
     } else if (style === 'temple') {
-      batch.add(new THREE.BoxGeometry(w + 0.8, 0.7, d + 0.8), this.warmSandstoneMat, 0, h + 0.35, 0);
-      batch.add(new THREE.ConeGeometry(Math.min(w, d) * 0.28, h * 0.62, 4), this.brassGoldMat,
+      bodyBatch.add(new THREE.BoxGeometry(w + 0.8, 0.7, d + 0.8), this.warmSandstoneMat, 0, h + 0.35, 0);
+      bodyBatch.add(new THREE.ConeGeometry(Math.min(w, d) * 0.28, h * 0.62, 4), this.brassGoldMat,
         0, h + 0.7 + h * 0.31, 0);
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
-          batch.add(new THREE.ConeGeometry(1.0, 3.4, 4), this.brassGoldMat,
+          bodyBatch.add(new THREE.ConeGeometry(1.0, 3.4, 4), this.brassGoldMat,
             sx * w * 0.34, h + 2.0, sz * d * 0.34);
         }
       }
-      batch.add(new THREE.BoxGeometry(w * 0.34, h * 0.5, 0.3), this.windowDarkMat,
+      frontBatch.add(new THREE.BoxGeometry(w * 0.34, h * 0.5, 0.3), this.windowDarkMat,
         0, h * 0.26, -(d / 2 + 0.2));
-      batch.add(new THREE.BoxGeometry(0.6, 5.2, 0.6), this.pinkSandstoneMat, -w * 0.32, 2.6, -(d / 2 + 4));
-      batch.add(new THREE.BoxGeometry(0.6, 5.2, 0.6), this.pinkSandstoneMat, w * 0.32, 2.6, -(d / 2 + 4));
-      batch.add(new THREE.BoxGeometry(w * 0.72, 0.7, 1.2), this.pinkSandstoneMat, 0, 5.2, -(d / 2 + 4));
+      frontBatch.add(new THREE.BoxGeometry(0.6, 5.2, 0.6), this.pinkSandstoneMat, -w * 0.32, 2.6, -(d / 2 + 4));
+      frontBatch.add(new THREE.BoxGeometry(0.6, 5.2, 0.6), this.pinkSandstoneMat, w * 0.32, 2.6, -(d / 2 + 4));
+      frontBatch.add(new THREE.BoxGeometry(w * 0.72, 0.7, 1.2), this.pinkSandstoneMat, 0, 5.2, -(d / 2 + 4));
     } else if (style === 'cinema') {
-      batch.add(new THREE.BoxGeometry(w * 0.96, 1.0, d * 0.96), this.creamStoneMat, 0, h + 0.5, 0);
-      batch.add(new THREE.BoxGeometry(w + 2.5, 0.8, 5.4), this.darkSteelMat, 0, h * 0.5, -(d / 2 + 2.6));
-      batch.add(new THREE.BoxGeometry(w * 0.8, h * 0.4, 0.25), this.glassMat, 0, h * 0.32, -(d / 2 + 0.18));
-      batch.add(new THREE.BoxGeometry(2.2, h + 5, 2.2), this.acpCladMat, -w * 0.42, (h + 5) / 2, -(d / 2 + 0.6));
+      bodyBatch.add(new THREE.BoxGeometry(w * 0.96, 1.0, d * 0.96), this.creamStoneMat, 0, h + 0.5, 0);
+      frontBatch.add(new THREE.BoxGeometry(w + 2.5, 0.8, 5.4), this.darkSteelMat, 0, h * 0.5, -(d / 2 + 2.6));
+      frontBatch.add(new THREE.BoxGeometry(w * 0.8, h * 0.4, 0.25), this.glassMat, 0, h * 0.32, -(d / 2 + 0.18));
+      frontBatch.add(new THREE.BoxGeometry(2.2, h + 5, 2.2), this.acpCladMat, -w * 0.42, (h + 5) / 2, -(d / 2 + 0.6));
     } else if (style === 'mosque') {
       for (const sx of [-1, 1]) {
-        batch.add(new THREE.CylinderGeometry(1.0, 1.3, h + 5, 10), this.creamStoneMat,
+        frontBatch.add(new THREE.CylinderGeometry(1.0, 1.3, h + 5, 10), this.creamStoneMat,
           sx * w * 0.42, (h + 5) / 2, -(d / 2 + 1.2));
-        batch.add(new THREE.ConeGeometry(1.25, 2.2, 10), this.brassGoldMat,
+        frontBatch.add(new THREE.ConeGeometry(1.25, 2.2, 10), this.brassGoldMat,
           sx * w * 0.42, h + 6.1, -(d / 2 + 1.2));
       }
       for (const off of [-0.22, 0.22]) {
-        batch.add(new THREE.SphereGeometry(Math.min(w, d) * 0.2, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2),
+        bodyBatch.add(new THREE.SphereGeometry(Math.min(w, d) * 0.2, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2),
           this.creamStoneMat, off * w, h + 0.2, 0);
       }
-      batch.add(new THREE.BoxGeometry(w * 0.4, h * 0.55, 0.3), this.windowDarkMat,
+      frontBatch.add(new THREE.BoxGeometry(w * 0.4, h * 0.55, 0.3), this.windowDarkMat,
         0, h * 0.28, -(d / 2 + 0.18));
     }
 
-    batch.flushInto(g);
+    bodyBatch.flushInto(g);
 
+    const front = new THREE.Group();
+    front.rotation.y = spec.frontRotation;
+    frontBatch.flushInto(front);
     const sign = this.createSignBoard(
       Math.min(18, Math.max(7, w * 0.55)), 2.1, spec.en, spec.gu, true, spec.accent, 0.4
     );
     sign.position.set(0, h * (style === 'temple' ? 0.52 : 0.78), -(d / 2 + 0.55));
-    g.add(sign);
+    front.add(sign);
+    g.add(front);
     buildingsGroup.add(g);
 
     const far = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bodyMat);
