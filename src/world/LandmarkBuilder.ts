@@ -315,6 +315,7 @@ export class LandmarkBuilder {
       this.buildRaiyaCircle(buildingsGroup, farGroup, bodies);
     } else if (key === 'c_-3_-2') {
       this.buildNanavatiChowkArea(chunk, buildingsGroup, farGroup, bodies);
+      this.buildRamapirChowkArea(chunk, buildingsGroup, farGroup, bodies);
     } else if (key === 'c_-2_-2') {
       this.buildOldAirportTerminal(chunk, buildingsGroup, farGroup, bodies);
     }
@@ -1185,5 +1186,139 @@ export class LandmarkBuilder {
     farHosp.rotation.y = hYaw;
     farGroup.add(farHosp);
     bodies.push(this.physics.addStaticBox(hbox.cx, 10.0, hbox.cz, hw * 0.5, 10.0, hd * 0.5, hYaw));
+  }
+
+  // ==================== 11. RAMAPIR CHOWK ====================
+  private buildRamapirChowkArea(
+    chunk: OsmChunk,
+    buildingsGroup: THREE.Group,
+    farGroup: THREE.Group,
+    bodies: CANNON.Body[]
+  ): void {
+    // OSM trunk roundabout 374201277: centroid (-2493.5, -1681.5), ring centreline
+    // radius ~13 m with a 13 m carriageway, so the clear inner edge is ~6.5 m.
+    // The island and street furniture below are procedural, not surveyed structures.
+    const cx = -2493.5;
+    const cz = -1681.5;
+    const g = new THREE.Group();
+    g.position.set(cx, 0, cz);
+    const batch = new PartBatcher();
+
+    batch.add(new THREE.CylinderGeometry(3.05, 3.2, 0.34, 24), this.creamStoneMat, 0, 0.17, 0);
+    batch.add(new THREE.CylinderGeometry(2.7, 2.78, 0.42, 22), this.greeneryMat, 0, 0.23, 0);
+    batch.add(new THREE.CylinderGeometry(1.05, 1.2, 0.92, 12), this.warmSandstoneMat, 0, 0.76, 0);
+    batch.add(new THREE.CylinderGeometry(0.4, 0.68, 4.5, 10), this.creamStoneMat, 0, 3.3, 0);
+    const lampGlow = this.makeEmissiveMat(0xfff1c4, 0xfbbf24);
+    batch.add(new THREE.SphereGeometry(0.48, 12, 8), lampGlow, 0, 5.9, 0);
+    batch.add(new THREE.OctahedronGeometry(0.52), this.brassGoldMat, 0, 6.45, 0);
+    for (let i = 0; i < 10; i++) {
+      const a = (i * Math.PI * 2) / 10;
+      batch.add(
+        new THREE.CylinderGeometry(0.07, 0.09, 0.52, 6),
+        this.darkSteelMat,
+        Math.cos(a) * 2.93,
+        0.6,
+        Math.sin(a) * 2.93
+      );
+    }
+    for (const [tx, tz] of [
+      [1.45, 0.85],
+      [-1.3, -1.05],
+    ]) {
+      batch.add(new THREE.IcosahedronGeometry(0.6, 1), this.greeneryMat, tx, 1.0, tz);
+    }
+    batch.flushInto(g);
+
+    for (let d = 0; d < 2; d++) {
+      const sign = this.createSignBoard(
+        4.4,
+        1.05,
+        'RAMAPIR CHOWK',
+        'રામાપીર ચોક · ૧૫૦ ફૂટ રીંગ રોડ',
+        true,
+        '#f59e0b',
+        0.3
+      );
+      sign.position.set(0, 4.25, 0);
+      sign.rotation.y = d * (Math.PI / 2);
+      g.add(sign);
+    }
+    buildingsGroup.add(g);
+
+    const farPylon = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.8, 6.5, 8), this.creamStoneMat);
+    farPylon.position.set(cx, 3.25, cz);
+    farGroup.add(farPylon);
+
+    // Cross-rotated boxes approximate the circle; max corner radius 2.84 m < 3.05 m.
+    const half = 3.05 * 0.66;
+    bodies.push(this.physics.addStaticBox(cx, 0.35, cz, half, 0.35, half));
+    bodies.push(this.physics.addStaticBox(cx, 0.35, cz, half, 0.35, half, Math.PI / 4));
+
+    // Corner pedestrian aprons, placed only where they clear every mapped carriageway.
+    const clearOfRoads = (x: number, z: number, pad: number) =>
+      chunk.roads.every((r) => {
+        if (r.bridge || r.points.length < 2) return true;
+        const limit = r.width / 2 + pad;
+        for (let i = 0; i < r.points.length - 1; i++) {
+          const [ax, az] = r.points[i];
+          const [bx, bz] = r.points[i + 1];
+          const dx = bx - ax;
+          const dz = bz - az;
+          const l2 = dx * dx + dz * dz;
+          if (l2 < 1e-4) continue;
+          const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));
+          if (Math.hypot(x - ax - t * dx, z - az - t * dz) < limit) return false;
+        }
+        return true;
+      });
+
+    const clearOfBuildings = (x: number, z: number, halfSize: number) =>
+      chunk.buildings.every((b) => {
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minZ = Infinity;
+        let maxZ = -Infinity;
+        for (const [px, pz] of b.ring) {
+          if (px < minX) minX = px;
+          if (px > maxX) maxX = px;
+          if (pz < minZ) minZ = pz;
+          if (pz > maxZ) maxZ = pz;
+        }
+        return x + halfSize < minX || x - halfSize > maxX || z + halfSize < minZ || z - halfSize > maxZ;
+      });
+
+    const apronG = new THREE.Group();
+    const aBatch = new PartBatcher();
+    let placed = 0;
+    for (const [sx, sz] of [
+      [1, 1],
+      [1, -1],
+      [-1, 1],
+      [-1, -1],
+    ]) {
+      let ax = Number.NaN;
+      let az = Number.NaN;
+      for (const radius of [24, 27, 30]) {
+        const x = cx + sx * radius * 0.707;
+        const z = cz + sz * radius * 0.707;
+        if (clearOfRoads(x, z, 1.4) && clearOfBuildings(x, z, 3.4)) {
+          ax = x;
+          az = z;
+          break;
+        }
+      }
+      if (Number.isNaN(ax)) continue;
+      placed++;
+      aBatch.add(new THREE.BoxGeometry(5.4, 0.08, 5.4), this.creamStoneMat, ax, 0.04, az);
+      aBatch.add(new THREE.BoxGeometry(5.7, 0.14, 0.3), this.warmSandstoneMat, ax, 0.08, az - 2.7);
+      aBatch.add(new THREE.BoxGeometry(5.7, 0.14, 0.3), this.warmSandstoneMat, ax, 0.08, az + 2.7);
+      aBatch.add(new THREE.BoxGeometry(1.9, 0.4, 0.55), this.darkSteelMat, ax, 0.28, az);
+      aBatch.add(new THREE.IcosahedronGeometry(0.85, 1), this.greeneryMat, ax - 1.9, 0.95, az + 1.5);
+      aBatch.add(new THREE.CylinderGeometry(0.18, 0.26, 0.42, 8), this.warmSandstoneMat, ax + 2.2, 0.24, az - 1.9);
+    }
+    if (placed > 0) {
+      aBatch.flushInto(apronG);
+      buildingsGroup.add(apronG);
+    }
   }
 }

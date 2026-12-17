@@ -979,7 +979,8 @@ export class InfrastructureBuilder {
         const islandR = avgR - r.width * 0.56;
         const key = `${Math.round(cx / 12)},${Math.round(cz / 12)}`;
         const isCustomNanavati = Math.hypot(cx + 2431.6, cz + 1034.1) < 12;
-        if (islandR >= 2.6 && islandR <= 28 && !seenRoundabouts.has(key) && !isCustomNanavati) {
+        const isCustomRamapir = Math.hypot(cx + 2493.5, cz + 1681.5) < 12;
+        if (islandR >= 2.6 && islandR <= 28 && !seenRoundabouts.has(key) && !isCustomNanavati && !isCustomRamapir) {
           seenRoundabouts.add(key);
           islandCenters.push({ x: cx, z: cz, r: islandR });
           // Two cross-rotated boxes approximate the circular island: max corner radius 0.93R

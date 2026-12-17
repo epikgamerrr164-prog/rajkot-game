@@ -569,7 +569,7 @@ export class CityBuilder {
     const append = (tri: number[][]) => {
       const [a,b,c]=tri;
       const cross=(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
-      for (const p of cross>0 ? [a,c,b] : tri) positions.push(p[0],-0.02,p[1]);
+      for (const p of cross>0 ? tri : [a,c,b]) positions.push(p[0],-0.02,p[1]);
     };
     for (const [x,z,hx,hz] of data.boxes) {
       const a=[x-hx,z-hz], b=[x+hx,z-hz], c=[x+hx,z+hz], d=[x-hx,z+hz];

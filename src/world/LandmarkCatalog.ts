@@ -258,6 +258,23 @@ export const RAJKOT_LANDMARKS: RajkotLandmarkDef[] = [
     sourceNote: 'OSM Nanavati Chowk roundabout 374237108 (-2431.6, -1034.1) & Sterling Hospital footprint -67881821527911 in c_-3_-2.',
   },
   {
+    id: 'ramapir-chowk',
+    name: 'Ramapir Chowk',
+    gujaratiName: 'રામાપીર ચોક',
+    category: 'junction',
+    x: -2493.5,
+    z: -1681.5,
+    lat: 22.31119,
+    lon: 70.76779,
+    chunkKey: 'c_-3_-2',
+    inStarterArea: false,
+    discoverRadius: 65,
+    description:
+      '150 Feet Ring Road roundabout in west Rajkot, on the trunk arterial between Nanavati Chowk and the northern ring-road circle, where the dual carriageways meet the local residential grid.',
+    sourceNote:
+      'OSM trunk roundabout 374201277 (centroid -2493.5, -1681.5) and its connecting trunk/residential ways. The junction was identified as Ramapir Chowk by the project owner from Google Maps (listing pin 22.3116, 70.7663, about 150 m west); no Google geometry was copied. Island, paving and furniture are procedural recreations, not surveyed structures.',
+  },
+  {
     id: 'raiya-circle',
     name: 'Raiya Circle',
     gujaratiName: 'રૈયા ચોકડી',

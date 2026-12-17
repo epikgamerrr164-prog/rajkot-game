@@ -620,10 +620,19 @@ export class MapLoader {
         const d = Math.hypot(x - px, z - pz);
         if (d < bestDist) {
           bestDist = d;
+          // Named only from OSM-identified junctions; never invent a place name
+          // for an unnamed roundabout. Ramapir Chowk was identified by the owner.
           const isNanavati = road.roundabout && Math.hypot(px + 2431.6, pz + 1034.1) < 90;
+          const isRamapir = road.roundabout && Math.hypot(px + 2493.5, pz + 1681.5) < 90;
           bestName =
             road.name ||
-            (isNanavati ? 'Nanavati Chowk' : road.roundabout ? 'Rajkot Circle' : 'Local Street');
+            (isNanavati
+              ? 'Nanavati Chowk'
+              : isRamapir
+                ? 'Ramapir Chowk'
+                : road.roundabout
+                  ? 'Unnamed Roundabout'
+                  : 'Local Street');
           bestX = px;
           bestZ = pz;
           bestHeading = Math.atan2(dx, dz);
