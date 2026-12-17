@@ -1699,6 +1699,34 @@ function paintBrtsFence(ctx: CanvasRenderingContext2D, w: number, h: number): vo
 }
 
 export const NANAVATI_ART = {
+  brtsStationName: { w: 768, h: 320, paint: ((c, w, h) => {
+    c.fillStyle = '#4e6f95'; c.fillRect(0, 0, w, h);
+    c.fillStyle = '#6889ad'; c.fillRect(0, 0, w, h * 0.06);
+    c.fillRect(0, h * 0.94, w, h * 0.06);
+    text(c, 'નાણાવટી ચોક', w / 2, h * 0.39, w * 0.88, h * 0.38, '#f8fafc', { family: GUJ, weight: 700 });
+    text(c, 'ગાંધીગ્રામ', w / 2, h * 0.76, w * 0.74, h * 0.23, '#e2e8f0', { family: GUJ, weight: 600 });
+  }) as ArtPainter },
+  brtsStationInfo: { w: 384, h: 640, paint: ((c, w, h) => {
+    c.fillStyle = '#c02d28'; c.fillRect(0, 0, w, h);
+    c.fillStyle = '#1e293b'; c.fillRect(w * 0.08, h * 0.08, w * 0.84, h * 0.28);
+    // Teller glass reflection + louver grille
+    c.fillStyle = '#94a3b8';
+    for (let y = h * 0.1; y < h * 0.22; y += 14) c.fillRect(w * 0.11, y, w * 0.78, 5);
+    c.fillStyle = '#475569'; c.fillRect(w * 0.11, h * 0.39, w * 0.78, h * 0.24);
+    c.fillStyle = '#f8fafc'; c.fillRect(w * 0.09, h * 0.68, w * 0.82, h * 0.09);
+    text(c, 'રાજકોટ રાજપથ લી.', w / 2, h * 0.725, w * 0.76, h * 0.055, '#b91c1c', { family: GUJ, weight: 800 });
+    text(c, 'BRTS TICKET COUNTER', w / 2, h * 0.84, w * 0.84, h * 0.042, '#fff7ed', { weight: 700 });
+    text(c, 'પ્રવેશ · ENTRY', w / 2, h * 0.92, w * 0.76, h * 0.042, '#fde68a', { family: GUJ });
+  }) as ArtPainter },
+  brtsStationAd: { w: 768, h: 512, paint: ((c, w, h) => {
+    c.fillStyle = '#e7d5be'; c.fillRect(0, 0, w, h);
+    c.strokeStyle = '#645447'; c.lineWidth = 14; c.strokeRect(10, 10, w - 20, h - 20);
+    c.fillStyle = '#d4aa7d'; c.fillRect(28, 28, w - 56, h * 0.17);
+    text(c, 'રાજકોટ મહાનગરપાલિકા', w / 2, h * 0.135, w * 0.82, h * 0.11, '#3b2c22', { family: GUJ, weight: 700 });
+    text(c, 'સ્વચ્છ રાજકોટ · સુંદર રાજકોટ', w / 2, h * 0.43, w * 0.84, h * 0.12, '#43342a', { family: GUJ });
+    text(c, 'રાજકોટ રાજપથ બસ સેવા', w / 2, h * 0.66, w * 0.78, h * 0.09, '#7c2d12', { family: GUJ });
+    text(c, 'RAJKOT BRTS · 150 FT RING ROAD', w / 2, h * 0.84, w * 0.82, h * 0.055, '#574337');
+  }) as ArtPainter },
   jasalRoof: { w: 512, h: 128, transparent: true, paint: ((c, w, h) =>
     text(c, 'JASAL', w / 2, h / 2, w * 0.96, h * 0.84, '#c84c28',
       { weight: 900, stroke: '#f4f0e4', strokeW: 6 })) as ArtPainter },

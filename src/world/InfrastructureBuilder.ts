@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { overlapsNanavatiBrts } from './NanavatiBrtsSite';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type * as CANNON from 'cannon-es';
 import type { AreaData, OsmChunk, RoadData } from '../types/world';
@@ -567,7 +568,7 @@ export class InfrastructureBuilder {
           if (subLen < 6.5) continue;
           const cx = x1 + (x2 - x1) * ((trim0 + trim1) * 0.5);
           const cz = z1 + (z2 - z1) * ((trim0 + trim1) * 0.5);
-          if (nearJunction(cx, cz, 14)) continue;
+          if (nearJunction(cx, cz, 14) || overlapsNanavatiBrts(cx, cz, subLen / 2)) continue;
 
           const medW = r.highway === 'trunk' ? 1.45 : 0.65;
           if (r.highway === 'trunk') {
@@ -633,24 +634,41 @@ export class InfrastructureBuilder {
       if (medLen < 6 || nearJunction(cx, cz, 14) || clearance.overlapsRoad(cx, cz, 0.5)) continue;
       const yaw = Math.atan2(a.ux, a.uz);
       const medW = Math.min(2.6, Math.max(1.2, bestDist - 12.2));
-      plantedMedians.push({ x: cx, z: cz, len: medLen, yaw, w: medW });
-      bodies.push(this.physics.addStaticBox(cx, 0.25, cz, medW * 0.45, 0.25, medLen * 0.48, yaw));
 
       const nx = -a.uz;
       const nz = a.ux;
       const steps = Math.floor(medLen / 2.4);
+      let runStart = -1;
+      const flushMedianRun = (endIdx: number) => {
+        if (runStart < 0) return;
+        const runCount = endIdx - runStart;
+        if (runCount >= 2) {
+          const runLen = runCount * 2.4;
+          const off = -medLen * 0.5 + (runStart + runCount * 0.5) * 2.4;
+          const rx = cx + a.ux * off;
+          const rz = cz + a.uz * off;
+          plantedMedians.push({ x: rx, z: rz, len: runLen, yaw, w: medW });
+          bodies.push(this.physics.addStaticBox(rx, 0.25, rz, medW * 0.45, 0.25, runLen * 0.48, yaw));
+          if (runLen >= 22) {
+            lampPlacements.push({ pos: new THREE.Vector3(rx, 0, rz), yaw: yaw + Math.PI * 0.5 });
+          }
+        }
+        runStart = -1;
+      };
       for (let k = 0; k < steps; k++) {
         const off = -medLen * 0.5 + (k + 0.5) * 2.4;
         const px = cx + a.ux * off;
         const pz = cz + a.uz * off;
-        if (nearJunction(px, pz, 12)) continue;
+        if (nearJunction(px, pz, 12) || overlapsNanavatiBrts(px, pz, 1.4)) {
+          flushMedianRun(k);
+          continue;
+        }
+        if (runStart < 0) runStart = k;
         paintCurbs.push({ x: px + nx * (medW * 0.5), z: pz + nz * (medW * 0.5), yaw, dark: k % 2 === 0 });
         paintCurbs.push({ x: px - nx * (medW * 0.5), z: pz - nz * (medW * 0.5), yaw, dark: k % 2 === 0 });
         if (k % 3 === 1) shrubs.push({ x: px, z: pz, s: 0.8 + (k % 3) * 0.14 });
       }
-      if (medLen >= 22) {
-        lampPlacements.push({ pos: new THREE.Vector3(cx, 0, cz), yaw: yaw + Math.PI * 0.5 });
-      }
+      flushMedianRun(steps);
     }
 
     const dummy = new THREE.Object3D();

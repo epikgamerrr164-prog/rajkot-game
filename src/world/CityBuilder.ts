@@ -7,6 +7,7 @@ import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import { COLLISION_GROUPS } from '../physics/PhysicsWorld';
 import { createCityTextures, type CityTextureSet } from '../graphics/ProceduralTextures';
 import { LandmarkBuilder } from './LandmarkBuilder';
+import { overlapsNanavatiBrts } from './NanavatiBrtsSite';
 import { InfrastructureBuilder, type InfraLampPlacement } from './InfrastructureBuilder';
 import { FenceColliderIndex, RaceCourseBuilder } from './RaceCourseBuilder';
 import { REPLACED_LANDMARK_BUILDING_IDS } from './LandmarkCatalog';
@@ -493,6 +494,11 @@ export class CityBuilder {
     if (rcOut.benches.length > 0) this.buildParkBenches(rcOut.benches, detailGroup);
     if (rcOut.fenceSegments.length > 0) this.fenceColliders.addSegments(rcOut.fenceSegments);
 
+    // Station ceiling lights replace generic poles within its median footprint.
+    for (let i = lampPlacements.length - 1; i >= 0; i--) {
+      const p = lampPlacements[i].pos;
+      if (overlapsNanavatiBrts(p.x, p.z, 0.6)) lampPlacements.splice(i, 1);
+    }
     this.buildStreetLamps(lampPlacements, detailGroup);
     this.buildUtilityPolesAndWires(utilityPlacements, wireSegments, detailGroup);
     this.landmarkBuilder.buildChunkLandmarks(chunk, buildingsGroup, farGroup, bodies);

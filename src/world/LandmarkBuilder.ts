@@ -121,7 +121,6 @@ export class LandmarkBuilder {
   private readonly brassGoldMat: THREE.MeshStandardMaterial;
   private readonly acpCladMat: THREE.MeshStandardMaterial;
   private readonly hospitalWhiteMat: THREE.MeshStandardMaterial;
-  private readonly brtsBlueMat: THREE.MeshStandardMaterial;
   private readonly greeneryMat: THREE.MeshStandardMaterial;
   private readonly windowDarkMat: THREE.MeshStandardMaterial;
   private readonly glassMat: THREE.MeshPhysicalMaterial;
@@ -142,7 +141,6 @@ export class LandmarkBuilder {
     this.brassGoldMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.25, metalness: 0.85 });
     this.acpCladMat = new THREE.MeshStandardMaterial({ color: 0xb96839, roughness: 0.38, metalness: 0.32 });
     this.hospitalWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.42, metalness: 0.08 });
-    this.brtsBlueMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.34, metalness: 0.45 });
     this.greeneryMat = new THREE.MeshStandardMaterial({ color: 0x2b7a3d, roughness: 0.85, metalness: 0.02 });
     this.windowDarkMat = new THREE.MeshStandardMaterial({
       color: 0x1e3346,
@@ -1190,49 +1188,11 @@ export class LandmarkBuilder {
     bodies: CANNON.Body[]
   ): void {
     this.nanavati.build(chunk, buildingsGroup, farGroup, bodies);
-    this.buildNanavatiShelters(buildingsGroup, bodies);
+    this.buildNanavatiGantry(buildingsGroup);
   }
 
-  private buildNanavatiShelters(buildingsGroup: THREE.Group, bodies: CANNON.Body[]): void {
-    // BRTS shelters retained alongside the reconstructed street frontage.
+  private buildNanavatiGantry(buildingsGroup: THREE.Group): void {
     const plazaG = new THREE.Group();
-    // Two Rajkot BRTS Shelters along 150 Feet Ring Road outside carriageway curbs
-    const shelterBlueGlow = this.makeEmissiveMat(0x93c5fd, 0x3b82f6);
-    for (const [sx, sz, syaw] of [
-      [-2422.5, -1115.0, 0.17], // East (SB side) BRTS Nanavati Chowk Stop
-      [-2465.5, -1132.0, 0.15 + Math.PI], // West (NB side) BRTS Nanavati Chowk Stop
-    ]) {
-      const sh = new THREE.Group();
-      sh.position.set(sx, 0, sz);
-      sh.rotation.y = syaw;
-      const sb = new PartBatcher();
-      sb.add(new THREE.BoxGeometry(3.4, 0.26, 11.4), this.creamStoneMat, 0, 0.13, 0);
-      for (const lz of [-4.6, 0, 4.6]) {
-        sb.add(new THREE.CylinderGeometry(0.11, 0.13, 3.05, 8), this.darkSteelMat, 1.15, 1.55, lz);
-        sb.add(new THREE.CylinderGeometry(0.11, 0.13, 3.05, 8), this.darkSteelMat, -1.15, 1.55, lz);
-      }
-      sb.add(new THREE.BoxGeometry(0.08, 2.3, 10.6), this.glassMat, 1.15, 1.45, 0);
-      sb.add(new THREE.BoxGeometry(3.6, 0.28, 12.0), this.brtsBlueMat, 0, 3.18, 0);
-      sb.add(new THREE.BoxGeometry(3.7, 0.14, 12.1), shelterBlueGlow, 0, 3.04, 0);
-      sb.add(new THREE.BoxGeometry(0.6, 0.45, 3.4), this.darkSteelMat, 0.4, 0.48, -2.5);
-      sb.add(new THREE.BoxGeometry(0.6, 0.45, 3.4), this.darkSteelMat, 0.4, 0.48, 2.5);
-      sb.flushInto(sh);
-
-      const brtsSign = this.createSignBoard(
-        6.4,
-        0.9,
-        'BRTS · NANAVATI CHOWK',
-        'નાણાવટી ચોક · બીઆરટીએસ',
-        true,
-        '#60a5fa',
-        0.22
-      );
-      brtsSign.position.set(-1.72, 3.55, 0);
-      brtsSign.rotation.y = -Math.PI / 2;
-      sh.add(brtsSign);
-      plazaG.add(sh);
-      bodies.push(this.physics.addStaticBox(sx, 1.6, sz, 1.65, 1.6, 5.6, syaw));
-    }
 
     // Arterial Overhead Gantry north of Nanavati Chowk spanning 150 Feet Ring Road dual carriageways
     const gx = -2454.5;

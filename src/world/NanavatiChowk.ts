@@ -4,10 +4,13 @@ import type * as CANNON from 'cannon-es';
 import type { OsmChunk } from '../types/world';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import { NANAVATI_ART, type ArtSpec, type NanavatiArtKey } from './NanavatiChowkArt';
+import { NANAVATI_BRTS_SITE } from './NanavatiBrtsSite';
 
 /** Photo-guided procedural architecture on the project's mapped host footprints. */
 export class NanavatiChowk {
   private readonly materials = new Map<string, THREE.MeshStandardMaterial>();
+  private ceilingLampMat: THREE.MeshStandardMaterial | null = null;
+  private nightLights: THREE.PointLight[] = [];
   constructor(private readonly physics: PhysicsWorld) {}
 
   private mat(color: string): THREE.MeshStandardMaterial {
@@ -17,6 +20,18 @@ export class NanavatiChowk {
       this.materials.set(color, m);
     }
     return m;
+  }
+
+  private getCeilingLampMat(): THREE.MeshStandardMaterial {
+    if (!this.ceilingLampMat) {
+      this.ceilingLampMat = new THREE.MeshStandardMaterial({
+        color: '#f8fafc',
+        emissive: 0xffe4b5,
+        emissiveIntensity: 0.15,
+        roughness: 0.35,
+      });
+    }
+    return this.ceilingLampMat;
   }
 
   private art(key: NanavatiArtKey): THREE.MeshStandardMaterial {
@@ -41,8 +56,20 @@ export class NanavatiChowk {
   }
 
   public updateNightEmissive(night: number): void {
+    const n = Math.max(0, night);
     for (const m of this.materials.values()) {
-      if (m.map) m.emissiveIntensity = 0.08 + Math.max(0, night) * 0.35;
+      if (m.map) m.emissiveIntensity = 0.08 + n * 0.52;
+    }
+    if (this.ceilingLampMat) {
+      this.ceilingLampMat.emissiveIntensity = 0.12 + n * 1.65;
+    }
+    this.nightLights = this.nightLights.filter(l => {
+      let cur: THREE.Object3D | null = l;
+      while (cur.parent) cur = cur.parent;
+      return cur.type === 'Scene';
+    });
+    for (const l of this.nightLights) {
+      l.intensity = n > 0.05 ? n * 3.2 : 0;
     }
   }
 
@@ -70,9 +97,9 @@ export class NanavatiChowk {
         add(new THREE.PlaneGeometry(w, h), this.art(key), px, py, pz, ry);
       const pole = (px: number, pz: number, height: number, radius = 0.07, color = '#555d61') =>
         add(new THREE.CylinderGeometry(radius, radius * 1.15, height, 8), this.mat(color), px, height / 2, pz);
-      const collider = (px: number, py: number, pz: number, w: number, h: number, d: number, ry = 0) => {
+      const collider = (px: number, py: number, pz: number, w: number, h: number, d: number, ry = 0, rx = 0) => {
         const c = Math.cos(yaw), s = Math.sin(yaw);
-        bodies.push(this.physics.addStaticBox(x + px * c + pz * s, py, z - px * s + pz * c, w / 2, h / 2, d / 2, yaw + ry));
+        bodies.push(this.physics.addStaticBox(x + px * c + pz * s, py, z - px * s + pz * c, w / 2, h / 2, d / 2, yaw + ry, rx));
       };
       const tree = (px: number, pz: number, size = 1) => {
         pole(px, pz, 3.8 * size, 0.17 * size, '#71604a');
@@ -227,21 +254,162 @@ export class NanavatiChowk {
     for (const z of [-77, -51, -12]) row.tree(-5, z, z === -12 ? 1.4 : 0.8);
     row.flush();
 
-    // Blue low stop fence and yellow/orange bollards on the east roadside.
-    const stop = makeSite(-2422.3, -1075, 0.17);
-    for (let z = -46; z <= 15; z += 2.4) {
-      stop.pole(0, z, 1.15, 0.055, '#376392');
-      stop.box(0.08, 0.1, 2.4, 0, 1.08, z + 1.2, '#376392');
-      stop.box(0.08, 0.1, 2.4, 0, 0.35, z + 1.2, '#376392');
+    // One enclosed median station, replacing both roadside shelters/fence.
+    // Width is fitted strictly to the gap between the two mapped carriageways.
+    const site = NANAVATI_BRTS_SITE;
+    const stop = makeSite(site.x, site.z, site.yaw);
+    stop.group.name = 'NanavatiMedianBRTS';
+    const blue = '#4e6f95';
+    const redRim = '#a83c36';
+    const orangeBand = '#df833c';
+    const baseSkirt = '#8fa4b4';
+    const steelRail = '#cbd5e1';
+    const frameDark = '#232a30';
+
+    // Continuous concrete median apron around station & tapered south approach median.
+    stop.box(2.04, 0.05, 48, 0.02, 0.025, 3, '#8d9492');
+    // Narrow 1.38 m median + low shrub planter strip linking the ramp back toward Nanavati circle.
+    stop.box(1.38, 0.14, 34, 0.68, 0.07, 43.5, '#8d9492', 0.025);
+    stop.collider(0.68, 0.12, 43.5, 1.38, 0.24, 34, 0.025);
+    for (let pz = 28; pz <= 56; pz += 7) {
+      const px = 0.25 + (pz - 26) * 0.025;
+      stop.box(0.80, 0.22, 4.6, px, 0.20, pz, '#6f5c49', 0.025);
+      stop.add(new THREE.IcosahedronGeometry(0.40, 1), this.mat('#35612f'), px, 0.45, pz);
     }
-    stop.panel('brtsFence', 10, 0.9, -0.1, 0.65, 7.3, -Math.PI / 2);
-    for (let z = 4; z <= 16; z += 1.2) {
-      stop.pole(-0.25, z, 0.92, 0.1, '#e1b943');
-      stop.add(new THREE.CylinderGeometry(0.108, 0.108, 0.13, 8), this.mat('#d55925'), -0.25, 0.66, z);
+    // Raised station plinth + paved boarding deck.
+    stop.box(site.platformWidth, 0.52, site.platformLength, 0, 0.26, 0, baseSkirt);
+    stop.box(site.platformWidth + 0.06, 0.06, site.platformLength + 0.08, 0, 0.52, 0, '#b9c5cc');
+    stop.collider(0, 0.27, 0, site.platformWidth, 0.54, site.platformLength);
+    stop.box(site.platformWidth - 0.16, 0.03, site.platformLength - 0.1, 0, 0.555, 0, '#6e7576');
+
+    // Continuous tactile yellow guidance strip along the platform deck.
+    stop.box(0.22, 0.015, site.platformLength - 0.2, 0.14, 0.575, 0, '#dbb84d');
+    for (let z = -17.6; z < 17.8; z += 0.35) {
+      for (const x of [0.08, 0.14, 0.20]) stop.box(0.016, 0.01, 0.24, x, 0.585, z, '#edd37a');
     }
-    stop.pole(0, 10, 3.9, 0.06);
-    stop.panel('brtsRoundSign', 0.9, 0.9, -0.09, 3.65, 10, -Math.PI / 2);
-    stop.collider(0, 0.6, -14.5, 0.12, 1.2, 63);
+
+    // Open junction-facing ramp (z = +18 down to +24) flush with the platform top.
+    const slope = Math.atan(0.49 / site.rampLength);
+    const rampYaw = 0.027;
+    const rampHyp = Math.hypot(site.rampLength, 0.49);
+    stop.add(new THREE.BoxGeometry(1.74, 0.09, rampHyp),
+      this.mat('#79807e'), 0.081, 0.285, 21, rampYaw, slope);
+    stop.collider(0.081, 0.285, 21, 1.74, 0.09, rampHyp, rampYaw, slope);
+    stop.add(new THREE.BoxGeometry(0.22, 0.014, rampHyp),
+      this.mat('#dbb84d'), 0.221, 0.335, 21, rampYaw, slope);
+
+    // Wide cantilevered roof canopy with red fascia rim and light steel ceiling soffit.
+    stop.box(site.roofWidth, 0.14, site.roofLength, 0, 3.85, site.roofCenterZ, redRim);
+    stop.box(site.roofWidth - 0.08, 0.08, site.roofLength - 0.08, 0, 3.74, site.roofCenterZ, '#8fa6b8');
+
+    // Structural columns from north glass end (-16) through the open south portico (+17.8).
+    const colZs = [-16, -12, -8, -4, 0, 4, 8, 12, 17.8];
+    for (const side of [-1, 1]) {
+      const x = side * 0.76;
+      stop.box(0.12, 0.52, 33.9, x, 3.44, 0.9, blue);
+      // Signature orange horizontal accent strip running above enclosed window & ad bays.
+      stop.box(0.03, 0.24, 28.0, side * 0.825, 3.30, -2.0, orangeBand);
+      for (const z of colZs) {
+        stop.box(0.13, 3.18, 0.13, x, 2.13, z, blue);
+        stop.collider(x, 2.13, z, 0.13, 3.18, 0.13);
+      }
+
+      // Enclosed waiting-hall & ad bays (-14 .. +10). Open portico sits at +12 .. +17.8.
+      for (let z = -14; z <= 10; z += 4) {
+        if (z === 10) {
+          // Solid outer wall panel supporting the cream municipal ad board beside the portico.
+          stop.box(0.12, 2.66, 3.9, x, 1.87, z, blue);
+          stop.collider(x, 1.87, z, 0.14, 2.66, 3.9);
+          continue;
+        }
+        if (z === -6 || z === 2) {
+          // Boarding doorway with stainless steel safety stanchions and clear middle opening.
+          for (const dz of [-1.55, 1.55]) {
+            stop.box(0.06, 1.05, 0.06, x, 1.08, z + dz, steelRail);
+            stop.box(0.045, 0.045, 0.72, x, 1.56, z + dz, steelRail);
+          }
+          continue;
+        }
+        // Concrete/slate-blue lower dado + anodized dark window frame + clear glass.
+        stop.box(0.12, 0.40, 3.9, x, 0.75, z, blue);
+        const glass = this.mat('#7aa3b0');
+        glass.transparent = true;
+        glass.opacity = 0.34;
+        glass.depthWrite = false;
+        glass.side = THREE.DoubleSide;
+        stop.add(new THREE.PlaneGeometry(3.84, 2.24), glass, x, 2.08, z, side * Math.PI / 2);
+        stop.box(0.09, 0.06, 3.9, x, 0.96, z, frameDark);
+        stop.box(0.09, 0.06, 3.9, x, 3.16, z, frameDark);
+        stop.box(0.08, 2.20, 0.05, x, 2.06, z, frameDark);
+        stop.collider(x, 1.85, z, 0.1, 2.6, 3.88);
+      }
+
+      // Stainless steel tubular guardrails along the open portico (+12 .. +17.8) & ramp (+18 .. +24).
+      for (const z of [12.8, 14.4, 16.0, 17.6]) {
+        stop.box(0.045, 0.96, 0.045, x, 1.04, z, steelRail);
+      }
+      for (const ry of [1.14, 1.48]) {
+        stop.box(0.045, 0.045, 5.7, x, ry, 14.9, steelRail);
+      }
+      stop.collider(x, 1.05, 14.9, 0.08, 1.1, 5.7);
+
+      for (let z = 18.2; z <= 23.8; z += 1.4) {
+        const ground = 0.56 - (z - 18) * 0.081;
+        stop.box(0.045, 0.94, 0.045, side * 0.76 + (z - 18) * 0.027, ground + 0.47, z, steelRail);
+      }
+      for (const ry of [0.84, 1.24]) {
+        stop.add(new THREE.BoxGeometry(0.045, 0.045, rampHyp), this.mat(steelRail),
+          side * 0.76 + 0.081, ry, 21, rampYaw, slope);
+      }
+    }
+
+    // Both end fascias: south open portico at +17.8 and north glass end at -16.0.
+    stop.box(1.52, 0.64, 0.1, 0, 3.44, 17.8, blue);
+    stop.panel('brtsStationName', 1.5, 0.62, 0, 3.44, 17.88);
+    stop.box(1.52, 0.64, 0.1, 0, 3.44, -16.0, blue);
+    stop.panel('brtsStationName', 1.5, 0.62, 0, 3.44, -16.08, Math.PI);
+
+    // Advertisement boards on both exterior flanks of the +10 bay beside the open portico.
+    stop.panel('brtsStationAd', 3.65, 2.15, -0.835, 2.02, 10, -Math.PI / 2);
+    stop.panel('brtsStationAd', 3.65, 2.15, 0.835, 2.02, 10, Math.PI / 2);
+
+    // North observation window (-16.0): clean unobstructed glass with asymmetric mullion.
+    stop.box(1.48, 0.42, 0.12, 0, 0.76, -16.0, blue);
+    stop.box(1.48, 0.06, 0.1, 0, 0.98, -16.0, frameDark);
+    stop.box(1.48, 0.06, 0.1, 0, 3.10, -16.0, frameDark);
+    stop.box(0.055, 2.12, 0.09, 0.16, 2.04, -16.0, frameDark);
+    const northGlass = this.mat('#7aa3b0');
+    northGlass.transparent = true;
+    northGlass.opacity = 0.34;
+    northGlass.depthWrite = false;
+    northGlass.side = THREE.DoubleSide;
+    stop.add(new THREE.PlaneGeometry(1.42, 2.10), northGlass, 0, 2.04, -16.0);
+    stop.collider(0, 1.85, -16.0, 1.5, 2.6, 0.12);
+
+    // Red Rajkot Rajpath ticket booth inside the south portico (+12.1), keeping left aisle open.
+    stop.box(0.76, 2.28, 0.86, 0.32, 1.70, 12.1, '#c02d28');
+    stop.box(0.80, 0.10, 0.92, 0.32, 2.86, 12.1, '#991b1b');
+    stop.panel('brtsStationInfo', 0.72, 2.18, 0.32, 1.70, 12.54);
+    stop.collider(0.32, 1.70, 12.1, 0.76, 2.3, 0.86);
+    // Stainless turnstile guide frame on the left entry aisle.
+    stop.box(0.045, 0.96, 0.045, -0.44, 1.04, 12.2, steelRail);
+    stop.box(0.34, 0.045, 0.045, -0.27, 1.46, 12.2, steelRail);
+
+    // Passenger waiting benches and warm interior ceiling light bars.
+    for (const z of [-12, -2, 6]) {
+      stop.box(0.28, 0.06, 1.35, -0.52, 1.00, z, '#94a3b8');
+      stop.box(0.05, 0.44, 1.35, -0.66, 1.24, z, '#64748b');
+    }
+    for (const z of [-13, -5, 3, 11, 16]) {
+      stop.add(new THREE.BoxGeometry(0.26, 0.04, 0.9), this.getCeilingLampMat(), 0, 3.69, z);
+    }
+    for (const lz of [-5, 13]) {
+      const p = new THREE.PointLight(0xffe5b8, 0, 18, 1.8);
+      p.position.set(0, 3.45, lz);
+      stop.group.add(p);
+      this.nightLights.push(p);
+    }
+    stop.proxy(site.platformWidth, 3.9, site.roofLength, 0, site.roofCenterZ, blue);
     stop.flush();
 
     // Sterling: correct road-facing rotation. Fence remains west of service road.
