@@ -19,6 +19,14 @@
       ]
     },
     {
+      "source": "/data/rajkot-grid/manifest.json",
+      "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
+    },
+    {
+      "source": "/data/geography/manual-corrections.json",
+      "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
+    },
+    {
       "source": "/data/(.*)",
       "headers": [
         {

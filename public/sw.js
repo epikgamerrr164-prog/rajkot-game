@@ -1,6 +1,6 @@
 /* Bump this version when deploying changed non-hashed world/model assets.
  * Never delete localStorage or IndexedDB saves. No background city prefetch. */
-const VERSION = 'rajkot-mobile-v2';
+const VERSION = 'rajkot-mobile-v3';
 const SHELL = VERSION + '-shell';
 const RUNTIME = VERSION + '-runtime';
 const MAX_BYTES = 64 * 1024 * 1024;
@@ -16,7 +16,7 @@ self.addEventListener('install', event => {
     const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map(m => m[1]);
     await cache.addAll(['/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', ...assets]);
     await cache.put('/', response);
-    // Keep an existing game's worker until its tabs close, avoiding mixed build versions.
+    await self.skipWaiting();
   })());
 });
 self.addEventListener('activate', event => {
@@ -54,6 +54,31 @@ self.addEventListener('fetch', event => {
     return;
   }
   if (!/^\/(assets|data|models|textures|icons)\//.test(url.pathname) && url.pathname !== '/manifest.webmanifest') return;
+  const isMutableFeed =
+    url.pathname === '/data/rajkot-grid/manifest.json' ||
+    url.pathname === '/data/geography/manual-corrections.json' ||
+    ((url.pathname === '/data/rajkot-grid/city-map-overview.json' ||
+      url.pathname === '/data/rajkot-grid/pois.json' ||
+      url.pathname.startsWith('/data/rajkot-grid/chunks/')) &&
+      !url.searchParams.has('rev'));
+  if (isMutableFeed) {
+    event.respondWith((async () => {
+      try {
+        const response = await fetch(req);
+        if (response.ok) {
+          const copy = response.clone();
+          const job = writes.then(() => store(req, copy)).catch(() => {});
+          writes = job;
+          event.waitUntil(job);
+        }
+        return response;
+      } catch {
+        const cached = await caches.match(req);
+        return cached || Response.error();
+      }
+    })());
+    return;
+  }
   event.respondWith((async () => {
     const cached = await caches.match(req);
     if (cached) return cached;

@@ -69,14 +69,17 @@ export class MapLoader {
 
   public async init(): Promise<GridManifest> {
     if (this.manifest) return this.manifest;
-    const [mRes, pRes, oRes] = await Promise.all([
-      fetch('/data/rajkot-grid/manifest.json'),
-      fetch('/data/rajkot-grid/pois.json'),
-      fetch('/data/rajkot-grid/city-map-overview.json').catch(() => null),
-      this.corrections.load(),
-    ]);
+    const mRes = await fetch('/data/rajkot-grid/manifest.json', { cache: 'no-cache' });
     if (!mRes.ok) throw new Error(`Failed to load Rajkot grid manifest: HTTP ${mRes.status}`);
     this.manifest = (await mRes.json()) as GridManifest;
+    const rev = this.manifest.dataRevision ?? 0;
+    const q = rev ? `?rev=${rev}` : '';
+
+    const [pRes, oRes] = await Promise.all([
+      fetch(`/data/rajkot-grid/pois.json${q}`),
+      fetch(`/data/rajkot-grid/city-map-overview.json${q}`).catch(() => null),
+      this.corrections.load(),
+    ]);
     if (pRes.ok) {
       this.globalPois = (await pRes.json()) as PoiData[];
     }
@@ -133,6 +136,7 @@ export class MapLoader {
       [-190496307612906, -2132.3945, -1003.053],
       [-271301625316153, -2132.631, -1020.7205],
       [-218830105301188, -2125.6115, -1022.276],
+      [1581853619, -2119.41, -978.945],
     ];
     this.overviewBuildingCount = blocks.length;
     for (const rect of blocks) {
@@ -202,7 +206,11 @@ export class MapLoader {
         const cacheKey = this.cacheKeyFor(key);
         let chunk = await this.cache.get(cacheKey);
         if (!chunk) {
-          const res = await fetch(`/data/rajkot-grid/chunks/${key}.json`);
+          const rev = this.manifest?.dataRevision;
+          const chunkUrl = rev
+            ? `/data/rajkot-grid/chunks/${key}.json?rev=${rev}`
+            : `/data/rajkot-grid/chunks/${key}.json`;
+          const res = await fetch(chunkUrl);
           if (!res.ok) return null;
           chunk = (await res.json()) as OsmChunk;
           void this.cache.set(cacheKey, chunk);

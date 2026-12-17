@@ -90,7 +90,9 @@ export class ManualCorrectionsStore {
     if (this.loaded && !forceRemote) return this.doc;
     let base = createEmptyCorrections();
     try {
-      const res = await fetch(`/data/geography/manual-corrections.json?t=${Date.now()}`);
+      const res = await fetch(`/data/geography/manual-corrections.json?t=${Date.now()}`, {
+        cache: 'no-cache',
+      });
       if (res.ok) {
         const parsed = (await res.json()) as Partial<ManualCorrectionsDoc>;
         base = {

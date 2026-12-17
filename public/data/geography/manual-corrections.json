@@ -37,6 +37,11 @@
       "id": -218830105301188,
       "action": "delete",
       "chunkKey": "c_-3_-2"
+    },
+    {
+      "id": 1581853619,
+      "action": "delete",
+      "chunkKey": "c_-3_-1"
     }
   ],
   "roads": [],
