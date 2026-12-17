@@ -5,6 +5,8 @@
 1. Analyse the whole map and make the city read as real Rajkot.
 2. Add major Rajkot places.
 3. Start New Game and Free Roam at the player's home instead of Race Course.
+4. Remove all generic city buildings and keep only the player home and the
+   curated major Rajkot places.
 
 ## 2. Whole-map audit (all 100 chunks)
 
@@ -94,7 +96,7 @@ out-of-bounds landmarks.
 
 ## 5. Verification
 
-- `npm run typecheck` and `npm run build` pass. Final bundle: `index-DEEe5xOY.js`.
+- `npm run typecheck` and `npm run build` pass. Final bundle: `index-Q3cmbi44.js`.
 - Local production preview on `127.0.0.1:5183` served the new bundle; menu
   showed both buttons labelled `PLAYER HOME`.
 - Free Roam produced player position `(-2137.6, -1021)`, `insideCompound: true`,
@@ -119,3 +121,59 @@ out-of-bounds landmarks.
 OpenStreetMap data © OpenStreetMap contributors, ODbL 1.0. Overture Maps
 Foundation data, CDLA-Permissive-2.0. Source lookups are cached in
 `docs/geography/osm-named-features.json`; helper scripts live in `scripts/`.
+
+## 7. Landmarks-only world (generic buildings removed)
+
+The 3D world now builds **only the Gandhigram player home and the curated
+real Rajkot places**. Generic Overture/OSM infill buildings are not meshed,
+instanced, or given physics colliders.
+
+- `src/world/CityBuilder.ts` has `ENABLE_GENERIC_CITY_BUILDINGS = false`.
+  Setting it back to `true` restores the full generic city.
+- Raw building footprints in the chunk JSON are deliberately still loaded.
+  They remain available for the full-city map, routing, developer tools and
+  `LandmarkBuilder.findBuilding()` host-footprint lookups. Only the 3D
+  rendering/collision path is disabled, so landmark positions and sizes still
+  derive from their real source footprints.
+- Kept places: the player home (Shanti Nivas) plus all 25 in-bounds catalog
+  landmarks and the real major structures built with them: Race Course, Veer
+  Savarkar Stadium, Scindia Cricket Ground, Kotecha Chowk, Mahila College
+  Circle, Yagnik Road/Kalawad Road/KKV Ring Road portals, Trikon Baug, Jubilee
+  Garden, Watson Museum, Alfred High School, Rajkot Railway Station,
+  Swaminarayan Mandir, Crystal Mall, Raiya Circle, Rajkot Old Airport,
+  Nanavati Chowk, BRTS shelters, Sterling Hospital, Ramapir Chowk, and the
+  nine recently added source-verified places (Kaba Gandhi No Delo, GSRTC
+  Central Bus Station, Rajkot New Bus Station, P.D.U. Medical College, Atmiya
+  University, KKV Hall, Akshardham Temple, Galaxy Cinema, Qutbi Masjid).
+- Roads, bridges/flyovers, railway and airport markings, parks, water, trees,
+  streetlights, utility poles, signals, roadside stalls and traffic remain.
+- The full-city interactive map still shows the real building-footprint
+  cartography layer; those are flat map outlines, not 3D buildings.
+
+### Landmarks-only verification
+
+- `npm run typecheck` and `npm run build` pass. Bundle: `index-Q3cmbi44.js`.
+- Production preview on `127.0.0.1:5183`: `getPerfStats().renderedBuildings`
+  is `0` in the menu (4 chunks) and after Free Roam (25 chunks).
+- Free Roam still spawns at the home compound (`insideCompound: true`), with
+  `GandhigramPlayerHome` present in the scene, all 25 catalog landmarks loaded,
+  and `getMapStats().totalBuildings === 103410` retained for map/routing.
+- Dense residential test chunk `c_2_2` (2,488 raw footprints): its
+  `chunk-buildings` and `chunk-far` scene groups are both empty, while roads,
+  trucks/cars, streetlights and signals render.
+- Landmark chunk `c_1_-1` still renders Kaba Gandhi No Delo, Jubilee Garden,
+  Watson Museum and Alfred High School; Kaba's road-facing sign and verandah
+  are visible from the street. Aerial views show roads and landmark silhouettes
+  with no generic building blocks.
+- Full-city map stats remain 103,410 footprints, 14,238 roads, 56 areas and 352
+  POIs; `findRoute` and landmark discovery still operate.
+
+Screenshots: `docs/geography/screenshots/landmarks-only-kaba-gandhi.jpeg` and
+`docs/geography/screenshots/landmarks-only-aerial.jpeg`.
+
+### Not verified for this change
+
+- Only the in-app Chromium preview was used for runtime checks; no physical
+  mobile device test was run. The pointer-lock `SecurityError` messages came
+  from the automated click not being a user gesture, not from the world code.
+- No Vercel deployment was made; production still needs a redeploy.

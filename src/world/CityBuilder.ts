@@ -12,6 +12,18 @@ import { FenceColliderIndex, RaceCourseBuilder } from './RaceCourseBuilder';
 import { REPLACED_LANDMARK_BUILDING_IDS } from './LandmarkCatalog';
 import type { ManualWallFeature } from './ManualCorrections';
 
+/**
+ * Landmarks-only world mode.
+ *
+ * The source chunks still carry every Overture/OSM building footprint for the
+ * full-city map, routing, landmark host lookups and developer tools, but generic
+ * infill buildings are no longer turned into 3D meshes or colliders. Only the
+ * Gandhigram player home and the curated major Rajkot places are built.
+ *
+ * Flip this to `true` to restore the full generic city (about 103k buildings).
+ */
+const ENABLE_GENERIC_CITY_BUILDINGS = false;
+
 export interface LampPlacement {
   pos: THREE.Vector3;
   yaw: number;
@@ -451,14 +463,16 @@ export class CityBuilder {
       utilityPlacements,
       wireSegments
     );
-    const renderedBldgs = this.buildBuildings(
-      chunk.buildings,
-      roadClearance,
-      buildingsGroup,
-      farGroup,
-      detailGroup,
-      bodies
-    );
+    const renderedBldgs = ENABLE_GENERIC_CITY_BUILDINGS
+      ? this.buildBuildings(
+          chunk.buildings,
+          roadClearance,
+          buildingsGroup,
+          farGroup,
+          detailGroup,
+          bodies
+        )
+      : 0;
     if (manualWalls.length > 0) {
       this.buildManualWalls(manualWalls, detailGroup, bodies);
     }
