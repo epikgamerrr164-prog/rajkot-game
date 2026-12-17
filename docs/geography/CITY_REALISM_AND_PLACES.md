@@ -177,3 +177,54 @@ Screenshots: `docs/geography/screenshots/landmarks-only-kaba-gandhi.jpeg` and
   mobile device test was run. The pointer-lock `SecurityError` messages came
   from the automated click not being a user gesture, not from the world code.
 - No Vercel deployment was made; production still needs a redeploy.
+
+## 8. Nanavati Chowk photo-reference reconstruction
+
+The owner's two photos guide the junction furniture, Bliss/Jasal and
+Divya Bhaskar/Wings commercial row, northern white building, and Sterling
+Hospital. Google Maps/Street View views around Nanavati Chowk and the
+[Sterling Hospital listing](https://www.google.com/maps/search/?api=1&query=Sterling+Hospitals+Rajkot)
+were consulted for visual context, with satellite views used to check the
+relationship of buildings and roads. No reference photographs, map tiles,
+or Google geometry are shipped in the game.
+
+Implementation:
+
+- `src/world/NanavatiChowk.ts`: batched architecture and furniture, cached
+  materials, collision bodies, and distant proxies.
+- `src/world/NanavatiChowkArt.ts`: original canvas-painted facade and sign
+  artwork. Gujarati lettering uses available system fonts.
+- The stepped commercial-row base and northern building are extruded from
+  host footprints `-215506649072673` and `-126001741606176`. Sterling uses
+  the principal dimensions/orientation of host `-67881821527911`.
+- The row includes blue glazing, white slabs/piers, shop signs, rooftop
+  lettering, a ribbed barrel canopy and recessed linking bays.
+- Sterling includes the tile-pattern facade, blue curtain wall, pale-blue
+  balcony bays with projecting slabs/rails, entrance canopy, sign pylon,
+  trees and gold/navy loop fencing with a central gate opening.
+- The old decorative roundabout monument is replaced with blue Gujarati
+  direction panels, a metal drum, advertising boards, a small slatted
+  kiosk, saffron flags, and yellow/black curbing. BRTS stop railings,
+  bollards and the circular bus sign sit alongside the existing shelters.
+
+These are stylised procedural reconstructions, not surveyed or photorealistic
+models. Heights, facade segmentation, advertising and small details are
+approximated. Traffic uses the game's existing vehicle system.
+
+### Verification
+
+- Production build (including TypeScript checks) passes.
+- In-app Chromium street-level checks cover the junction and hospital;
+  browser console reported no errors during the checked run.
+- Mapped carriageway clearance checks: island centre 4.077 m versus a
+  3.67 m outer curb; hospital fence outer edge at least 1.267 m clear;
+  BRTS fence/bollard sampling at least 0.31 m clear.
+- Free Roam still starts inside the home compound. Runtime generic rendered
+  building count remains zero; map retains 103,410 footprints and 14,238 roads.
+- Scene pieces use material batching and the existing chunk LOD/collision
+  system. Desktop/mobile FPS targets have not been certified by this change;
+  physical-device testing remains pending.
+
+Screenshots: `screenshots/nanavati-photo-rebuild.jpeg`,
+`screenshots/nanavati-sterling-rebuild.jpeg`, and
+`screenshots/nanavati-rebuild-aerial.jpeg`.

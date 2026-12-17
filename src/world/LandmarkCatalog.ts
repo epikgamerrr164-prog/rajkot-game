@@ -254,10 +254,10 @@ export const RAJKOT_LANDMARKS: RajkotLandmarkDef[] = [
     chunkKey: 'c_-3_-2',
     inStarterArea: false,
     discoverRadius: 65,
-    replacedBuildingIds: [-187701519197987, -67881821527911],
+    replacedBuildingIds: [-187701519197987, -67881821527911, -215506649072673, -126001741606176],
     description:
-      'Major 150 Feet Ring Road BRTS junction linking Gandhigram and Girirajnagar beside Sterling Hospital and Wings IVF Medical Hub.',
-    sourceNote: 'OSM Nanavati Chowk roundabout 374237108 (-2431.6, -1034.1) & Sterling Hospital footprint -67881821527911 in c_-3_-2.',
+      'Nanavati Chowk with Gujarati direction boards, saffron flags, BRTS street furniture, the Bliss/Jasal and Divya Bhaskar/Wings building row, and Sterling Hospital.',
+    sourceNote: 'Photo-guided procedural reconstruction using owner photos and Google Maps/Street View visual references. Placement uses OSM roundabout 374237108 and mapped host footprints -67881821527911, -215506649072673 and -126001741606176. Facades, heights, signs and furniture are artistic approximations; no Google imagery or geometry is embedded.',
   },
   {
     id: 'ramapir-chowk',

@@ -1,0 +1,296 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type * as CANNON from 'cannon-es';
+import type { OsmChunk } from '../types/world';
+import type { PhysicsWorld } from '../physics/PhysicsWorld';
+import { NANAVATI_ART, type ArtSpec, type NanavatiArtKey } from './NanavatiChowkArt';
+
+/** Photo-guided procedural architecture on the project's mapped host footprints. */
+export class NanavatiChowk {
+  private readonly materials = new Map<string, THREE.MeshStandardMaterial>();
+  constructor(private readonly physics: PhysicsWorld) {}
+
+  private mat(color: string): THREE.MeshStandardMaterial {
+    let m = this.materials.get(color);
+    if (!m) {
+      m = new THREE.MeshStandardMaterial({ color, roughness: 0.72 });
+      this.materials.set(color, m);
+    }
+    return m;
+  }
+
+  private art(key: NanavatiArtKey): THREE.MeshStandardMaterial {
+    let m = this.materials.get(key);
+    if (!m) {
+      const spec: ArtSpec = NANAVATI_ART[key];
+      const canvas = document.createElement('canvas');
+      canvas.width = spec.w;
+      canvas.height = spec.h;
+      spec.paint(canvas.getContext('2d')!, spec.w, spec.h);
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 4;
+      m = new THREE.MeshStandardMaterial({
+        map: tex, roughness: 0.66, emissiveMap: tex, emissive: 0xffffff,
+        emissiveIntensity: 0.08, alphaTest: spec.transparent ? 0.4 : 0,
+        side: spec.transparent ? THREE.DoubleSide : THREE.FrontSide,
+      });
+      this.materials.set(key, m);
+    }
+    return m;
+  }
+
+  public updateNightEmissive(night: number): void {
+    for (const m of this.materials.values()) {
+      if (m.map) m.emissiveIntensity = 0.08 + Math.max(0, night) * 0.35;
+    }
+  }
+
+  public build(chunk: OsmChunk, near: THREE.Group, far: THREE.Group, bodies: CANNON.Body[]): void {
+    // Every component is merged by material within its local site frame.
+    const makeSite = (x: number, z: number, yaw = 0) => {
+      const group = new THREE.Group();
+      group.position.set(x, 0, z);
+      group.rotation.y = yaw;
+      near.add(group);
+      const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
+      const add = (geo: THREE.BufferGeometry, mat: THREE.Material, px: number, py: number, pz: number, ry = 0, rx = 0) => {
+        const normalized = geo.index ? geo.toNonIndexed() : geo.clone();
+        geo.dispose();
+        const matrix = new THREE.Matrix4().compose(new THREE.Vector3(px, py, pz),
+          new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, 0)), new THREE.Vector3(1, 1, 1));
+        normalized.applyMatrix4(matrix);
+        const items = buckets.get(mat) ?? [];
+        items.push(normalized);
+        buckets.set(mat, items);
+      };
+      const box = (w: number, h: number, d: number, px: number, py: number, pz: number, color: string, ry = 0) =>
+        add(new THREE.BoxGeometry(w, h, d), this.mat(color), px, py, pz, ry);
+      const panel = (key: NanavatiArtKey, w: number, h: number, px: number, py: number, pz: number, ry = 0) =>
+        add(new THREE.PlaneGeometry(w, h), this.art(key), px, py, pz, ry);
+      const pole = (px: number, pz: number, height: number, radius = 0.07, color = '#555d61') =>
+        add(new THREE.CylinderGeometry(radius, radius * 1.15, height, 8), this.mat(color), px, height / 2, pz);
+      const collider = (px: number, py: number, pz: number, w: number, h: number, d: number, ry = 0) => {
+        const c = Math.cos(yaw), s = Math.sin(yaw);
+        bodies.push(this.physics.addStaticBox(x + px * c + pz * s, py, z - px * s + pz * c, w / 2, h / 2, d / 2, yaw + ry));
+      };
+      const tree = (px: number, pz: number, size = 1) => {
+        pole(px, pz, 3.8 * size, 0.17 * size, '#71604a');
+        for (let i = 0; i < 5; i++) {
+          const a = i * 2.4;
+          const geo = new THREE.IcosahedronGeometry((1.3 + (i % 2) * 0.3) * size, 1);
+          geo.scale(1, 0.8, 1);
+          add(geo, this.mat(i % 2 ? '#42643a' : '#36582e'),
+            px + Math.cos(a) * size, (3.8 + (i % 3) * 0.45) * size, pz + Math.sin(a) * size);
+        }
+        collider(px, 1.2, pz, 0.35 * size, 2.4, 0.35 * size);
+      };
+      const flush = () => {
+        for (const [mat, geometries] of buckets) {
+          const merged = mergeGeometries(geometries, false);
+          geometries.forEach(g => g.dispose());
+          if (!merged) continue;
+          const mesh = new THREE.Mesh(merged, mat);
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          group.add(mesh);
+        }
+      };
+      const proxy = (w: number, h: number, d: number, px: number, pz: number, color: string) => {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), this.mat(color));
+        const c = Math.cos(yaw), s = Math.sin(yaw);
+        mesh.position.set(x + px * c + pz * s, h / 2, z - px * s + pz * c);
+        mesh.rotation.y = yaw;
+        far.add(mesh);
+      };
+      return { add, box, panel, pole, collider, tree, flush, proxy, group };
+    };
+
+    // The measured clear radius inside OSM roundabout 374237108 is ~4.08 m.
+    const island = makeSite(-2431.14, -1034.19, -0.55);
+    island.add(new THREE.CylinderGeometry(3.45, 3.65, 0.3, 48), this.mat('#afa58e'), 0, 0.15, 0);
+    for (let i = 0; i < 40; i++) {
+      island.add(new THREE.CylinderGeometry(3.52, 3.67, 0.3, 2, 1, true, i * Math.PI / 20, Math.PI / 20),
+        this.mat(i % 2 ? '#303236' : '#d8b657'), 0, 0.15, 0);
+      island.add(new THREE.RingGeometry(3.25, 3.52, 2, 1, i * Math.PI / 20, Math.PI / 20),
+        this.mat(i % 2 ? '#303236' : '#d8b657'), 0, 0.305, 0, 0, -Math.PI / 2);
+    }
+    island.collider(0, 0.25, 0, 4.9, 0.5, 4.9);
+    island.collider(0, 0.25, 0, 4.9, 0.5, 4.9, Math.PI / 4);
+    for (const px of [-1.5, 1.5]) island.pole(px, -0.45, 5.1, 0.065, '#91999c');
+    island.panel('islandBoard', 3.5, 3.9, 0, 3.3, -0.35);
+    island.panel('islandBoard', 3.5, 3.9, 0, 3.3, -0.55, Math.PI);
+    island.add(new THREE.CylinderGeometry(0.85, 0.85, 0.86, 24), this.art('mercyDrum'), 0.2, 0.73, 1.05);
+    island.add(new THREE.CylinderGeometry(0.9, 0.9, 0.07, 24), this.mat('#b4bdc0'), 0.2, 1.2, 1.05);
+    // Small open traffic kiosk, slatted roof and tilted advertising board.
+    for (const px of [-0.6, 0.6]) island.pole(px + 1.55, -1.3, 2.8, 0.05);
+    for (let i = 0; i < 8; i++) island.box(1.65, 0.08, 0.12, 1.55, 2.85, -1.9 + i * 0.17, '#58645a');
+    island.panel('adBoardCream', 1.12, 1.65, 2.05, 2.25, 0.3, -0.18);
+    island.panel('parasSign', 0.48, 2.05, 1.85, 3.05, -1.12);
+    island.pole(-2, 0.2, 9.5, 0.09, '#25282a');
+    for (const [px, pz, height] of [[-0.8, -1.8, 10.5], [1, -1.6, 8.5], [2.2, -0.9, 9.3]]) {
+      island.pole(px, pz, height, 0.035, '#8e9694');
+      const flag = new THREE.PlaneGeometry(1.8, 0.9, 10, 4);
+      const pos = flag.getAttribute('position');
+      for (let j = 0; j < pos.count; j++) {
+        const u = (pos.getX(j) + 0.9) / 1.8;
+        pos.setZ(j, Math.sin(u * 7 + pos.getY(j) * 2) * 0.25 * u);
+        pos.setY(j, pos.getY(j) - u * 0.26);
+      }
+      flag.computeVertexNormals();
+      const saffron = this.mat('#ed6c20');
+      saffron.side = THREE.DoubleSide;
+      island.add(flag, saffron, px + 0.9, height - 0.55, pz);
+    }
+    island.proxy(3.5, 5.2, 0.25, 0, -0.4, '#294777');
+    island.flush();
+
+    // Commercial row uses the stepped host outline rather than a bounding box.
+    const row = makeSite(-2388.25, -1042.335, 0.19802);
+    const host = chunk.buildings.find(b => b.id === -215506649072673);
+    if (host) {
+      const shape = new THREE.Shape();
+      host.ring.forEach(([x, z], i) => {
+        const dx = x + 2388.25, dz = z + 1042.335;
+        const u = dx * Math.cos(0.19802) - dz * Math.sin(0.19802);
+        const v = dx * Math.sin(0.19802) + dz * Math.cos(0.19802);
+        if (i === 0) shape.moveTo(u, -v); else shape.lineTo(u, -v);
+      });
+      shape.closePath();
+      const geo = new THREE.ExtrudeGeometry(shape, { depth: 14.6, bevelEnabled: false, steps: 1 });
+      row.add(geo, this.mat('#d7d0bd'), 0, 0, 0, 0, -Math.PI / 2);
+    }
+    // Front segments: Bliss, canopy-link, north glass bay, recess, corner bay.
+    for (const [key, x, z0, z1, height] of [
+      ['jasal', -0.08, -73.5, -56.14, 16.8],
+      ['link', 9.42, -56.14, -44.51, 14.6],
+      ['divyaC', -1.11, -44.51, -29.31, 21.6],
+      ['divyaRecess', 9.01, -29.31, -17.12, 17.6],
+      ['divyaA', 0, -17.12, 0, 21.6],
+    ] as const) {
+      const width = z1 - z0;
+      row.box(25, height - 14.6 + 0.02, width, x + 12.5, (height + 14.6) / 2, (z0 + z1) / 2, '#dcded7');
+      row.panel(key, width, height, x - 0.045, height / 2, (z0 + z1) / 2, -Math.PI / 2);
+      row.collider(x + 12.5, height / 2, (z0 + z1) / 2, 25, height, width);
+      row.proxy(25, height, width, x + 12.5, (z0 + z1) / 2, key.startsWith('divya') ? '#668b9c' : '#d7d0bd');
+      for (let y = 3.6; y < height - 1; y += 3.2) {
+        row.box(0.45, 0.28, width, x - 0.12, y, (z0 + z1) / 2, '#ece9dd');
+      }
+      if (key === 'divyaA' || key === 'divyaC' || key === 'jasal') {
+        for (let z = z0 + 0.2; z <= z1; z += width / 4) row.box(0.34, height - 3.7, 0.27, x - 0.15, (height + 3.7) / 2, z, '#eeeade');
+      }
+    }
+    row.panel('divyaSide', 35.26, 21.6, 17.63, 10.8, 0.16);
+    row.panel('jasalSide', 12.5, 16.8, 6.2, 8.4, -73.56, Math.PI);
+    row.panel('divyaGapSide', 10.5, 21.6, 4.14, 10.8, -44.54, Math.PI);
+    row.panel('divyaGapSide', 9, 21.6, 4.5, 10.8, -17.15, Math.PI);
+    row.panel('link', 9.5, 14.6, 4.65, 7.3, -56.1);
+    row.panel('link', 10.5, 14.6, 4.1, 7.3, -29.27);
+    row.panel('blissLogo', 12, 2.6, -0.3, 18.25, -65, -Math.PI / 2);
+    row.panel('jasalRoof', 5, 0.8, -0.35, 17.05, -69.5, -Math.PI / 2);
+    row.panel('wingsLogo', 11, 2.7, -1.4, 23.3, -36.9, -Math.PI / 2);
+    for (const z of [-70, -60, -41, -32]) row.pole(0.6, z, z < -50 ? 18 : 23, 0.045);
+    row.panel('carePharmacy', 5.2, 1.2, -0.3, 10.2, -59.4, -Math.PI / 2);
+    row.panel('rootsSign', 12.8, 1.25, -1.35, 8.5, -36.9, -Math.PI / 2);
+    row.panel('divineSign', 4.3, 2, -1.37, 6.1, -42, -Math.PI / 2);
+    row.panel('nowIvfSign', 13.7, 1.1, -1.37, 3.85, -36.9, -Math.PI / 2);
+    // Rear core is solid as well as the facade segments.
+    row.collider(22, 7.3, -35, 24, 14.6, 68);
+    // Barrel canopy spanning the recessed link, with visible ribs and skylights.
+    for (let i = 0; i < 16; i++) {
+      const a = i / 16 * Math.PI, b = (i + 1) / 16 * Math.PI;
+      const z0 = -50.32 - Math.cos(a) * 6.05, z1 = -50.32 - Math.cos(b) * 6.05;
+      const y0 = 15.7 + Math.sin(a) * 2.7, y1 = 15.7 + Math.sin(b) * 2.7;
+      const geo = new THREE.PlaneGeometry(12, Math.hypot(z1 - z0, y1 - y0));
+      const roof = this.mat(i % 4 === 2 ? '#739ba6' : '#b7b398');
+      roof.side = THREE.DoubleSide;
+      row.add(geo, roof, 3.5, (y0 + y1) / 2, (z0 + z1) / 2, 0, Math.atan2(z1 - z0, y1 - y0));
+      row.box(12.2, 0.09, 0.09, 3.5, y0, z0, '#424943');
+    }
+    // White northern neighbour: mapped irregular footprint, facade and returns.
+    const white = chunk.buildings.find(b => b.id === -126001741606176);
+    if (white) {
+      const shape = new THREE.Shape();
+      white.ring.forEach(([x, z], i) => {
+        const dx = x + 2388.25, dz = z + 1042.335;
+        const u = dx * Math.cos(0.19802) - dz * Math.sin(0.19802);
+        const v = dx * Math.sin(0.19802) + dz * Math.cos(0.19802);
+        if (i === 0) shape.moveTo(u, -v); else shape.lineTo(u, -v);
+      });
+      shape.closePath();
+      row.add(new THREE.ExtrudeGeometry(shape, { depth: 16.93, bevelEnabled: false }), this.mat('#e3dfd3'), 0, 0, 0, 0, -Math.PI / 2);
+    }
+    row.panel('whiteBldg', 26.15, 16.93, -13.15, 8.465, -98.9, -Math.PI / 2 - 0.027);
+    row.panel('whiteSide', 44.2, 16.93, 8.65, 8.465, -85.1, -0.031);
+    row.collider(9, 8.4, -100, 41, 16.8, 29);
+    row.proxy(41, 16.9, 29, 9, -100, '#dfded4');
+    for (const z of [-77, -51, -12]) row.tree(-5, z, z === -12 ? 1.4 : 0.8);
+    row.flush();
+
+    // Blue low stop fence and yellow/orange bollards on the east roadside.
+    const stop = makeSite(-2422.3, -1075, 0.17);
+    for (let z = -46; z <= 15; z += 2.4) {
+      stop.pole(0, z, 1.15, 0.055, '#376392');
+      stop.box(0.08, 0.1, 2.4, 0, 1.08, z + 1.2, '#376392');
+      stop.box(0.08, 0.1, 2.4, 0, 0.35, z + 1.2, '#376392');
+    }
+    stop.panel('brtsFence', 10, 0.9, -0.1, 0.65, 7.3, -Math.PI / 2);
+    for (let z = 4; z <= 16; z += 1.2) {
+      stop.pole(-0.25, z, 0.92, 0.1, '#e1b943');
+      stop.add(new THREE.CylinderGeometry(0.108, 0.108, 0.13, 8), this.mat('#d55925'), -0.25, 0.66, z);
+    }
+    stop.pole(0, 10, 3.9, 0.06);
+    stop.panel('brtsRoundSign', 0.9, 0.9, -0.09, 3.65, 10, -Math.PI / 2);
+    stop.collider(0, 0.6, -14.5, 0.12, 1.2, 63);
+    stop.flush();
+
+    // Sterling: correct road-facing rotation. Fence remains west of service road.
+    const hospital = makeSite(-2508.1, -1190.91225, 1.632089);
+    hospital.box(43.4, 22.3, 44.4, 0, 11.15, -0.5, '#e2e5e3');
+    hospital.box(13.35, 22.55, 1, -15.025, 11.275, 22.19, '#eceeed');
+    hospital.box(16.45, 23.35, 1, 13.475, 11.675, 22.19, '#eceeed');
+    hospital.panel('sterlingFront', 43.4, 23.4, 0, 11.7, 22.71);
+    hospital.panel('sterlingSide', 45.4, 22.3, -21.72, 11.15, 0, -Math.PI / 2);
+    hospital.panel('sterlingSide', 45.4, 22.3, 21.72, 11.15, 0, Math.PI / 2);
+    // White relief frames and projecting balconies give real depth to the recesses.
+    for (const [x, width, heights] of [
+      [-16.95, 5.3, [5.1, 8.5, 11.9, 15.3, 18.7]],
+      [11.05, 3.9, [6.1, 10.05, 14, 17.95]],
+    ] as [number, number, number[]][]) {
+      for (const y of heights) {
+        hospital.box(width, 0.2, 0.7, x, y + 0.2, 22.95, '#f1f3ed');
+        hospital.box(width, 0.045, 0.045, x, y + 1, 23.27, '#d9dedd');
+        for (let t = -width / 2; t <= width / 2; t += 0.55) hospital.box(0.035, 0.8, 0.035, x + t, y + 0.6, 23.27, '#d9dedd');
+      }
+    }
+    // Canopy and columns within the small forecourt, keeping service lane clear.
+    hospital.box(14, 0.35, 3.2, -1.55, 4.6, 24, '#edf0eb');
+    for (const x of [-7.5, 4.4]) {
+      hospital.box(0.35, 4.4, 0.35, x, 2.2, 25.2, '#e8ebe7');
+      hospital.collider(x, 2.2, 25.2, 0.35, 4.4, 0.35);
+    }
+    hospital.box(43.4, 0.08, 4, 0, 0.04, 24.75, '#aaa69b');
+    hospital.box(2.5, 3.6, 1, -9.7, 1.8, 25.3, '#f1f1e9');
+    hospital.panel('sterlingPylon', 2.5, 3.2, -9.7, 2, 25.82);
+    hospital.collider(-9.7, 1.8, 25.3, 2.5, 3.6, 1);
+    // Gold loop-bar railing with dark infill; 8 m entrance gap on central axis.
+    for (let x = -21; x <= 21; x += 1.8) {
+      if (x > -5.6 && x < 3) continue;
+      hospital.box(1.65, 0.23, 0.5, x, 0.115, 26.65, '#dbba59');
+      hospital.box(0.75, 0.235, 0.51, x - 0.4, 0.118, 26.65, '#303336');
+      hospital.box(1.22, 0.85, 0.07, x, 1.12, 26.65, '#263039');
+      for (const dx of [-0.7, 0.7]) hospital.pole(x + dx, 26.65, 1.85, 0.045, '#958054');
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-0.7, 1.8, 0), new THREE.Vector3(-0.62, 2.02, 0),
+        new THREE.Vector3(0.62, 2.02, 0), new THREE.Vector3(0.7, 1.8, 0),
+      ]);
+      hospital.add(new THREE.TubeGeometry(curve, 10, 0.045, 5, false), this.mat('#958054'), x, 0, 26.65);
+      hospital.collider(x, 0.9, 26.65, 1.7, 1.8, 0.15);
+    }
+    hospital.tree(-19.2, 24.9, 0.8);
+    hospital.tree(18.5, 24.9, 0.85);
+    hospital.collider(0, 11.15, 0, 43.4, 22.3, 45.4);
+    hospital.proxy(43.4, 23.4, 45.4, 0, 0, '#e2e5e3');
+    hospital.flush();
+  }
+}
