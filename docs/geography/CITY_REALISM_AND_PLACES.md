@@ -86,7 +86,7 @@ out-of-bounds landmarks.
 
 ## 5. Verification
 
-- `npm run typecheck` and `npm run build` pass. Bundle: `index-O-1K0HO1.js`.
+- `npm run typecheck` and `npm run build` pass. Final bundle: `index-ZEXRZaH4.js`.
 - Local production preview on `127.0.0.1:5183` served the new bundle; menu
   showed both buttons labelled `PLAYER HOME`.
 - Free Roam produced player position `(-2137.6, -1021)`, `insideCompound: true`,
