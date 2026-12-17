@@ -6,12 +6,12 @@ export const GANDHIGRAM_HOME = {
   id: 'gandhigram-home',
   name: 'Shanti Nivas · Player Home',
   gujaratiName: 'શાંતિ નિવાસ (ગાંધીગ્રામ · ગાંધીનગર)',
-  x: -2060,
-  z: -1061,
-  roadEntryX: -2072,
-  roadEntryZ: -1079,
-  /** Facing NNW (-Z_local) parallel to corner street 372938131 near Gandhinagar */
-  yaw: 0.28,
+  x: -2138,
+  z: -1015,
+  roadEntryX: -2148,
+  roadEntryZ: -1031,
+  /** Facing NNW (-Z_local) onto street 372938428 at marked corner intersection */
+  yaw: 0.21,
   chunkKey: 'c_-3_-2',
 } as const;
 
@@ -671,9 +671,9 @@ export class GandhigramHome {
     yardFloor.receiveShadow = true;
     this.root.add(yardFloor);
 
-    // Seamless driveway apron meeting residential/corner street edge without overlapping traffic lanes
-    const drivewayApron = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.05, 4.1), apronMat);
-    drivewayApron.position.set(-6.5, 0.02, -15.05);
+    // Seamless driveway apron meeting corner road 372938428 without overlapping traffic lanes
+    const drivewayApron = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.05, 3.0), apronMat);
+    drivewayApron.position.set(-6.5, 0.02, -14.5);
     drivewayApron.receiveShadow = true;
     this.root.add(drivewayApron);
 

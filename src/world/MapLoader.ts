@@ -119,14 +119,30 @@ export class MapLoader {
     }
 
     const blocks = Array.isArray(overview.buildings) ? overview.buildings : [];
-    const hasDeletedRoadBlock = this.corrections
-      .getDoc()
-      .buildings.some((b) => b.id === -230437753908555 && b.action === 'delete');
+    const deletedIds = new Set(
+      this.corrections
+        .getDoc()
+        .buildings.filter((b) => b.action === 'delete')
+        .map((b) => b.id)
+    );
+    const removedOverviewRects: [number, number, number][] = [
+      [-230437753908555, -2117.954, -1043.8465],
+      [-194231316517005, -2145.83, -1018.7435],
+      [-111926041526102, -2139.228, -1019.375],
+      [-224485380706470, -2137.271, -1008.5395],
+      [-190496307612906, -2132.3945, -1003.053],
+      [-271301625316153, -2132.631, -1020.7205],
+      [-218830105301188, -2125.6115, -1022.276],
+    ];
     this.overviewBuildingCount = blocks.length;
     for (const rect of blocks) {
       if (!rect || rect.length < 4) continue;
       const [cx, cz, hx, hz] = rect;
-      if (hasDeletedRoadBlock && Math.abs(cx - -2117.954) < 0.25 && Math.abs(cz - -1043.8465) < 0.25) {
+      if (
+        removedOverviewRects.some(
+          ([id, rx, rz]) => deletedIds.has(id) && Math.abs(cx - rx) < 0.3 && Math.abs(cz - rz) < 0.3
+        )
+      ) {
         continue;
       }
       const cMinX = Math.floor((cx - hx) / SPATIAL_CELL);
