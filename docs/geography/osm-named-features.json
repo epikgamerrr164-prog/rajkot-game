@@ -1,0 +1,3548 @@
+[
+ {
+  "chunk": "c_-1_-1",
+  "x": -895,
+  "z": -345,
+  "name": "abc building",
+  "type": "way",
+  "id": 378629708,
+  "tags": "building=yes"
+ },
+ {
+  "chunk": "c_-1_-1",
+  "x": -699,
+  "z": -287,
+  "name": "Rajkot–Somnath",
+  "type": "way",
+  "id": 373172621,
+  "tags": "railway=rail"
+ },
+ {
+  "chunk": "c_-1_-1",
+  "x": -677,
+  "z": -709,
+  "name": "Chudasama Plot Main Road",
+  "type": "way",
+  "id": 900745910,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_-1_-1",
+  "x": -630,
+  "z": -277,
+  "name": "Raiya Road",
+  "type": "way",
+  "id": 125229105,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_-1_-1",
+  "x": -624,
+  "z": -809,
+  "name": "Adarsh Society Main Road",
+  "type": "way",
+  "id": 900745912,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_-1_-1",
+  "x": -595,
+  "z": -689,
+  "name": "Shrimad Park Society Main Road",
+  "type": "way",
+  "id": 372829376,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-1_-1",
+  "x": -590,
+  "z": -672,
+  "name": "Shrimad Park Society Main Road",
+  "type": "way",
+  "id": 372829359,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-1_-1",
+  "x": -507,
+  "z": -231,
+  "name": "Race Course Circle",
+  "type": "way",
+  "id": 125229110,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-1_-1",
+  "x": -493,
+  "z": -196,
+  "name": "Race Course Circle",
+  "type": "way",
+  "id": 125229115,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-1_-1",
+  "x": -491,
+  "z": -631,
+  "name": "Race Course Circle",
+  "type": "way",
+  "id": 33523707,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-1_-1",
+  "x": -485,
+  "z": -194,
+  "name": "Race Course Circle",
+  "type": "way",
+  "id": 374242265,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-1_-1",
+  "x": -480,
+  "z": -596,
+  "name": "Race Course Circle",
+  "type": "way",
+  "id": 374242258,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-1_-1",
+  "x": -438,
+  "z": -714,
+  "name": "Veer Savarkar Indoor Stadium",
+  "type": "way",
+  "id": 1009993623,
+  "tags": "building=yes leisure=stadium"
+ },
+ {
+  "chunk": "c_-1_-1",
+  "x": -239,
+  "z": -237,
+  "name": "Raiya Road",
+  "type": "way",
+  "id": 239407699,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_-1_-1",
+  "x": -238,
+  "z": -251,
+  "name": "Raiya Road",
+  "type": "way",
+  "id": 374242259,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_-1_-1",
+  "x": -121,
+  "z": -756,
+  "name": "Nehru Udyog path",
+  "type": "way",
+  "id": 1174021640,
+  "tags": "highway=pedestrian"
+ },
+ {
+  "chunk": "c_-1_-1",
+  "x": -28,
+  "z": -497,
+  "name": "Race Course Ring Road",
+  "type": "way",
+  "id": 374242268,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_-1_-1",
+  "x": -26,
+  "z": -997,
+  "name": "Race Course Ring Road",
+  "type": "way",
+  "id": 374242261,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-1_-1",
+  "x": -12,
+  "z": -269,
+  "name": "Raiya Road",
+  "type": "way",
+  "id": 1281422304,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_-1_-1",
+  "x": -10,
+  "z": -513,
+  "name": "Race Course Ring Road",
+  "type": "way",
+  "id": 239407701,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_-1_-1",
+  "x": -8,
+  "z": -903,
+  "name": "Race Course Ring Road",
+  "type": "way",
+  "id": 239407702,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-1_-2",
+  "x": -636,
+  "z": -1166,
+  "name": "Chudasama Plot Main Road",
+  "type": "way",
+  "id": 900745911,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_-1_-2",
+  "x": -632,
+  "z": -1203,
+  "name": "Chudasama Plot Main Road",
+  "type": "way",
+  "id": 372829338,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_-1_-2",
+  "x": -588,
+  "z": -1175,
+  "name": "Adarsh Society Main Road",
+  "type": "way",
+  "id": 900745913,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_-1_-2",
+  "x": -584,
+  "z": -1203,
+  "name": "Adarsh Society Main Road",
+  "type": "way",
+  "id": 372829337,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_-1_-2",
+  "x": -571,
+  "z": -1195,
+  "name": "Rajkot–Somnath",
+  "type": "way",
+  "id": 373172620,
+  "tags": "railway=rail"
+ },
+ {
+  "chunk": "c_-1_-2",
+  "x": -347,
+  "z": -1745,
+  "name": "Rajkot–Somnath",
+  "type": "way",
+  "id": 227029169,
+  "tags": "railway=rail"
+ },
+ {
+  "chunk": "c_-1_-2",
+  "x": -334,
+  "z": -1369,
+  "name": "3 Marutinagar",
+  "type": "way",
+  "id": 372829350,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-1_-2",
+  "x": -246,
+  "z": -1211,
+  "name": "Race Course Ring Road",
+  "type": "way",
+  "id": 374242267,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-1_-2",
+  "x": -229,
+  "z": -1237,
+  "name": "Race Course Ring Road",
+  "type": "way",
+  "id": 373172619,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-1_-3",
+  "x": -362,
+  "z": -2198,
+  "name": "Jamnagar -Rajkot hwy sh-25",
+  "type": "way",
+  "id": 684405680,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-1_0",
+  "x": -979,
+  "z": 368,
+  "name": "Kalawad Road Underpass",
+  "type": "way",
+  "id": 1328708697,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-1_0",
+  "x": -948,
+  "z": 337,
+  "name": "Kalawad Road Underpass",
+  "type": "way",
+  "id": 1328708695,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-1_0",
+  "x": -880,
+  "z": 294,
+  "name": "Kalawad Road Underpass",
+  "type": "way",
+  "id": 1328708694,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-1_0",
+  "x": -866,
+  "z": 295,
+  "name": "Kalawad Road Underpass",
+  "type": "way",
+  "id": 1328708696,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-1_0",
+  "x": -766,
+  "z": 231,
+  "name": "Kalawad Road Underpass",
+  "type": "way",
+  "id": 547762072,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-1_0",
+  "x": -745,
+  "z": 209,
+  "name": "Kalawad Road Underpass",
+  "type": "way",
+  "id": 547762073,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-1_0",
+  "x": -725,
+  "z": 327,
+  "name": "Rajkot–Somnath",
+  "type": "way",
+  "id": 192283485,
+  "tags": "railway=rail"
+ },
+ {
+  "chunk": "c_-1_0",
+  "x": -719,
+  "z": 204,
+  "name": "Kalawad Road Underpass",
+  "type": "way",
+  "id": 547762075,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-1_0",
+  "x": -704,
+  "z": 575,
+  "name": "Amin Marg",
+  "type": "way",
+  "id": 1314772695,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_-1_0",
+  "x": -695,
+  "z": 170,
+  "name": "Kalawad Road Underpass",
+  "type": "way",
+  "id": 547762074,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-1_0",
+  "x": -690,
+  "z": 566,
+  "name": "Amin Marg",
+  "type": "way",
+  "id": 1314772694,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_-1_0",
+  "x": -681,
+  "z": 194,
+  "name": "Kalawad Road Underpass",
+  "type": "way",
+  "id": 1328708698,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-1_0",
+  "x": -665,
+  "z": 119,
+  "name": "Mahila College Circle",
+  "type": "way",
+  "id": 125229117,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-1_0",
+  "x": -661,
+  "z": 199,
+  "name": "Kalawad Road",
+  "type": "way",
+  "id": 653400906,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_-1_0",
+  "x": -651,
+  "z": 539,
+  "name": "Rajkot–Somnath",
+  "type": "way",
+  "id": 229144196,
+  "tags": "railway=rail"
+ },
+ {
+  "chunk": "c_-1_0",
+  "x": -644,
+  "z": 219,
+  "name": "Mahila College Road",
+  "type": "way",
+  "id": 125229111,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_-1_0",
+  "x": -634,
+  "z": 211,
+  "name": "Mahila College Road",
+  "type": "way",
+  "id": 125229116,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_-1_0",
+  "x": -627,
+  "z": 523,
+  "name": "Amin Marg",
+  "type": "way",
+  "id": 900745920,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-1_0",
+  "x": -621,
+  "z": 581,
+  "name": "Rajkot–Somnath",
+  "type": "way",
+  "id": 227029181,
+  "tags": "railway=rail"
+ },
+ {
+  "chunk": "c_-1_0",
+  "x": -595,
+  "z": 616,
+  "name": "Rajkot–Somnath",
+  "type": "way",
+  "id": 192283482,
+  "tags": "railway=rail"
+ },
+ {
+  "chunk": "c_-1_0",
+  "x": -311,
+  "z": 894,
+  "name": "Shree Ajit Appartment",
+  "type": "way",
+  "id": 364849604,
+  "tags": "building=apartments"
+ },
+ {
+  "chunk": "c_-1_0",
+  "x": -236,
+  "z": 455,
+  "name": "Astron Chowk Road",
+  "type": "way",
+  "id": 372800565,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-1_0",
+  "x": -193,
+  "z": 109,
+  "name": "Shrikul Apartment",
+  "type": "way",
+  "id": 824628883,
+  "tags": "building=apartments"
+ },
+ {
+  "chunk": "c_-1_1",
+  "x": -533,
+  "z": 1644,
+  "name": "Laxminagar",
+  "type": "way",
+  "id": 1156826547,
+  "tags": ""
+ },
+ {
+  "chunk": "c_-1_3",
+  "x": -935,
+  "z": 3272,
+  "name": "Flyover",
+  "type": "way",
+  "id": 901587979,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-1_3",
+  "x": -915,
+  "z": 3272,
+  "name": "Flyover",
+  "type": "way",
+  "id": 900629922,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-1_3",
+  "x": -762,
+  "z": 3477,
+  "name": "Flyover",
+  "type": "way",
+  "id": 901587981,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-1_3",
+  "x": -759,
+  "z": 3451,
+  "name": "Flyover",
+  "type": "way",
+  "id": 901587982,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-1_3",
+  "x": -611,
+  "z": 3675,
+  "name": "Flyover",
+  "type": "way",
+  "id": 1316844589,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-1_3",
+  "x": -597,
+  "z": 3662,
+  "name": "Flyover",
+  "type": "way",
+  "id": 1316844588,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-2_-1",
+  "x": -1978,
+  "z": -389,
+  "name": "6 - Tirupati Nagar",
+  "type": "way",
+  "id": 372938405,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-2_-1",
+  "x": -1931,
+  "z": -385,
+  "name": "5 - Tirupati Nagar",
+  "type": "way",
+  "id": 372938407,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-2_-1",
+  "x": -1901,
+  "z": -496,
+  "name": "Raiya Road",
+  "type": "way",
+  "id": 374237105,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_-2_-1",
+  "x": -1892,
+  "z": -337,
+  "name": "4 - Tirupati Nagar",
+  "type": "way",
+  "id": 372938205,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-2_-1",
+  "x": -1837,
+  "z": -381,
+  "name": "3 - Tirupati Nagar",
+  "type": "way",
+  "id": 900622552,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-2_-1",
+  "x": -1827,
+  "z": -473,
+  "name": "Raiya Road",
+  "type": "way",
+  "id": 374237103,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_-2_-1",
+  "x": -1824,
+  "z": -452,
+  "name": "3 - Tirupati Nagar",
+  "type": "way",
+  "id": 372933184,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-2_-1",
+  "x": -1796,
+  "z": -346,
+  "name": "2- Tirupati Nagar",
+  "type": "way",
+  "id": 372792474,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-2_-1",
+  "x": -1745,
+  "z": -372,
+  "name": "1-Tirupati Nagar",
+  "type": "way",
+  "id": 372792484,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-2_-1",
+  "x": -1368,
+  "z": -376,
+  "name": "New Era School",
+  "type": "way",
+  "id": 801012450,
+  "tags": "amenity=prep_school building=yes"
+ },
+ {
+  "chunk": "c_-2_-2",
+  "x": -1219,
+  "z": -1570,
+  "name": "Rajkot Airport",
+  "type": "way",
+  "id": 49607535,
+  "tags": ""
+ },
+ {
+  "chunk": "c_-2_-2",
+  "x": -1003,
+  "z": -1421,
+  "name": "Rajkot Airport Terminal",
+  "type": "way",
+  "id": 891069910,
+  "tags": "building=yes"
+ },
+ {
+  "chunk": "c_-2_-3",
+  "x": -1132,
+  "z": -2814,
+  "name": "Jamnagar -Rajkot hwy sh-25",
+  "type": "way",
+  "id": 684405685,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-2_-4",
+  "x": -1996,
+  "z": -3441,
+  "name": "Jamnagar -Rajkot highway Flyover",
+  "type": "way",
+  "id": 1316835743,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-2_-5",
+  "x": -1874,
+  "z": -4298,
+  "name": "150Feet Ring Road Railway Flyover",
+  "type": "way",
+  "id": 226987815,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-2_-5",
+  "x": -1860,
+  "z": -4299,
+  "name": "150Feet Ring Road Railway Flyover",
+  "type": "way",
+  "id": 226987817,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-2_-5",
+  "x": -1617,
+  "z": -4663,
+  "name": "150Feet Ring Road Railway Flyover",
+  "type": "way",
+  "id": 1316835821,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-2_-5",
+  "x": -1611,
+  "z": -4654,
+  "name": "150Feet Ring Road Railway Flyover",
+  "type": "way",
+  "id": 1316835822,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-2_0",
+  "x": -1837,
+  "z": 923,
+  "name": "Shree Ram Flyover",
+  "type": "way",
+  "id": 1314301334,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-2_0",
+  "x": -1830,
+  "z": 930,
+  "name": "Shree Ram Flyover",
+  "type": "way",
+  "id": 1314301335,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-2_0",
+  "x": -1720,
+  "z": 860,
+  "name": "Kalawad Road",
+  "type": "way",
+  "id": 1316843007,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_-2_0",
+  "x": -1712,
+  "z": 769,
+  "name": "Internal Resi. Road",
+  "type": "way",
+  "id": 802162489,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-2_0",
+  "x": -1657,
+  "z": 797,
+  "name": "Shree Ram Flyover",
+  "type": "way",
+  "id": 1314301332,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-2_0",
+  "x": -1654,
+  "z": 806,
+  "name": "Shree Ram Flyover",
+  "type": "way",
+  "id": 1314301330,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-2_0",
+  "x": -1528,
+  "z": 704,
+  "name": "Kalawad Road",
+  "type": "way",
+  "id": 1316843008,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-2_0",
+  "x": -1511,
+  "z": 704,
+  "name": "Kalawad Road",
+  "type": "way",
+  "id": 374230047,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-2_0",
+  "x": -1407,
+  "z": 619,
+  "name": "Kalawad Road",
+  "type": "way",
+  "id": 1214747594,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-2_0",
+  "x": -1358,
+  "z": 595,
+  "name": "Kalawad Road",
+  "type": "way",
+  "id": 372792501,
+  "tags": "highway=primary_link"
+ },
+ {
+  "chunk": "c_-2_0",
+  "x": -1209,
+  "z": 515,
+  "name": "Kalawad Road",
+  "type": "way",
+  "id": 125510247,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-2_0",
+  "x": -1185,
+  "z": 483,
+  "name": "Kalawad Road",
+  "type": "way",
+  "id": 125229119,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-2_0",
+  "x": -1180,
+  "z": 960,
+  "name": "Amin Marg",
+  "type": "way",
+  "id": 374062298,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_-2_1",
+  "x": -1872,
+  "z": 1358,
+  "name": "150 Foot Ring Road Flyover",
+  "type": "way",
+  "id": 1314299585,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-2_1",
+  "x": -1859,
+  "z": 1352,
+  "name": "150 Foot Ring Road Flyover",
+  "type": "way",
+  "id": 1314299586,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-2_1",
+  "x": -1770,
+  "z": 1531,
+  "name": "150 Foot Ring Road",
+  "type": "way",
+  "id": 1281369735,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-2_1",
+  "x": -1759,
+  "z": 1518,
+  "name": "150 Foot Ring Road",
+  "type": "way",
+  "id": 1281369734,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-2_1",
+  "x": -1704,
+  "z": 1301,
+  "name": "Amin Marg",
+  "type": "way",
+  "id": 900756666,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_-2_1",
+  "x": -1689,
+  "z": 1303,
+  "name": "Amin Marg",
+  "type": "way",
+  "id": 900756665,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_-2_1",
+  "x": -1629,
+  "z": 1817,
+  "name": "150 Foot Ring Road",
+  "type": "way",
+  "id": 1281372298,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-2_1",
+  "x": -1612,
+  "z": 1821,
+  "name": "150 Foot Ring Road",
+  "type": "way",
+  "id": 1281372297,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-2_1",
+  "x": -1588,
+  "z": 1915,
+  "name": "Nana Mava Circle Flyover",
+  "type": "way",
+  "id": 1316844403,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-2_1",
+  "x": -1568,
+  "z": 1922,
+  "name": "Nana Mava Circle Flyover",
+  "type": "way",
+  "id": 1316844402,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-2_1",
+  "x": -1545,
+  "z": 1833,
+  "name": "Reliance Mall",
+  "type": "way",
+  "id": 583763173,
+  "tags": "building=commercial shop=mall"
+ },
+ {
+  "chunk": "c_-2_2",
+  "x": -1670,
+  "z": 2364,
+  "name": "Nana Mava Main Road",
+  "type": "way",
+  "id": 50833812,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_-2_2",
+  "x": -1650,
+  "z": 2342,
+  "name": "Nana Mava Main Road",
+  "type": "way",
+  "id": 901138243,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_-2_2",
+  "x": -1464,
+  "z": 2199,
+  "name": "Nana Mava Circle Flyover",
+  "type": "way",
+  "id": 374223906,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-2_2",
+  "x": -1441,
+  "z": 2219,
+  "name": "Nana Mava Circle Flyover",
+  "type": "way",
+  "id": 50833815,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-2_2",
+  "x": -1316,
+  "z": 2546,
+  "name": "Nana Mava Circle Flyover",
+  "type": "way",
+  "id": 1316844397,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-2_2",
+  "x": -1313,
+  "z": 2517,
+  "name": "Nana Mava Circle Flyover",
+  "type": "way",
+  "id": 1316844399,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-2_3",
+  "x": -1661,
+  "z": 3273,
+  "name": "40 ft. road",
+  "type": "way",
+  "id": 374053417,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-2_3",
+  "x": -1435,
+  "z": 3162,
+  "name": "Om nagar Main Road",
+  "type": "way",
+  "id": 373175869,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-2_3",
+  "x": -1162,
+  "z": 3058,
+  "name": "Om nagar main road",
+  "type": "way",
+  "id": 374053407,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-3_-1",
+  "x": -2970,
+  "z": -796,
+  "name": "Meera Nagar Street Number 5",
+  "type": "way",
+  "id": 1421751191,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-3_-1",
+  "x": -2965,
+  "z": -647,
+  "name": "Meera Nagar Street Number 4",
+  "type": "way",
+  "id": 1421751192,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-3_-1",
+  "x": -2956,
+  "z": -723,
+  "name": "Meera Nagar Street Number 2",
+  "type": "way",
+  "id": 372938148,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-3_-1",
+  "x": -2946,
+  "z": -401,
+  "name": "Chandan Park Main Road",
+  "type": "way",
+  "id": 372938433,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-3_-1",
+  "x": -2909,
+  "z": -734,
+  "name": "Meera Nagar Street Number 1",
+  "type": "way",
+  "id": 372938424,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-3_-1",
+  "x": -2709,
+  "z": -776,
+  "name": "Girirajnagar Main Road",
+  "type": "way",
+  "id": 1421754126,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-3_-1",
+  "x": -2443,
+  "z": -940,
+  "name": "Shahid Flyover",
+  "type": "way",
+  "id": 1316836617,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_-1",
+  "x": -2442,
+  "z": -23,
+  "name": "Private Road",
+  "type": "way",
+  "id": 373859807,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-3_-1",
+  "x": -2441,
+  "z": -644,
+  "name": "Shahid Flyover",
+  "type": "way",
+  "id": 225210797,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_-1",
+  "x": -2426,
+  "z": -938,
+  "name": "Shahid Flyover",
+  "type": "way",
+  "id": 1316836618,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_-1",
+  "x": -2425,
+  "z": -641,
+  "name": "Shahid Flyover",
+  "type": "way",
+  "id": 72663437,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_-1",
+  "x": -2392,
+  "z": -347,
+  "name": "BRTS Route (150 ft. Ring Road)",
+  "type": "way",
+  "id": 802175313,
+  "tags": "highway=bus_guideway"
+ },
+ {
+  "chunk": "c_-3_-1",
+  "x": -2389,
+  "z": -278,
+  "name": "Shahid Flyover",
+  "type": "way",
+  "id": 1316836620,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_-1",
+  "x": -2375,
+  "z": -284,
+  "name": "Shahid Flyover",
+  "type": "way",
+  "id": 1316836619,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_-1",
+  "x": -2356,
+  "z": -149,
+  "name": "BRTS Route (150 ft. Ring Road)",
+  "type": "way",
+  "id": 802175312,
+  "tags": "highway=bus_guideway"
+ },
+ {
+  "chunk": "c_-3_-1",
+  "x": -2347,
+  "z": -67,
+  "name": "150 Foot Ring Road",
+  "type": "way",
+  "id": 800964050,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_-1",
+  "x": -2336,
+  "z": -96,
+  "name": "150 Foot Ring Road",
+  "type": "way",
+  "id": 900711786,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_-1",
+  "x": -2140,
+  "z": -982,
+  "name": "gandhigram",
+  "type": "way",
+  "id": 1581853619,
+  "tags": "building=house"
+ },
+ {
+  "chunk": "c_-3_-1",
+  "x": -2126,
+  "z": -474,
+  "name": "Anil Gyan Mandir",
+  "type": "way",
+  "id": 808282638,
+  "tags": "amenity=prep_school building=yes"
+ },
+ {
+  "chunk": "c_-3_-3",
+  "x": -2570,
+  "z": -2822,
+  "name": "TIME SQUARE II",
+  "type": "way",
+  "id": 1040716303,
+  "tags": "building=yes"
+ },
+ {
+  "chunk": "c_-3_-4",
+  "x": -2577,
+  "z": -3845,
+  "name": "Jamnagar -Rajkot highway Flyover",
+  "type": "way",
+  "id": 1281365486,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-3_-4",
+  "x": -2536,
+  "z": -3830,
+  "name": "Jamnagar -Rajkot highway Flyover",
+  "type": "way",
+  "id": 440206116,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-3_-4",
+  "x": -2357,
+  "z": -3534,
+  "name": "150 feet ring road",
+  "type": "way",
+  "id": 374234832,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_-4",
+  "x": -2347,
+  "z": -3500,
+  "name": "150 feet ring road",
+  "type": "way",
+  "id": 226987816,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_-4",
+  "x": -2139,
+  "z": -3201,
+  "name": "Krishna Nagar society,Street No 7",
+  "type": "way",
+  "id": 372937857,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-3_-4",
+  "x": -2118,
+  "z": -3955,
+  "name": "150Feet Ring Road Railway Flyover",
+  "type": "way",
+  "id": 225210793,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_-4",
+  "x": -2110,
+  "z": -3950,
+  "name": "150Feet Ring Road Railway Flyover",
+  "type": "way",
+  "id": 1316835824,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_-4",
+  "x": -2004,
+  "z": -3430,
+  "name": "Jamnagar -Rajkot highway Flyover",
+  "type": "way",
+  "id": 1316835745,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-3_-5",
+  "x": -2953,
+  "z": -4107,
+  "name": "Jamnagar -Rajkot highway Flyover",
+  "type": "way",
+  "id": 1316835742,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-3_-5",
+  "x": -2948,
+  "z": -4117,
+  "name": "Jamnagar -Rajkot highway Flyover",
+  "type": "way",
+  "id": 1281365485,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-3_0",
+  "x": -2828,
+  "z": 890,
+  "name": "University Road",
+  "type": "way",
+  "id": 891819764,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_-3_0",
+  "x": -2707,
+  "z": 891,
+  "name": "University Road",
+  "type": "way",
+  "id": 72663469,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_-3_0",
+  "x": -2563,
+  "z": 664,
+  "name": "Shravansetu Apartment",
+  "type": "way",
+  "id": 1282244230,
+  "tags": "building=yes"
+ },
+ {
+  "chunk": "c_-3_0",
+  "x": -2440,
+  "z": 85,
+  "name": "Private Road",
+  "type": "way",
+  "id": 802177307,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-3_0",
+  "x": -2308,
+  "z": 54,
+  "name": "BRTS Route (150 ft. Ring Road)",
+  "type": "way",
+  "id": 802175314,
+  "tags": "highway=bus_guideway"
+ },
+ {
+  "chunk": "c_-3_0",
+  "x": -2296,
+  "z": 198,
+  "name": "Raiya Telephone Exchage Circle",
+  "type": "way",
+  "id": 374223912,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_0",
+  "x": -2296,
+  "z": 211,
+  "name": "Raiya Telephone Exchage Circle",
+  "type": "way",
+  "id": 1293642875,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_0",
+  "x": -2294,
+  "z": 173,
+  "name": "150 Foot Ring Road",
+  "type": "way",
+  "id": 50833954,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_0",
+  "x": -2290,
+  "z": 217,
+  "name": "Raiya Telephone Exchage Circle",
+  "type": "way",
+  "id": 880576133,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_0",
+  "x": -2283,
+  "z": 192,
+  "name": "Raiya Telephone Exchage Circle",
+  "type": "way",
+  "id": 880576136,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_0",
+  "x": -2282,
+  "z": 322,
+  "name": "150 Foot Ring Road",
+  "type": "way",
+  "id": 880576122,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_0",
+  "x": -2281,
+  "z": 217,
+  "name": "Raiya Telephone Exchage Circle",
+  "type": "way",
+  "id": 880576134,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_0",
+  "x": -2278,
+  "z": 174,
+  "name": "150 Foot Ring Road",
+  "type": "way",
+  "id": 800964049,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_0",
+  "x": -2273,
+  "z": 198,
+  "name": "Raiya Telephone Exchage Circle",
+  "type": "way",
+  "id": 880576135,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_0",
+  "x": -2273,
+  "z": 209,
+  "name": "Raiya Telephone Exchage Circle",
+  "type": "way",
+  "id": 880576132,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_0",
+  "x": -2258,
+  "z": 345,
+  "name": "150 Foot Ring Road",
+  "type": "way",
+  "id": 374223909,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_0",
+  "x": -2257,
+  "z": 425,
+  "name": "150 Foot Ring Road",
+  "type": "way",
+  "id": 374223910,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_0",
+  "x": -2244,
+  "z": 462,
+  "name": "150 Foot Ring Road Flyover",
+  "type": "way",
+  "id": 1316843009,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_0",
+  "x": -2229,
+  "z": 456,
+  "name": "150 Foot Ring Road Flyover",
+  "type": "way",
+  "id": 1316843010,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_0",
+  "x": -2104,
+  "z": 899,
+  "name": "150 Foot Ring Road Flyover",
+  "type": "way",
+  "id": 374223908,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_0",
+  "x": -2091,
+  "z": 913,
+  "name": "150 Foot Ring Road Flyover",
+  "type": "way",
+  "id": 374223907,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_-3_1",
+  "x": -2992,
+  "z": 1881,
+  "name": "Kalawad Road",
+  "type": "way",
+  "id": 1316843005,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-3_1",
+  "x": -2974,
+  "z": 1881,
+  "name": "Kalawad Road",
+  "type": "way",
+  "id": 1316843006,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-3_1",
+  "x": -2627,
+  "z": 1538,
+  "name": "Shree Ram Flyover",
+  "type": "way",
+  "id": 1314301333,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-3_1",
+  "x": -2622,
+  "z": 1546,
+  "name": "Shree Ram Flyover",
+  "type": "way",
+  "id": 1314301329,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-3_1",
+  "x": -2345,
+  "z": 1291,
+  "name": "Shree Ram Flyover",
+  "type": "way",
+  "id": 1314301331,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-3_1",
+  "x": -2338,
+  "z": 1297,
+  "name": "Shree Ram Flyover",
+  "type": "way",
+  "id": 1314301328,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-3_1",
+  "x": -2241,
+  "z": 1238,
+  "name": "Kalawad Road",
+  "type": "way",
+  "id": 374062302,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_-3_1",
+  "x": -2138,
+  "z": 1135,
+  "name": "Kalawad Road",
+  "type": "way",
+  "id": 374230062,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_-3_1",
+  "x": -2103,
+  "z": 1682,
+  "name": "Akshardham",
+  "type": "way",
+  "id": 1014030725,
+  "tags": "building=apartments"
+ },
+ {
+  "chunk": "c_-3_1",
+  "x": -2065,
+  "z": 1083,
+  "name": "Shree Ram Flyover",
+  "type": "way",
+  "id": 1314301336,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-3_1",
+  "x": -2042,
+  "z": 1078,
+  "name": "Shree Ram Flyover",
+  "type": "way",
+  "id": 1314301337,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-3_1",
+  "x": -2007,
+  "z": 1079,
+  "name": "KKV Hall",
+  "type": "way",
+  "id": 1014028560,
+  "tags": "building=commercial"
+ },
+ {
+  "chunk": "c_-3_4",
+  "x": -2792,
+  "z": 4714,
+  "name": "E Wing - The Courtyard",
+  "type": "way",
+  "id": 701404220,
+  "tags": "building=apartments"
+ },
+ {
+  "chunk": "c_-3_4",
+  "x": -2783,
+  "z": 4744,
+  "name": "F Wing - The Courtyard",
+  "type": "way",
+  "id": 701404219,
+  "tags": "building=apartments"
+ },
+ {
+  "chunk": "c_-3_4",
+  "x": -2778,
+  "z": 4627,
+  "name": "A Wing - The Courtyard",
+  "type": "way",
+  "id": 701404224,
+  "tags": "building=apartments"
+ },
+ {
+  "chunk": "c_-3_4",
+  "x": -2772,
+  "z": 4646,
+  "name": "B Wing - The Courtyard",
+  "type": "way",
+  "id": 701404223,
+  "tags": "building=apartments"
+ },
+ {
+  "chunk": "c_-3_4",
+  "x": -2762,
+  "z": 4677,
+  "name": "C Wing - The Courtyard",
+  "type": "way",
+  "id": 701404222,
+  "tags": "building=apartments"
+ },
+ {
+  "chunk": "c_-3_4",
+  "x": -2758,
+  "z": 4692,
+  "name": "D Wing - The Courtyard",
+  "type": "way",
+  "id": 701404221,
+  "tags": "building=apartments"
+ },
+ {
+  "chunk": "c_-3_4",
+  "x": -2751,
+  "z": 4735,
+  "name": "Clubhouse - The Courtyard",
+  "type": "way",
+  "id": 701404225,
+  "tags": "building=yes"
+ },
+ {
+  "chunk": "c_-4_-1",
+  "x": -3574,
+  "z": -514,
+  "name": "Raiya Road",
+  "type": "way",
+  "id": 1421751194,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_-4_-1",
+  "x": -3558,
+  "z": -505,
+  "name": "Raiya Road",
+  "type": "way",
+  "id": 892517299,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_-4_-1",
+  "x": -3003,
+  "z": -718,
+  "name": "Meera Nagar Strret Number 3",
+  "type": "way",
+  "id": 372938209,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-4_-3",
+  "x": -3537,
+  "z": -2340,
+  "name": "Raiyadhar",
+  "type": "way",
+  "id": 139591607,
+  "tags": ""
+ },
+ {
+  "chunk": "c_-4_0",
+  "x": -3807,
+  "z": 932,
+  "name": "University Road",
+  "type": "way",
+  "id": 72663530,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_-4_0",
+  "x": -3742,
+  "z": 363,
+  "name": "Rupaben Shilu Marg",
+  "type": "way",
+  "id": 891819772,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_-4_0",
+  "x": -3703,
+  "z": 922,
+  "name": "University Road",
+  "type": "way",
+  "id": 891819763,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_-4_0",
+  "x": -3634,
+  "z": 880,
+  "name": "University Road",
+  "type": "way",
+  "id": 1156826548,
+  "tags": ""
+ },
+ {
+  "chunk": "c_-4_0",
+  "x": -3399,
+  "z": 139,
+  "name": "Sadhu Vaswani Road",
+  "type": "way",
+  "id": 891821165,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_-4_0",
+  "x": -3332,
+  "z": 928,
+  "name": "University Road",
+  "type": "way",
+  "id": 1282365518,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_-4_2",
+  "x": -3773,
+  "z": 2625,
+  "name": "Rajkot Road",
+  "type": "way",
+  "id": 374230068,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-4_2",
+  "x": -3767,
+  "z": 2633,
+  "name": "Rajkot Road",
+  "type": "way",
+  "id": 374230067,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-4_2",
+  "x": -3740,
+  "z": 2594,
+  "name": "Rajkot Road",
+  "type": "way",
+  "id": 1316836492,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-4_2",
+  "x": -3734,
+  "z": 2601,
+  "name": "Rajkot Road",
+  "type": "way",
+  "id": 1316836493,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-4_2",
+  "x": -3726,
+  "z": 2581,
+  "name": "AG Chowk Flyover",
+  "type": "way",
+  "id": 1316836488,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-4_2",
+  "x": -3721,
+  "z": 2588,
+  "name": "AG Chowk Flyover",
+  "type": "way",
+  "id": 1316836489,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-4_2",
+  "x": -3618,
+  "z": 2478,
+  "name": "AG Chowk Flyover",
+  "type": "way",
+  "id": 374230069,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-4_2",
+  "x": -3548,
+  "z": 2425,
+  "name": "AG Chowk Flyover",
+  "type": "way",
+  "id": 374230071,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-4_2",
+  "x": -3433,
+  "z": 2315,
+  "name": "AG Chowk Flyover",
+  "type": "way",
+  "id": 1316836495,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-4_2",
+  "x": -3421,
+  "z": 2289,
+  "name": "AG Chowk Flyover",
+  "type": "way",
+  "id": 1316836494,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-4_2",
+  "x": -3376,
+  "z": 2247,
+  "name": "Rajkot Road",
+  "type": "way",
+  "id": 1316836490,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-4_2",
+  "x": -3371,
+  "z": 2258,
+  "name": "Rajkot Road",
+  "type": "way",
+  "id": 1316836491,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-5_-1",
+  "x": -4637,
+  "z": -294,
+  "name": "Raiya Road",
+  "type": "way",
+  "id": 892607970,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_-5_-5",
+  "x": -4484,
+  "z": -4822,
+  "name": "Street No. 6",
+  "type": "way",
+  "id": 892228180,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-5_-5",
+  "x": -4400,
+  "z": -4877,
+  "name": "Street No. 3",
+  "type": "way",
+  "id": 892228183,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-5_-5",
+  "x": -4395,
+  "z": -4943,
+  "name": "Street No. 7",
+  "type": "way",
+  "id": 1017191837,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-5_-5",
+  "x": -4350,
+  "z": -4899,
+  "name": "Street No. 2",
+  "type": "way",
+  "id": 1594406569,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-5_-5",
+  "x": -4318,
+  "z": -4798,
+  "name": "Street No. 6",
+  "type": "way",
+  "id": 1594406570,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-5_-5",
+  "x": -4304,
+  "z": -4864,
+  "name": "Street No. 1",
+  "type": "way",
+  "id": 1594406568,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_-5_-5",
+  "x": -4280,
+  "z": -4918,
+  "name": "Parasvilla 1 (Right)",
+  "type": "way",
+  "id": 1017191843,
+  "tags": "building=terrace"
+ },
+ {
+  "chunk": "c_-5_0",
+  "x": -4984,
+  "z": 533,
+  "name": "Biochemistry Dept",
+  "type": "way",
+  "id": 373579150,
+  "tags": "building=university"
+ },
+ {
+  "chunk": "c_-5_0",
+  "x": -4912,
+  "z": 980,
+  "name": "Kull Sachiv Niwas Sthan",
+  "type": "way",
+  "id": 373581076,
+  "tags": "building=house"
+ },
+ {
+  "chunk": "c_-5_0",
+  "x": -4799,
+  "z": 661,
+  "name": "Academic Staff college",
+  "type": "way",
+  "id": 373537827,
+  "tags": "building=university"
+ },
+ {
+  "chunk": "c_-5_2",
+  "x": -4880,
+  "z": 2560,
+  "name": "Ring Road -2",
+  "type": "way",
+  "id": 891842056,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-5_2",
+  "x": -4861,
+  "z": 2599,
+  "name": "Ring Road -2",
+  "type": "way",
+  "id": 891842058,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-5_2",
+  "x": -4819,
+  "z": 2710,
+  "name": "Ring Road -2",
+  "type": "way",
+  "id": 897963668,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-5_2",
+  "x": -4818,
+  "z": 2689,
+  "name": "Ring Road -2",
+  "type": "way",
+  "id": 891842059,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-5_2",
+  "x": -4730,
+  "z": 2866,
+  "name": "Ring Road -2",
+  "type": "way",
+  "id": 455651219,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_-5_2",
+  "x": -4725,
+  "z": 2861,
+  "name": "Ring Road -2",
+  "type": "way",
+  "id": 897963669,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_-5_2",
+  "x": -4230,
+  "z": 2727,
+  "name": "Kalawad Road",
+  "type": "way",
+  "id": 374230060,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-5_2",
+  "x": -4138,
+  "z": 2728,
+  "name": "Rajkot Road",
+  "type": "way",
+  "id": 374230066,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_-5_3",
+  "x": -4389,
+  "z": 3351,
+  "name": "Ring Road -2",
+  "type": "way",
+  "id": 891842060,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_-5_3",
+  "x": -4125,
+  "z": 3134,
+  "name": "Motamava",
+  "type": "way",
+  "id": 1156826546,
+  "tags": ""
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 3,
+  "z": -381,
+  "name": "Galaxy Cinema",
+  "type": "way",
+  "id": 801000791,
+  "tags": "amenity=cinema building=yes"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 6,
+  "z": -316,
+  "name": "Police commissioner Office",
+  "type": "way",
+  "id": 801004903,
+  "tags": "building=yes"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 23,
+  "z": -698,
+  "name": "Sitaram-Pandit Road",
+  "type": "way",
+  "id": 392068159,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 75,
+  "z": -91,
+  "name": "Raiya Road",
+  "type": "way",
+  "id": 374233883,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 107,
+  "z": -276,
+  "name": "Raiya Road",
+  "type": "way",
+  "id": 1281418164,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 136,
+  "z": -707,
+  "name": "Sitaram-Pandit Road",
+  "type": "way",
+  "id": 893312831,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 141,
+  "z": -719,
+  "name": "Kasturba Road",
+  "type": "way",
+  "id": 374242264,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 215,
+  "z": -283,
+  "name": "Raiya Road",
+  "type": "way",
+  "id": 1281418167,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 331,
+  "z": -118,
+  "name": "Raiya Road",
+  "type": "way",
+  "id": 893286459,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 403,
+  "z": -79,
+  "name": "Raiya Road",
+  "type": "way",
+  "id": 374233882,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 433,
+  "z": -38,
+  "name": "Raiya Road",
+  "type": "way",
+  "id": 1282360357,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 459,
+  "z": -696,
+  "name": "Sitaram-Pandit Road",
+  "type": "way",
+  "id": 893323142,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 497,
+  "z": -302,
+  "name": "Raiya Road",
+  "type": "way",
+  "id": 50833818,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 696,
+  "z": -639,
+  "name": "Sitaram-Pandit Road",
+  "type": "way",
+  "id": 239407705,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 707,
+  "z": -638,
+  "name": "Sitaram-Pandit Road",
+  "type": "way",
+  "id": 1281130829,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 716,
+  "z": -62,
+  "name": "Paavan travels",
+  "type": "way",
+  "id": 542392637,
+  "tags": "building=yes shop=travel_agency"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 797,
+  "z": -58,
+  "name": "The Imperia",
+  "type": "way",
+  "id": 682045131,
+  "tags": "building=commercial"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 855,
+  "z": -327,
+  "name": "Mahatma Gandhi Road",
+  "type": "way",
+  "id": 893325989,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 867,
+  "z": -998,
+  "name": "Dr. B R Ambedkar Chowk Flyover",
+  "type": "way",
+  "id": 1281076972,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 884,
+  "z": -999,
+  "name": "Dr. B R Ambedkar Chowk Flyover",
+  "type": "way",
+  "id": 1202748542,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 927,
+  "z": -714,
+  "name": "Manav Mandir Road",
+  "type": "way",
+  "id": 372788539,
+  "tags": "highway=living_street"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 949,
+  "z": -571,
+  "name": "Dr. B R Ambedkar Chowk Flyover",
+  "type": "way",
+  "id": 1281077364,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 958,
+  "z": -570,
+  "name": "Dr. B R Ambedkar Chowk Flyover",
+  "type": "way",
+  "id": 1281077365,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 963,
+  "z": -593,
+  "name": "Dr. B R Ambedkar Chowk Flyover",
+  "type": "way",
+  "id": 1075738893,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 964,
+  "z": -334,
+  "name": "Mahatma Gandhi Road",
+  "type": "way",
+  "id": 33523680,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 983,
+  "z": -710,
+  "name": "Dr. B R Ambedkar Chowk Flyover",
+  "type": "way",
+  "id": 893312828,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_0_-1",
+  "x": 990,
+  "z": -701,
+  "name": "Dr. B R Ambedkar Chowk Flyover",
+  "type": "way",
+  "id": 374048683,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_0_-2",
+  "x": 740,
+  "z": -1111,
+  "name": "Dr. B R Ambedkar Chowk Flyover",
+  "type": "way",
+  "id": 1316854055,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_0_-2",
+  "x": 748,
+  "z": -1121,
+  "name": "Dr. B R Ambedkar Chowk Flyover",
+  "type": "way",
+  "id": 1316854054,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_0_-2",
+  "x": 792,
+  "z": -1863,
+  "name": "Gita vidhyalay road",
+  "type": "way",
+  "id": 373166918,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_0_-3",
+  "x": 413,
+  "z": -2474,
+  "name": "Rajkot–Somnath",
+  "type": "way",
+  "id": 227029190,
+  "tags": "railway=rail"
+ },
+ {
+  "chunk": "c_0_-3",
+  "x": 568,
+  "z": -2475,
+  "name": "Dhebar Road",
+  "type": "way",
+  "id": 373166803,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_0_-3",
+  "x": 706,
+  "z": -2409,
+  "name": "Dhebar Road",
+  "type": "way",
+  "id": 897535593,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_0_-3",
+  "x": 778,
+  "z": -2342,
+  "name": "Dhebar Road",
+  "type": "way",
+  "id": 897535592,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_0_-3",
+  "x": 963,
+  "z": -2167,
+  "name": "Rajkot–Somnath",
+  "type": "way",
+  "id": 1252952173,
+  "tags": "railway=rail"
+ },
+ {
+  "chunk": "c_0_-4",
+  "x": 210,
+  "z": -3875,
+  "name": "J's Path",
+  "type": "way",
+  "id": 1431945377,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_0_0",
+  "x": 133,
+  "z": 382,
+  "name": "Dr.Yagnik Road",
+  "type": "way",
+  "id": 802168133,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_0_0",
+  "x": 160,
+  "z": 353,
+  "name": "Dr. Yagnik Road",
+  "type": "way",
+  "id": 55798713,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_0_0",
+  "x": 248,
+  "z": 672,
+  "name": "Ram Krushna Ashram",
+  "type": "way",
+  "id": 809665889,
+  "tags": "building=yes historic=building"
+ },
+ {
+  "chunk": "c_0_0",
+  "x": 385,
+  "z": 594,
+  "name": "Raiya Road",
+  "type": "way",
+  "id": 893331160,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_0_0",
+  "x": 394,
+  "z": 590,
+  "name": "Raiya Road",
+  "type": "way",
+  "id": 893292366,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_0_0",
+  "x": 404,
+  "z": 328,
+  "name": "Raiya Road",
+  "type": "way",
+  "id": 239407706,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_0_0",
+  "x": 410,
+  "z": 349,
+  "name": "Raiya Road",
+  "type": "way",
+  "id": 893292359,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_0_0",
+  "x": 434,
+  "z": 17,
+  "name": "Raiya Road",
+  "type": "way",
+  "id": 893292360,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_0_0",
+  "x": 726,
+  "z": 414,
+  "name": "Malaviya Chowk",
+  "type": "way",
+  "id": 392067758,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_0_0",
+  "x": 770,
+  "z": 324,
+  "name": "Shastrimedan GIS",
+  "type": "way",
+  "id": 1156826542,
+  "tags": ""
+ },
+ {
+  "chunk": "c_0_0",
+  "x": 790,
+  "z": 74,
+  "name": "Rajkot New Bus Station",
+  "type": "way",
+  "id": 542392634,
+  "tags": "building=commercial"
+ },
+ {
+  "chunk": "c_0_0",
+  "x": 806,
+  "z": 887,
+  "name": "Gondal Road",
+  "type": "way",
+  "id": 392067755,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_0_1",
+  "x": 722,
+  "z": 1952,
+  "name": "Swami Vivekananda Flyover",
+  "type": "way",
+  "id": 1316853093,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_0_1",
+  "x": 728,
+  "z": 1966,
+  "name": "Swami Vivekananda Flyover",
+  "type": "way",
+  "id": 1316853094,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_0_1",
+  "x": 730,
+  "z": 1872,
+  "name": "Gondal Road",
+  "type": "way",
+  "id": 1214968701,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_0_1",
+  "x": 734,
+  "z": 1902,
+  "name": "Gondal Road",
+  "type": "way",
+  "id": 1214968698,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_0_1",
+  "x": 738,
+  "z": 1799,
+  "name": "Gondal Road",
+  "type": "way",
+  "id": 1214968702,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_0_1",
+  "x": 746,
+  "z": 1798,
+  "name": "Gondal Road",
+  "type": "way",
+  "id": 1214968700,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_0_1",
+  "x": 754,
+  "z": 1658,
+  "name": "Gondal Road",
+  "type": "way",
+  "id": 1125545818,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_0_1",
+  "x": 808,
+  "z": 1027,
+  "name": "Gondal Road",
+  "type": "way",
+  "id": 392067770,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_0_1",
+  "x": 817,
+  "z": 1410,
+  "name": "Arthik Bhavan",
+  "type": "way",
+  "id": 1022839548,
+  "tags": "building=commercial"
+ },
+ {
+  "chunk": "c_0_1",
+  "x": 931,
+  "z": 1051,
+  "name": "Dhebar Road",
+  "type": "way",
+  "id": 61740256,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_0_2",
+  "x": 350,
+  "z": 2456,
+  "name": "Swami Vivekananda Flyover",
+  "type": "way",
+  "id": 1316853088,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_0_2",
+  "x": 354,
+  "z": 2465,
+  "name": "Swami Vivekananda Flyover",
+  "type": "way",
+  "id": 1316853090,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_0_2",
+  "x": 520,
+  "z": 2383,
+  "name": "Swami Vivekananda Flyover",
+  "type": "way",
+  "id": 900590301,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_0_2",
+  "x": 534,
+  "z": 2364,
+  "name": "Swami Vivekananda Flyover",
+  "type": "way",
+  "id": 373193112,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_0_2",
+  "x": 570,
+  "z": 2521,
+  "name": "Rajkot–Somnath",
+  "type": "way",
+  "id": 899736945,
+  "tags": "railway=rail"
+ },
+ {
+  "chunk": "c_0_2",
+  "x": 706,
+  "z": 2275,
+  "name": "Swami Vivekananda Flyover",
+  "type": "way",
+  "id": 1074991198,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_0_2",
+  "x": 708,
+  "z": 2290,
+  "name": "Swami Vivekananda Flyover",
+  "type": "way",
+  "id": 1074991199,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_0_2",
+  "x": 711,
+  "z": 2291,
+  "name": "Swami Vivekananda Flyover",
+  "type": "way",
+  "id": 134463046,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_0_2",
+  "x": 723,
+  "z": 2333,
+  "name": "Swami Vivekananda Flyover",
+  "type": "way",
+  "id": 373193113,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_0_2",
+  "x": 733,
+  "z": 2699,
+  "name": "Swami Vivekananda Flyover",
+  "type": "way",
+  "id": 1316853091,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_0_2",
+  "x": 746,
+  "z": 2698,
+  "name": "Swami Vivekananda Flyover",
+  "type": "way",
+  "id": 1316853092,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_0_2",
+  "x": 860,
+  "z": 2372,
+  "name": "Dhebar Road",
+  "type": "way",
+  "id": 312472093,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_0_3",
+  "x": 782,
+  "z": 3317,
+  "name": "Gondal Road",
+  "type": "way",
+  "id": 374199361,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_0_4",
+  "x": 819,
+  "z": 4113,
+  "name": "Gondal Road",
+  "type": "way",
+  "id": 392067779,
+  "tags": "highway=secondary"
+ },
+ {
+  "chunk": "c_0_4",
+  "x": 917,
+  "z": 4570,
+  "name": "Dhebar Road",
+  "type": "way",
+  "id": 312472092,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_1_-1",
+  "x": 1018,
+  "z": -472,
+  "name": "Watson Museum",
+  "type": "way",
+  "id": 1192158114,
+  "tags": "building=yes tourism=museum"
+ },
+ {
+  "chunk": "c_1_-1",
+  "x": 1033,
+  "z": -871,
+  "name": "Dr. B R Ambedkar Chowk Flyover",
+  "type": "way",
+  "id": 22867873,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_1_-1",
+  "x": 1126,
+  "z": -154,
+  "name": "Dhebar Road",
+  "type": "way",
+  "id": 893325991,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_1_-1",
+  "x": 1158,
+  "z": -682,
+  "name": "Dhebar Road",
+  "type": "way",
+  "id": 893325992,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_1_-1",
+  "x": 1164,
+  "z": -667,
+  "name": "Dhebar Road",
+  "type": "way",
+  "id": 893325993,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_1_-1",
+  "x": 1168,
+  "z": -915,
+  "name": "Dr. B R Ambedkar Chowk Flyover",
+  "type": "way",
+  "id": 893323137,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_1_-1",
+  "x": 1215,
+  "z": -934,
+  "name": "Dhebar Road",
+  "type": "way",
+  "id": 894474453,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_1_-1",
+  "x": 1221,
+  "z": -935,
+  "name": "Dhebar Road",
+  "type": "way",
+  "id": 894474452,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_1_-1",
+  "x": 1293,
+  "z": -936,
+  "name": "Dr. B R Ambedkar Chowk Flyover",
+  "type": "way",
+  "id": 44506626,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_1_-1",
+  "x": 1355,
+  "z": -110,
+  "name": "Lakhaj Rai Road",
+  "type": "way",
+  "id": 33523768,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_1_-1",
+  "x": 1371,
+  "z": -969,
+  "name": "Dr. B R Ambedkar Chowk Flyover",
+  "type": "way",
+  "id": 1281113667,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_1_-1",
+  "x": 1419,
+  "z": -985,
+  "name": "Dr. B R Ambedkar Chowk Flyover",
+  "type": "way",
+  "id": 1316854050,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_1_-1",
+  "x": 1422,
+  "z": -976,
+  "name": "Dr. B R Ambedkar Chowk Flyover",
+  "type": "way",
+  "id": 1316854051,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_1_-1",
+  "x": 1915,
+  "z": -483,
+  "name": "Victoria Pool",
+  "type": "way",
+  "id": 1540760925,
+  "tags": "highway=unclassified"
+ },
+ {
+  "chunk": "c_1_-2",
+  "x": 1026,
+  "z": -1763,
+  "name": "Dhebar Road",
+  "type": "way",
+  "id": 239407700,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_1_-2",
+  "x": 1655,
+  "z": -1080,
+  "name": "Kesri Pool",
+  "type": "way",
+  "id": 893323144,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_1_-2",
+  "x": 1690,
+  "z": -1082,
+  "name": "Kesri Pool",
+  "type": "way",
+  "id": 225210788,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_1_-3",
+  "x": 1009,
+  "z": -2081,
+  "name": "Platform 1",
+  "type": "way",
+  "id": 1177943055,
+  "tags": "public_transport=platform railway=platform"
+ },
+ {
+  "chunk": "c_1_-3",
+  "x": 1046,
+  "z": -2059,
+  "name": "Platform 2-3",
+  "type": "way",
+  "id": 1177943054,
+  "tags": "public_transport=platform railway=platform"
+ },
+ {
+  "chunk": "c_1_-3",
+  "x": 1073,
+  "z": -2966,
+  "name": "Popatpara",
+  "type": "way",
+  "id": 1156826575,
+  "tags": ""
+ },
+ {
+  "chunk": "c_1_-5",
+  "x": 1689,
+  "z": -4977,
+  "name": "Rajkot - Morbi Highway",
+  "type": "way",
+  "id": 892931785,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_1_-5",
+  "x": 1755,
+  "z": -4878,
+  "name": "Rajkot - Morbi Highway",
+  "type": "way",
+  "id": 892931787,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_1_-5",
+  "x": 1770,
+  "z": -4856,
+  "name": "Jamnagar Bypass - Rajkot",
+  "type": "way",
+  "id": 1316861833,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_1_-5",
+  "x": 1812,
+  "z": -4853,
+  "name": "Jamnagar Bypass - Rajkot Flyover",
+  "type": "way",
+  "id": 1316861830,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_1_-5",
+  "x": 1832,
+  "z": -4839,
+  "name": "Jamnagar Bypass - Rajkot Flyover",
+  "type": "way",
+  "id": 1316861834,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_1_0",
+  "x": 1052,
+  "z": 90,
+  "name": "Lakhaj Rai Road",
+  "type": "way",
+  "id": 893283682,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_1_0",
+  "x": 1053,
+  "z": 97,
+  "name": "Lakhaj Rai Road",
+  "type": "way",
+  "id": 893331174,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_1_0",
+  "x": 1108,
+  "z": 33,
+  "name": "Dhebar Road",
+  "type": "way",
+  "id": 1312971154,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_1_0",
+  "x": 1531,
+  "z": 611,
+  "name": "Rajendra Prasat Road",
+  "type": "way",
+  "id": 315034817,
+  "tags": "highway=tertiary"
+ },
+ {
+  "chunk": "c_1_4",
+  "x": 1038,
+  "z": 4339,
+  "name": "Nilkanth",
+  "type": "way",
+  "id": 1156826580,
+  "tags": ""
+ },
+ {
+  "chunk": "c_1_4",
+  "x": 1883,
+  "z": 4726,
+  "name": "Rajkot Bypass",
+  "type": "way",
+  "id": 223769983,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_1_4",
+  "x": 1973,
+  "z": 4630,
+  "name": "Rajkot Bypass",
+  "type": "way",
+  "id": 223769920,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_2_-1",
+  "x": 2086,
+  "z": -578,
+  "name": "Panjrapole",
+  "type": "way",
+  "id": 372958475,
+  "tags": "highway=residential"
+ },
+ {
+  "chunk": "c_2_-1",
+  "x": 2672,
+  "z": -87,
+  "name": "Bhavnagar ROad, Patel Vadi",
+  "type": "way",
+  "id": 72671872,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_2_-1",
+  "x": 2699,
+  "z": -35,
+  "name": "Bhavnagar Road, Patel Vadi",
+  "type": "way",
+  "id": 894123205,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_2_-3",
+  "x": 2221,
+  "z": -2825,
+  "name": "Jamnagar–Surendranagar",
+  "type": "way",
+  "id": 44506239,
+  "tags": "railway=rail"
+ },
+ {
+  "chunk": "c_2_-4",
+  "x": 2470,
+  "z": -3738,
+  "name": "Rajkot - Morbi Highway Flyover",
+  "type": "way",
+  "id": 892935872,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_2_-4",
+  "x": 2554,
+  "z": -3641,
+  "name": "Rajkot - Morbi Highway Flyover",
+  "type": "way",
+  "id": 684405661,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_2_-4",
+  "x": 2760,
+  "z": -3457,
+  "name": "Rajkot - Morbi Highway Flyover",
+  "type": "way",
+  "id": 1316854849,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_2_-4",
+  "x": 2767,
+  "z": -3465,
+  "name": "Rajkot - Morbi Highway Flyover",
+  "type": "way",
+  "id": 1316854848,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_2_-5",
+  "x": 2223,
+  "z": -4013,
+  "name": "Rajkot - Morbi Highway Flyover",
+  "type": "way",
+  "id": 1316854850,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_2_-5",
+  "x": 2230,
+  "z": -4019,
+  "name": "Rajkot - Morbi Highway Flyover",
+  "type": "way",
+  "id": 1316854847,
+  "tags": "highway=primary"
+ },
+ {
+  "chunk": "c_2_-5",
+  "x": 2377,
+  "z": -4816,
+  "name": "Jamnagar Bypass - Rajkot Flyover",
+  "type": "way",
+  "id": 373172586,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_2_-5",
+  "x": 2424,
+  "z": -4827,
+  "name": "Jamnagar Bypass - Rajkot Flyover",
+  "type": "way",
+  "id": 572178822,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_2_-5",
+  "x": 2948,
+  "z": -4794,
+  "name": "Jamnagar Bypass - Rajkot Flyover",
+  "type": "way",
+  "id": 1316861836,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_2_-5",
+  "x": 2949,
+  "z": -4780,
+  "name": "Jamnagar Bypass - Rajkot Flyover",
+  "type": "way",
+  "id": 1316861835,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_2_3",
+  "x": 2722,
+  "z": 3963,
+  "name": "Rajkot Bypass",
+  "type": "way",
+  "id": 223769964,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_2_3",
+  "x": 2731,
+  "z": 3940,
+  "name": "Rajkot Bypass",
+  "type": "way",
+  "id": 223769966,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_2_3",
+  "x": 2904,
+  "z": 3780,
+  "name": "Rajkot Bypass",
+  "type": "way",
+  "id": 223769951,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_2_3",
+  "x": 2911,
+  "z": 3791,
+  "name": "Rajkot Bypass",
+  "type": "way",
+  "id": 223769942,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_2_4",
+  "x": 2467,
+  "z": 4181,
+  "name": "Rajkot Bypass",
+  "type": "way",
+  "id": 223769940,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_2_4",
+  "x": 2470,
+  "z": 4192,
+  "name": "Rajkot Bypass",
+  "type": "way",
+  "id": 223769956,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_3_-2",
+  "x": 3897,
+  "z": -1377,
+  "name": "Rajkot Bypass Flyover",
+  "type": "way",
+  "id": 1316876389,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_3_-2",
+  "x": 3899,
+  "z": -1403,
+  "name": "Rajkot Bypass Flyover",
+  "type": "way",
+  "id": 1316876388,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_3_-2",
+  "x": 3905,
+  "z": -1360,
+  "name": "Rajkot Bypass",
+  "type": "way",
+  "id": 1316877777,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_3_-2",
+  "x": 3910,
+  "z": -1350,
+  "name": "Rajkot Bypass Flyover",
+  "type": "way",
+  "id": 1316877779,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_3_-2",
+  "x": 3912,
+  "z": -1372,
+  "name": "Rajkot Bypass Flyover",
+  "type": "way",
+  "id": 1316877778,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_3_-2",
+  "x": 3928,
+  "z": -1642,
+  "name": "Rajkot Bypass Flyover",
+  "type": "way",
+  "id": 223769949,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_3_-2",
+  "x": 3940,
+  "z": -1660,
+  "name": "Rajkot Bypass Flyover",
+  "type": "way",
+  "id": 223769957,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_3_-2",
+  "x": 3987,
+  "z": -1115,
+  "name": "Rajkot Bypass Flyover",
+  "type": "way",
+  "id": 223769934,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_3_-2",
+  "x": 3991,
+  "z": -1135,
+  "name": "Rajkot Bypass Flyover",
+  "type": "way",
+  "id": 223769931,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_3_-5",
+  "x": 3068,
+  "z": -4784,
+  "name": "Jamnagar Bypass - Rajkot",
+  "type": "way",
+  "id": 1316861832,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_3_-5",
+  "x": 3098,
+  "z": -4768,
+  "name": "Jamnagar Bypass - Rajkot",
+  "type": "way",
+  "id": 1316861831,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_3_-5",
+  "x": 3298,
+  "z": -4766,
+  "name": "Jamnagar Bypass - Rajkot",
+  "type": "way",
+  "id": 572178821,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_3_-5",
+  "x": 3305,
+  "z": -4752,
+  "name": "Jamnagar Bypass - Rajkot",
+  "type": "way",
+  "id": 572178819,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_3_0",
+  "x": 3268,
+  "z": 3,
+  "name": "Dudhsagar",
+  "type": "way",
+  "id": 1156826577,
+  "tags": ""
+ },
+ {
+  "chunk": "c_3_1",
+  "x": 3917,
+  "z": 1373,
+  "name": "Polytechnic",
+  "type": "way",
+  "id": 1156826571,
+  "tags": ""
+ },
+ {
+  "chunk": "c_3_2",
+  "x": 3759,
+  "z": 2792,
+  "name": "Rajkot Bypass",
+  "type": "way",
+  "id": 223769961,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_3_2",
+  "x": 3773,
+  "z": 2799,
+  "name": "Rajkot Bypass",
+  "type": "way",
+  "id": 223769946,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_3_2",
+  "x": 3838,
+  "z": 2509,
+  "name": "GIDC",
+  "type": "way",
+  "id": 223770504,
+  "tags": ""
+ },
+ {
+  "chunk": "c_3_2",
+  "x": 3839,
+  "z": 2692,
+  "name": "Rajkot Bypass",
+  "type": "way",
+  "id": 1316874730,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_3_2",
+  "x": 3869,
+  "z": 2680,
+  "name": "Rajkot Bypass",
+  "type": "way",
+  "id": 1316874729,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_3_2",
+  "x": 3902,
+  "z": 2613,
+  "name": "Bhavnagar Circle Flyover",
+  "type": "way",
+  "id": 1316874733,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_3_2",
+  "x": 3912,
+  "z": 2625,
+  "name": "Bhavnagar Circle Flyover",
+  "type": "way",
+  "id": 1316874734,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_3_3",
+  "x": 3262,
+  "z": 3388,
+  "name": "Rajkot Bypass",
+  "type": "way",
+  "id": 223769982,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_3_3",
+  "x": 3344,
+  "z": 3313,
+  "name": "Rajkot Bypass",
+  "type": "way",
+  "id": 223769922,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_3_3",
+  "x": 3913,
+  "z": 3607,
+  "name": "Virat fiber",
+  "type": "way",
+  "id": 474969620,
+  "tags": "building=commercial"
+ },
+ {
+  "chunk": "c_4_-1",
+  "x": 4174,
+  "z": -484,
+  "name": "Rajkot Bypass Flyover",
+  "type": "way",
+  "id": 223769937,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_4_-1",
+  "x": 4185,
+  "z": -481,
+  "name": "Rajkot Bypass Flyover",
+  "type": "way",
+  "id": 223769944,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_4_-1",
+  "x": 4263,
+  "z": -180,
+  "name": "Rajkot Bypass Flyover",
+  "type": "way",
+  "id": 1316877781,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_4_-1",
+  "x": 4264,
+  "z": -212,
+  "name": "Rajkot Bypass Flyover",
+  "type": "way",
+  "id": 1316877780,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_4_-1",
+  "x": 4294,
+  "z": -114,
+  "name": "Rajkot Bypass",
+  "type": "way",
+  "id": 1316874727,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_4_-1",
+  "x": 4305,
+  "z": -39,
+  "name": "Rajkot Bypass",
+  "type": "way",
+  "id": 1316877776,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_4_-2",
+  "x": 4106,
+  "z": -1973,
+  "name": "Navagam",
+  "type": "way",
+  "id": 423965954,
+  "tags": ""
+ },
+ {
+  "chunk": "c_4_-2",
+  "x": 4163,
+  "z": -1829,
+  "name": "Rajkot Bypass Flyover",
+  "type": "way",
+  "id": 1316876386,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_4_-2",
+  "x": 4170,
+  "z": -1847,
+  "name": "Rajkot Bypass Flyover",
+  "type": "way",
+  "id": 1316876387,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_4_-2",
+  "x": 4205,
+  "z": -1868,
+  "name": "Rajkot Bypass",
+  "type": "way",
+  "id": 1316876384,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_4_-2",
+  "x": 4205,
+  "z": -1852,
+  "name": "Rajkot Bypass",
+  "type": "way",
+  "id": 1316876385,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_4_0",
+  "x": 4330,
+  "z": 46,
+  "name": "Bhavnagar Circle Flyover",
+  "type": "way",
+  "id": 1316874732,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_4_0",
+  "x": 4371,
+  "z": 135,
+  "name": "Bhavnagar Circle Flyover",
+  "type": "way",
+  "id": 1316874731,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_4_1",
+  "x": 4496,
+  "z": 1860,
+  "name": "Bhavnagar Circle Flyover",
+  "type": "way",
+  "id": 223769948,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_4_1",
+  "x": 4502,
+  "z": 1866,
+  "name": "Bhavnagar Circle Flyover",
+  "type": "way",
+  "id": 223769959,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_4_1",
+  "x": 4604,
+  "z": 1241,
+  "name": "Bhavnagar Circle Flyover",
+  "type": "way",
+  "id": 223769924,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_4_1",
+  "x": 4617,
+  "z": 1339,
+  "name": "Bhavnagar Circle Flyover",
+  "type": "way",
+  "id": 223769926,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_4_2",
+  "x": 4207,
+  "z": 2225,
+  "name": "Bhavnagar Circle Flyover",
+  "type": "way",
+  "id": 223769981,
+  "tags": "highway=trunk"
+ },
+ {
+  "chunk": "c_4_2",
+  "x": 4233,
+  "z": 2210,
+  "name": "Bhavnagar Circle Flyover",
+  "type": "way",
+  "id": 223769979,
+  "tags": "highway=trunk"
+ }
+]

@@ -650,6 +650,8 @@ export class InteractiveMap {
         mall: 'C',
         junction: 'J',
         corridor: 'A',
+        community_centre: 'H',
+        cinema: 'F',
       };
       for (const lm of RAJKOT_LANDMARKS) {
         const px = toScreenX(lm.x);

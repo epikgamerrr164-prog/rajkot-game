@@ -124,7 +124,7 @@ const LOADING_TIPS = [
   'Press [F] near any parked Maruti, Thar, Activa, Royal Enfield, or Auto-Rickshaw to drive.',
   'Press [ESC] anytime for the Pause Menu, Full City Map, 3D Character Studio, and Save Slots.',
   'Click anywhere on the Full City Map [M] to drop an amber GPS waypoint synced with your minimap.',
-  'Press [Q] to greet Rajkot citizens along Race Course, Yagnik Road, and busy markets.',
+  'Start at Shanti Nivas in Gandhigram; press [Q] to greet citizens across Rajkot.',
   'Press [F3] during gameplay to toggle the live Developer Performance Overlay.',
 ];
 
@@ -301,11 +301,11 @@ export class HUD {
               </button>
               <button id="btn-menu-new" class="menu-nav-btn">
                 <span>New Game</span>
-                <span class="menu-btn-meta">RACE COURSE</span>
+                <span class="menu-btn-meta">PLAYER HOME</span>
               </button>
               <button id="btn-menu-freeroam" class="menu-nav-btn">
                 <span>Free Roam</span>
-                <span class="menu-btn-meta">EXPLORE</span>
+                <span class="menu-btn-meta">PLAYER HOME</span>
               </button>
               <button id="btn-menu-load" class="menu-nav-btn">
                 <span>Load Game</span>
@@ -330,7 +330,7 @@ export class HUD {
 
         <div class="menu-right-badge">
           <strong>Live 3D Rajkot Background</strong>
-          <span>Race Course · Kalawad Rd · Yagnik Rd · OSM 2×2 to 10×10 km</span>
+          <span>Start: Shanti Nivas · Gandhigram · OSM 2×2 to 10×10 km</span>
         </div>
       </div>
 
@@ -340,7 +340,7 @@ export class HUD {
           <div class="hud-city-title">
             RAJKOT <span id="hud-city-gu" class="hud-city-gu">રાજકોટ</span>
           </div>
-          <div id="hud-subline" class="hud-subline">Race Course Ring · 10:30 AM · Clear</div>
+          <div id="hud-subline" class="hud-subline">Shanti Nivas · Gandhigram · 10:30 AM · Clear</div>
           <div id="hud-wallet" class="hud-wallet">₹1,250</div>
         </div>
 
@@ -528,7 +528,7 @@ export class HUD {
             <p><strong style="color:var(--amber);">RAJKOT 3D OPEN WORLD</strong> — Built with Three.js, TypeScript, WebGL & cannon-es physics.</p>
             <p><strong>Map & Building Footprints:</strong> OpenStreetMap contributors (ODbL 1.0) & Overture Maps Foundation (CDLA-Permissive 2.0).</p>
             <p><strong>3D Assets & Audio:</strong> Local CC0 / Apache-2.0 / MIT GLB rigs and vehicles paired with procedural Web Audio synthesis.</p>
-            <p style="color:var(--text-muted);">Local geographic landmarks include Race Course Ring Road, Kalawad Road, Yagnik Road, KKV Hall, Aji Dam & Rajkot Old Airport.</p>
+            <p style="color:var(--text-muted);">You start at Shanti Nivas (Gandhigram). Source-verified places include Race Course, Watson Museum, Kaba Gandhi No Delo, GSRTC Bus Station, Galaxy Cinema, KKV Hall, Nanavati & Ramapir Chowks, Rajkot Junction and the Old Airport. Their 3D reconstructions are procedural, not surveyed geometry.</p>
           </div>
         </div>
       </div>

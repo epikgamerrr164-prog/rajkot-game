@@ -7,7 +7,9 @@ export type LandmarkCategory =
   | 'airport'
   | 'museum'
   | 'school'
-  | 'temple';
+  | 'temple'
+  | 'community_centre'
+  | 'cinema';
 
 export interface RajkotLandmarkDef {
   id: string;
@@ -307,6 +309,168 @@ export const RAJKOT_LANDMARKS: RajkotLandmarkDef[] = [
       'Historic Rajkot Civil Aerodrome terminal & single-runway airside apron bordering Jamnagar Road / Airport Road (distinct from Rajkot International Airport at Hirasar 20 km east).',
     sourceNote:
       'OSM terminal footprint 891069910 (-1004, -1420) and real tower building 911843895; verified OSM runway 891069901 (05/23) and aeroway aprons/taxiways rebuilt from live Overpass/OSM geometry. 45 m runway width, markings, fences and parked aircraft are procedural approximations.',
+  },
+  {
+    id: 'kaba-gandhi-no-delo',
+    name: 'Kaba Gandhi No Delo',
+    gujaratiName: 'કાબા ગાંધી નો દેલો',
+    category: 'museum',
+    x: 1335,
+    z: -112,
+    lat: 22.297011,
+    lon: 70.804962,
+    chunkKey: 'c_1_-1',
+    inStarterArea: false,
+    discoverRadius: 60,
+    replacedBuildingIds: [-150968414547016],
+    description:
+      'The Mahatma Gandhi childhood home in the Khadia area, now a heritage museum of his early life, with a verandah, red-tiled roof and a small courtyard exhibit.',
+    sourceNote:
+      'OSM POI node "Kaba Gandhi No Delo" at (1335, -112) and Overture 2026-11-18.0 host footprint -150968414547016 (18x28 m). The bungalow, museum interiors and signage are a procedural heritage recreation, not a surveyed building.',
+  },
+  {
+    id: 'gsrtc-central-bus-station',
+    name: 'GSRTC Central Bus Station',
+    gujaratiName: 'જીએસઆરટીસી કેન્દ્રીય બસ સ્ટેશન',
+    category: 'station',
+    x: 1049,
+    z: 548,
+    lat: 22.291051,
+    lon: 70.802185,
+    chunkKey: 'c_1_0',
+    inStarterArea: false,
+    discoverRadius: 95,
+    replacedBuildingIds: [-194815993507153],
+    description:
+      'Rajkot central bus terminal of the Gujarat State Road Transport Corporation, with covered platforms, ticket counters and a forecourt for intercity and local services.',
+    sourceNote:
+      'OSM POI "GSRTC Central Bus Station"/"Rajkot Bus station" at (1049, 548) and Overture host footprint -194815993507153. The terminal, canopies and bays are procedural reconstructions sized to the source footprint.',
+  },
+  {
+    id: 'rajkot-new-bus-station',
+    name: 'Rajkot New Bus Station',
+    gujaratiName: 'રાજકોટ નવું બસ સ્ટેશન',
+    category: 'station',
+    x: 790,
+    z: 74,
+    lat: 22.295332,
+    lon: 70.799670,
+    chunkKey: 'c_0_0',
+    inStarterArea: false,
+    discoverRadius: 85,
+    replacedBuildingIds: [-81238748786691],
+    description:
+      'Modern bus terminal near the Shastri Maidan commercial block, with a glazed concourse and elevated departure canopies.',
+    sourceNote:
+      'OSM way 542392634, building=commercial, name "Rajkot New Bus Station" (centroid 790, 74), matched to Overture footprint -81238748786691. Concourse and canopy detailing are procedural.',
+  },
+  {
+    id: 'pdu-medical-college',
+    name: 'P.D.U. Medical College',
+    gujaratiName: 'પંડિત દીનદયાળ ઉપાધ્યાય મેડિકલ કોલેજ',
+    category: 'school',
+    x: 690,
+    z: -987,
+    lat: 22.304914,
+    lon: 70.798699,
+    chunkKey: 'c_0_-1',
+    inStarterArea: false,
+    discoverRadius: 95,
+    replacedBuildingIds: [-174621416592262],
+    description:
+      'Pandit Deendayal Upadhyay Medical College and hospital campus, with teaching blocks and an emergency wing.',
+    sourceNote:
+      'OSM POI "Pandit Deendayal Upadhyay Medical College Hospital(P.D.U Medical College)" at (690, -987) and Overture host footprint -174621416592262. Building massing is procedural.',
+  },
+  {
+    id: 'atmiya-university',
+    name: 'Atmiya University',
+    gujaratiName: 'આત્મિયા યુનિવર્સિટી',
+    category: 'school',
+    x: -2468,
+    z: 1576,
+    lat: 22.281767,
+    lon: 70.768038,
+    chunkKey: 'c_-3_1',
+    inStarterArea: false,
+    discoverRadius: 85,
+    replacedBuildingIds: [-259493312512411],
+    description:
+      'Private university campus on the western education corridor near Kalawad Road, with a columned academic block and adjoining wings.',
+    sourceNote:
+      'OSM POI "Atmiya University" at (-2468, 1576) and Overture host footprint -259493312512411 (30x41 m). Campus architecture is procedural.',
+  },
+  {
+    id: 'kkv-hall',
+    name: 'KKV Hall',
+    gujaratiName: 'કે.કે.વી. હોલ',
+    category: 'community_centre',
+    x: -2007,
+    z: 1079,
+    lat: 22.286256,
+    lon: 70.772514,
+    chunkKey: 'c_-3_1',
+    inStarterArea: false,
+    discoverRadius: 70,
+    replacedBuildingIds: [-147572357822825],
+    description:
+      'Kanyaka Vidyalaya civic auditorium beside Kalawad Road and the 150 Feet Ring Road, with a columned portico and stepped entrance.',
+    sourceNote:
+      'OSM way 1014028560, building=commercial, name "KKV Hall" (centroid -2007, 1079), matched to Overture footprint -147572357822825. Portico and facade are procedural.',
+  },
+  {
+    id: 'akshardham',
+    name: 'Akshardham Temple',
+    gujaratiName: 'અક્ષરધામ મંદિર',
+    category: 'temple',
+    x: -2103,
+    z: 1682,
+    lat: 22.280810,
+    lon: 70.771582,
+    chunkKey: 'c_-3_1',
+    inStarterArea: false,
+    discoverRadius: 75,
+    replacedBuildingIds: [-71199635638921],
+    description:
+      'Swaminarayan temple complex near the western ring road, with a carved entrance gate, pillared mandapam and shikhara spires.',
+    sourceNote:
+      'OSM way 1014030725, name "Akshardham" (centroid -2103, 1682; tagged building=apartments in OSM), matched to Overture footprint -71199635638921. The temple architecture is a procedural recreation.',
+  },
+  {
+    id: 'galaxy-cinema',
+    name: 'Galaxy Cinema',
+    gujaratiName: 'ગેલેક્સી સિનેમા',
+    category: 'cinema',
+    x: 3,
+    z: -381,
+    lat: 22.299441,
+    lon: 70.792029,
+    chunkKey: 'c_0_-1',
+    inStarterArea: false,
+    discoverRadius: 60,
+    replacedBuildingIds: [-29696650774377],
+    description:
+      'Art-deco single-screen cinema hall near the Race Course and Yagnik Road, with a projecting lit marquee and vertical sign tower.',
+    sourceNote:
+      'OSM way 801000791, amenity=cinema, name "Galaxy Cinema" (centroid 3, -381), matched to Overture footprint -29696650774377. Facade and marquee are procedural.',
+  },
+  {
+    id: 'qutbi-masjid',
+    name: 'Qutbi Masjid',
+    gujaratiName: 'કુત્બી મસ્જિદ',
+    category: 'temple',
+    x: 2024,
+    z: -617,
+    lat: 22.301572,
+    lon: 70.811651,
+    chunkKey: 'c_2_-1',
+    inStarterArea: false,
+    discoverRadius: 60,
+    replacedBuildingIds: [-145668525084944],
+    description:
+      'Historic mosque in eastern Rajkot with a rectangular prayer hall, shallow domes and two slender minarets.',
+    sourceNote:
+      'OSM POI "Qutbi masjid" at (2024, -617) and Overture host footprint -145668525084944 (20x23 m). Domes, minarets and facade are procedural, not surveyed.',
   },
 ];
 

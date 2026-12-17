@@ -1,0 +1,113 @@
+# Rajkot whole-map audit, major places and home start
+
+## 1. What was asked
+
+1. Analyse the whole map and make the city read as real Rajkot.
+2. Add major Rajkot places.
+3. Start New Game and Free Roam at the player's home instead of Race Course.
+
+## 2. Whole-map audit (all 100 chunks)
+
+Measured directly from `public/data/rajkot-grid/chunks/*.json` with
+`scripts/audit-whole-map.py`:
+
+| Metric | Value |
+|---|---:|
+| Chunks | 100 (every chunk has roads) |
+| Buildings | 103,410 |
+| Road ways | 14,238 |
+| Road length | ~2,169.6 km |
+| Named buildings in raw data | 33 |
+| Named roads in raw data | 332 |
+| Sparse outer chunks | `c_4_4` (66), `c_4_3` (72), `c_-5_-2` (90), `c_4_-5` (116) |
+| Dense inner chunks | `c_1_2` (2,920), `c_2_2` (2,488), `c_3_0` (2,143), `c_4_-2` (1,897) |
+
+**Finding:** the map is not empty or broken. The sparse chunks are the far
+outer edge of the 10x10 km grid (perimeter villages/industrial/outskirts) and
+the dense chunks are the western and central residential belts. Every chunk
+has roads, so there are no unloaded holes to fill.
+
+**Honest limitation:** only 33 raw buildings and 332 raw roads carry names in
+the source data. That is a source-data gap, not an import failure. We did not
+invent names or buildings to hide it. Height provenance is still 1 measured +
+11 floor-derived versus 103,398 estimated (see `CITY_COVERAGE_REPORT.md`).
+
+## 3. Major places added
+
+Nine recognisable Rajkot places were added. Each has a **source-verified
+coordinate** from an OSM POI/way and a **host footprint** from the Overture
+2026-11-18.0 or OSM data. The 3D structures are procedural reconstructions,
+clearly labelled in `LandmarkCatalog.sourceNote`; no Google geometry was used.
+
+| Landmark | Local X,Z | Chunk | OSM source | Host footprint replaced |
+|---|---:|---|---|---|
+| Kaba Gandhi No Delo | 1335, -112 | `c_1_-1` | OSM POI `Kaba Gandhi No Delo` | `-150968414547016` |
+| GSRTC Central Bus Station | 1049, 548 | `c_1_0` | OSM POIs `GSRTC Central Bus Station` / `Rajkot Bus station` | `-194815993507153` |
+| Rajkot New Bus Station | 790, 74 | `c_0_0` | OSM way `542392634`, `name=Rajkot New Bus Station` | `-81238748786691` |
+| P.D.U. Medical College | 690, -987 | `c_0_-1` | OSM POI `Pandit Deendayal Upadhyay Medical College Hospital` | `-174621416592262` |
+| Atmiya University | -2468, 1576 | `c_-3_1` | OSM POI `Atmiya University` | `-259493312512411` |
+| KKV Hall | -2007, 1079 | `c_-3_1` | OSM way `1014028560`, `name=KKV Hall` | `-147572357822825` |
+| Akshardham Temple | -2103, 1682 | `c_-3_1` | OSM way `1014030725`, `name=Akshardham` | `-71199635638921` |
+| Galaxy Cinema | 3, -381 | `c_0_-1` | OSM way `801000791`, `amenity=cinema`, `name=Galaxy Cinema` | `-29696650774377` |
+| Qutbi Masjid | 2024, -617 | `c_2_-1` | OSM POI `Qutbi masjid` | `-145668525084944` |
+
+The raw host building is hidden through the existing `replacedBuildingIds`
+mechanism, so no duplicate generic box remains. Each reconstruction has a
+bilingual sign, a far-LOD proxy and one static physics body. Geometry is
+batched per material with the existing `PartBatcher`, so the cost is a small,
+bounded number of draw calls per chunk.
+
+`LandmarkCategory` gained `community_centre` and `cinema`, with map glyphs in
+`InteractiveMap`. The catalog now has 25 in-bounds and 3 documented
+out-of-bounds landmarks.
+
+### Deliberately not added
+
+- **Nehru Udhyan, Bhagatsinh Garden** — their OSM points sit on/inside a road
+  or a larger building footprint. Placing a bespoke structure there would
+  fabricate geometry or block a carriageway.
+- **Chandramoleshwar Temple** — nearby buildings could not be reliably matched
+  to the temple, so no host footprint could be identified.
+- **Aji Dam, Atal Sarovar, Hirasar airport** — already documented as outside
+  the 10x10 km grid rather than faked inside it.
+
+## 4. Home start
+
+- **New Game** already used `startNewGameAtHome()`; it now starts in the
+  bedroom at Shanti Nivas, Gandhigram at 8:00 AM with the leave-home objective.
+- **Free Roam** previously called `resetSpawn()`, which restored the Race Course
+  road pose. It now calls `startFreeRoamAtHome()`: it expands the 10 km city
+  around the home, exits any active vehicle, and places the player at the home
+  arrival pose `(-2137.6, -1021)`, inside Shanti Nivas compound.
+- The debug `startPlay('freeroam')` uses the same home start. The old
+  Race Course `resetSpawn` helper was removed so no code path can restore it.
+- Menu labels now read **New Game / PLAYER HOME** and **Free Roam / PLAYER HOME**;
+  the menu badge, initial HUD subline, credits and a loading tip were updated.
+
+## 5. Verification
+
+- `npm run typecheck` and `npm run build` pass. Bundle: `index-O-1K0HO1.js`.
+- Local production preview on `127.0.0.1:5183` served the new bundle; menu
+  showed both buttons labelled `PLAYER HOME`.
+- Free Roam produced player position `(-2137.6, -1021)`, `insideCompound: true`,
+  mode `playing`, 25 chunks streamed after expansion, no console errors.
+- All 9 new IDs are present in `getLandmarksCatalog().inBounds` (25 total).
+- Discovery HUD showed `Kaba Gandhi No Delo`, `KKV Hall` and `Galaxy Cinema`
+  as landmarks discovered when the player approached them; GPS routes to
+  Kaba Gandhi returned a 32 m path and to KKV Hall a 1,081 m path.
+- Galaxy Cinema's batched geometry and Kaba Gandhi's heritage block rendered
+  in the live preview; no uncaught exceptions were reported.
+
+### Not verified
+
+- No physical phone/tablet run: the 30 FPS mobile target remains unverified on
+  real hardware (earlier emulation sampled ~29 FPS).
+- The in-app browser reported unreliable FPS while chunks were streaming; only
+  the CDP harness should be used for frame-time claims.
+- No deployment: Vercel still serves an earlier build until a deploy is made.
+
+## 6. Data licence
+
+OpenStreetMap data © OpenStreetMap contributors, ODbL 1.0. Overture Maps
+Foundation data, CDLA-Permissive-2.0. Source lookups are cached in
+`docs/geography/osm-named-features.json`; helper scripts live in `scripts/`.

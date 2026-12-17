@@ -418,7 +418,6 @@ async function initGame(): Promise<void> {
     if (!silent) hud.showToast(`Loaded save (${data.locationName || 'Rajkot'})`);
   }
 
-  let resetSpawn!: () => void;
 
   function parkPersonalVehiclesAtHome(): void {
     const carPose = playerHome.getCarParkingPose();
@@ -508,6 +507,26 @@ async function initGame(): Promise<void> {
     hud.showToast('8:00 AM · Welcome home to Shanti Nivas, Gandhigram! Head downstairs to leave home.');
   }
 
+  /** Free Roam now begins at the player's home instead of Race Course. */
+  async function startFreeRoamAtHome(): Promise<void> {
+    setGameMode('loading');
+    hud.setLoadingProgress(0.82, 'Preparing Shanti Nivas · Gandhigram...');
+    if (vehicles.getActiveVehicle()) {
+      vehicles.tryToggleVehicle(player.getPosition());
+    }
+    await enable10kmExpansion(GANDHIGRAM_HOME.x, GANDHIGRAM_HOME.z);
+    const arrival = playerHome.localToWorld(1.6, 0.25, -5.8);
+    player.setActive(true);
+    player.restorePose(arrival.x, arrival.y, arrival.z, GANDHIGRAM_HOME.yaw);
+    player.setVitals(100, 100);
+    cityBuilder.syncPhysicsProximity(arrival.x, arrival.z, true);
+    playerHome.update(0.016, arrival, atmosphere.nightFactor);
+    nav?.setDestination(null, arrival.x, arrival.z);
+    hud.closeAllModals();
+    setGameMode('playing');
+    hud.showToast('Free Roam · Starting at Shanti Nivas, Gandhigram · Press M for Map, F near vehicles');
+  }
+
   function handleHomeInteraction(prompt: HomeInteractionPrompt): void {
     const res = playerHome.interact(prompt.kind);
     sound.playShopChime();
@@ -539,9 +558,7 @@ async function initGame(): Promise<void> {
       }
     },
     onFreeRoam: () => {
-      resetSpawn?.();
-      setGameMode('playing');
-      hud.showToast('Free Roam active · Press M for Map, F near vehicles');
+      void startFreeRoamAtHome();
     },
     onResumeGame: () => {
       setGameMode('playing');
@@ -778,16 +795,6 @@ async function initGame(): Promise<void> {
   traffic.setActivityAnchors(pedestrians.getBusStops(), pedestrians.getVendorSpots());
   pedestrians.setDensityMultiplier(densityToScale(gameSettings.graphics.pedestrianDensity));
   traffic.setDensityMultiplier(densityToScale(gameSettings.graphics.trafficDensity));
-
-  resetSpawn = () => {
-    if (vehicles.getActiveVehicle()) {
-      vehicles.tryToggleVehicle(player.getPosition());
-    }
-    player.setActive(true);
-    player.restorePose(spawnRoad.x, 0.12, spawnRoad.z, spawnRoad.heading + Math.PI);
-    player.setVitals(100, 100);
-    cityBuilder.syncPhysicsProximity(spawnRoad.x, spawnRoad.z, true);
-  };
 
   nav = new MinimapAndNav(hud.getMinimapCanvas(), mapLoader, scene);
   devMapTools = new DevMapTools({
@@ -1481,8 +1488,7 @@ async function initGame(): Promise<void> {
         void startNewGameAtHome();
         return;
       }
-      resetSpawn();
-      setGameMode('playing');
+      void startFreeRoamAtHome();
     },
     getHomeState: () => {
       const f = getFocusPos();
