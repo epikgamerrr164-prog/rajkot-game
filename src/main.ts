@@ -519,6 +519,7 @@ async function initGame(): Promise<void> {
     player.setActive(true);
     player.restorePose(arrival.x, arrival.y, arrival.z, GANDHIGRAM_HOME.yaw);
     player.setVitals(100, 100);
+    parkPersonalVehiclesAtHome();
     cityBuilder.syncPhysicsProximity(arrival.x, arrival.z, true);
     playerHome.update(0.016, arrival, atmosphere.nightFactor);
     nav?.setDestination(null, arrival.x, arrival.z);
