@@ -1059,28 +1059,35 @@ export class CityBuilder {
           }
         }
 
-        // Streetlamps, regional avenue trees, roadside stalls & parked vehicles
-        if (isMajor && !road.bridge && !road.elevations) {
+        // Streetlamps, regional avenue trees, roadside stalls & parked vehicles (never inside roadways/roundabouts)
+        if (isMajor && !road.bridge && !road.elevations && !road.roundabout) {
           lampAccum += horizLen;
           if (lampAccum >= 38) {
             lampAccum = 0;
             const roadYaw = Math.atan2(dx, dz);
-            lampPlacements.push({
-              pos: new THREE.Vector3(x1 + nx * (halfW + 0.9), 0, z1 + nz * (halfW + 0.9)),
-              yaw: Math.atan2(-nx, -nz),
-            });
+            const nearEnd = horizLen < 12;
+            const lx = x1 + nx * (halfW + 0.9);
+            const lz = z1 + nz * (halfW + 0.9);
+            if (!clearance.overlapsRoad(lx, lz, 0.65)) {
+              lampPlacements.push({
+                pos: new THREE.Vector3(lx, 0, lz),
+                yaw: Math.atan2(-nx, -nz),
+              });
+            }
             if (road.highway === 'trunk' || road.highway === 'primary' || road.highway === 'secondary') {
-              avenueTreePositions.push(
-                new THREE.Vector3(x1 - nx * (halfW + 1.55), 0, z1 - nz * (halfW + 1.55))
-              );
+              const tx = x1 - nx * (halfW + 1.55);
+              const tz = z1 - nz * (halfW + 1.55);
+              if (!clearance.overlapsRoad(tx, tz, 1.45)) {
+                avenueTreePositions.push(new THREE.Vector3(tx, 0, tz));
+              }
               const seed = Math.abs(Math.round(x1 + z1));
-              if (seed % 5 === 0) {
-                stallPlacements.push({
-                  x: x1 + nx * (halfW + 1.45),
-                  z: z1 + nz * (halfW + 1.45),
-                  yaw: roadYaw,
-                });
-              } else if (seed % 3 === 1) {
+              if (!nearEnd && road.highway !== 'trunk' && seed % 5 === 0) {
+                const sx = x1 + nx * (halfW + 1.65);
+                const sz = z1 + nz * (halfW + 1.65);
+                if (!clearance.overlapsRoad(sx, sz, 1.85)) {
+                  stallPlacements.push({ x: sx, z: sz, yaw: roadYaw });
+                }
+              } else if (!nearEnd && !road.oneway && road.highway !== 'trunk' && seed % 3 === 1) {
                 parkedPlacements.push({
                   x: x1 - nx * (halfW - 0.85),
                   z: z1 - nz * (halfW - 0.85),
@@ -1092,21 +1099,21 @@ export class CityBuilder {
           }
         }
 
-        // Indian concrete electricity poles & overhead lines along local streets
-        if (isUtilityStreet) {
+        // Indian concrete electricity poles & overhead lines along local streets (strictly clear of cross-roads)
+        if (isUtilityStreet && !road.roundabout) {
           poleAccum += horizLen;
           if (poleAccum >= 46) {
             poleAccum = 0;
-            const pPos = new THREE.Vector3(
-              x1 + nx * (halfW + 1.15),
-              0,
-              z1 + nz * (halfW + 1.15)
-            );
-            utilityPlacements.push({ pos: pPos, yaw: Math.atan2(dx, dz) });
-            if (prevPolePos && prevPolePos.distanceTo(pPos) < 95) {
-              wireSegments.push([prevPolePos, pPos]);
+            const pxPos = x1 + nx * (halfW + 1.15);
+            const pzPos = z1 + nz * (halfW + 1.15);
+            if (!clearance.overlapsRoad(pxPos, pzPos, 0.9)) {
+              const pPos = new THREE.Vector3(pxPos, 0, pzPos);
+              utilityPlacements.push({ pos: pPos, yaw: Math.atan2(dx, dz) });
+              if (prevPolePos && prevPolePos.distanceTo(pPos) < 95) {
+                wireSegments.push([prevPolePos, pPos]);
+              }
+              prevPolePos = pPos;
             }
-            prevPolePos = pPos;
           }
         }
 

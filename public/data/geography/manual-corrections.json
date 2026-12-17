@@ -172,9 +172,80 @@
       "id": -38712346133130,
       "action": "delete",
       "chunkKey": "c_-3_-1"
+    },
+    {
+      "id": -129857219130966,
+      "action": "delete",
+      "chunkKey": "c_-3_-2"
+    },
+    {
+      "id": -187701519197987,
+      "action": "delete",
+      "chunkKey": "c_-3_-2"
+    },
+    {
+      "id": -68806247308065,
+      "action": "delete",
+      "chunkKey": "c_-3_-2"
+    },
+    {
+      "id": -67342404321480,
+      "action": "delete",
+      "chunkKey": "c_-3_-2"
+    },
+    {
+      "id": -259202161173366,
+      "action": "delete",
+      "chunkKey": "c_-3_-2"
+    },
+    {
+      "id": -228878670782008,
+      "action": "delete",
+      "chunkKey": "c_-3_-1"
+    },
+    {
+      "id": -260260675798258,
+      "action": "delete",
+      "chunkKey": "c_-3_-1"
     }
   ],
-  "roads": [],
+  "roads": [
+    {
+      "id": 374237108,
+      "name": "Nanavati Chowk",
+      "chunkKey": "c_-3_-2"
+    },
+    {
+      "id": 374201279,
+      "name": "150 Feet Ring Road",
+      "chunkKey": "c_-3_-2"
+    },
+    {
+      "id": 374237107,
+      "name": "150 Feet Ring Road",
+      "chunkKey": "c_-3_-2"
+    },
+    {
+      "id": 374237106,
+      "name": "150 Feet Ring Road",
+      "chunkKey": "c_-3_-2"
+    },
+    {
+      "id": 900711787,
+      "name": "150 Feet Ring Road",
+      "chunkKey": "c_-3_-2"
+    },
+    {
+      "id": 372938191,
+      "name": "Girirajnagar Main Road",
+      "chunkKey": "c_-3_-2"
+    },
+    {
+      "id": 1314838433,
+      "name": "Nanavati Chowk - Gandhigram Road",
+      "chunkKey": "c_-3_-2"
+    }
+  ],
   "walls": [],
   "landmarks": []
 }

@@ -520,23 +520,33 @@ export class InfrastructureBuilder {
 
       if (r.oneway) {
         for (let i = 0; i < r.points.length - 1; i++) {
-          const [ax, az] = r.points[i];
-          const [bx, bz] = r.points[i + 1];
-          const len = Math.hypot(bx - ax, bz - az);
-          if (len < 10) continue;
-          onewaySegs.push({
-            id: r.id * 100 + i,
-            ax,
-            az,
-            bx,
-            bz,
-            ux: (bx - ax) / len,
-            uz: (bz - az) / len,
-            len,
-            mx: (ax + bx) * 0.5,
-            mz: (az + bz) * 0.5,
-            hw: r.highway,
-          });
+          const [ax0, az0] = r.points[i];
+          const [bx0, bz0] = r.points[i + 1];
+          const totalLen = Math.hypot(bx0 - ax0, bz0 - az0);
+          if (totalLen < 10) continue;
+          const subs = Math.max(1, Math.ceil(totalLen / 30));
+          for (let s = 0; s < subs; s++) {
+            const t0 = s / subs;
+            const t1 = (s + 1) / subs;
+            const ax = ax0 + (bx0 - ax0) * t0;
+            const az = az0 + (bz0 - az0) * t0;
+            const bx = ax0 + (bx0 - ax0) * t1;
+            const bz = az0 + (bz0 - az0) * t1;
+            const len = totalLen / subs;
+            onewaySegs.push({
+              id: (r.id * 100 + i) * 16 + s,
+              ax,
+              az,
+              bx,
+              bz,
+              ux: (bx0 - ax0) / totalLen,
+              uz: (bz0 - az0) / totalLen,
+              len,
+              mx: (ax + bx) * 0.5,
+              mz: (az + bz) * 0.5,
+              hw: r.highway,
+            });
+          }
         }
         continue;
       }
@@ -968,7 +978,8 @@ export class InfrastructureBuilder {
         avgR /= r.points.length;
         const islandR = avgR - r.width * 0.56;
         const key = `${Math.round(cx / 12)},${Math.round(cz / 12)}`;
-        if (islandR >= 2.6 && islandR <= 28 && !seenRoundabouts.has(key)) {
+        const isCustomNanavati = Math.hypot(cx + 2431.6, cz + 1034.1) < 12;
+        if (islandR >= 2.6 && islandR <= 28 && !seenRoundabouts.has(key) && !isCustomNanavati) {
           seenRoundabouts.add(key);
           islandCenters.push({ x: cx, z: cz, r: islandR });
           // Two cross-rotated boxes approximate the circular island: max corner radius 0.93R
@@ -979,7 +990,7 @@ export class InfrastructureBuilder {
         }
       }
 
-      if (r.bridge || r.points.length < 2) continue;
+      if (r.bridge || r.roundabout || r.layer < 0 || r.points.length < 2) continue;
       const isMajor = r.highway === 'trunk' || r.highway === 'primary' || r.highway === 'secondary';
       const halfW = r.width * 0.5;
       for (let i = 0; i < r.points.length - 1; i++) {
@@ -994,21 +1005,18 @@ export class InfrastructureBuilder {
         const mz = (z1 + z2) * 0.5;
         const seed = Math.abs(Math.round(mx + mz));
 
-        if (isMajor && i % 2 === 0) {
-          drains.push({ x: mx + nx * (halfW - 0.5), z: mz + nz * (halfW - 0.5), yaw });
-        }
         if (r.highway === 'tertiary' && segLen > 24 && seed % 7 === 0) {
           speedBreakers.push({ x: mx, z: mz, w: r.width * 0.88, yaw });
         }
         if (isMajor && seed % 9 === 0) {
-          const bx = mx + nx * (halfW + 1.15);
-          const bz = mz + nz * (halfW + 1.15);
-          if (!clearance.overlapsRoad(bx, bz, 0.3)) dustbins.push({ x: bx, z: bz });
+          const bx = mx + nx * (halfW + 1.25);
+          const bz = mz + nz * (halfW + 1.25);
+          if (!clearance.overlapsRoad(bx, bz, 0.7)) dustbins.push({ x: bx, z: bz });
         }
         if ((r.highway === 'primary' || r.highway === 'secondary') && seed % 11 === 0) {
-          const rsx = mx - nx * (halfW + 0.9);
-          const rsz = mz - nz * (halfW + 0.9);
-          if (!clearance.overlapsRoad(rsx, rsz, 0.25)) roadSigns.push({ x: rsx, z: rsz, yaw });
+          const rsx = mx - nx * (halfW + 1.05);
+          const rsz = mz - nz * (halfW + 1.05);
+          if (!clearance.overlapsRoad(rsx, rsz, 0.7)) roadSigns.push({ x: rsx, z: rsz, yaw });
         }
       }
     }

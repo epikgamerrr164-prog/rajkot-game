@@ -107,12 +107,19 @@ export class MapLoader {
       this.insertSpatial(this.areaCells, area, area.ring);
     }
 
+    const roadNamePatches = new Map<number, string>();
+    for (const rp of this.corrections.getDoc().roads) {
+      if (rp.name) roadNamePatches.set(rp.id, rp.name);
+    }
+
     const roads = Array.isArray(overview.roads) ? overview.roads : [];
     for (const rawRoad of roads) {
       if (!rawRoad.points || rawRoad.points.length < 2) continue;
       // Overview strips defaults for a few optional fields – restore them
+      const patchedName = roadNamePatches.get(rawRoad.id);
       const road: RoadData = {
         ...rawRoad,
+        name: patchedName !== undefined ? patchedName : rawRoad.name,
         lanes: rawRoad.lanes ?? 2,
         layer: rawRoad.layer ?? 0,
       };
@@ -137,6 +144,13 @@ export class MapLoader {
       [-271301625316153, -2132.631, -1020.7205],
       [-218830105301188, -2125.6115, -1022.276],
       [1581853619, -2119.41, -978.945],
+      [-129857219130966, -2429.0, -1092.8],
+      [-187701519197987, -2426.5, -1032.5],
+      [-68806247308065, -2444.7, -1049.8],
+      [-67342404321480, -2448.7, -1062.1],
+      [-259202161173366, -2505.9, -1021.9],
+      [-228878670782008, -2466.0, -790.6],
+      [-260260675798258, -2469.4, -694.8],
     ];
     const isHomeZoneCleared =
       deletedIds.has(-230437753908555) && deletedIds.has(-14026954036667);
@@ -606,7 +620,10 @@ export class MapLoader {
         const d = Math.hypot(x - px, z - pz);
         if (d < bestDist) {
           bestDist = d;
-          bestName = road.name || (road.roundabout ? 'Rajkot Circle' : 'Local Street');
+          const isNanavati = road.roundabout && Math.hypot(px + 2431.6, pz + 1034.1) < 90;
+          bestName =
+            road.name ||
+            (isNanavati ? 'Nanavati Chowk' : road.roundabout ? 'Rajkot Circle' : 'Local Street');
           bestX = px;
           bestZ = pz;
           bestHeading = Math.atan2(dx, dz);

@@ -18,6 +18,7 @@ export interface ManualBuildingPatch {
 
 export interface ManualRoadPatch {
   id: number;
+  name?: string;
   chunkKey?: string;
   width?: number;
   layer?: number;
@@ -319,6 +320,7 @@ export class ManualCorrectionsStore {
       if (!rp) return rawR;
       const out: RoadData = {
         ...rawR,
+        name: rp.name ?? rawR.name,
         width: rp.width ?? rawR.width,
         layer: rp.layer ?? rawR.layer,
         bridge: rp.bridge ?? rawR.bridge,

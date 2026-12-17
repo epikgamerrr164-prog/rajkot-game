@@ -66,6 +66,10 @@ export class LandmarkBuilder {
   private readonly darkSteelMat: THREE.MeshStandardMaterial;
   private readonly brassGoldMat: THREE.MeshStandardMaterial;
   private readonly acpCladMat: THREE.MeshStandardMaterial;
+  private readonly hospitalWhiteMat: THREE.MeshStandardMaterial;
+  private readonly brtsBlueMat: THREE.MeshStandardMaterial;
+  private readonly greeneryMat: THREE.MeshStandardMaterial;
+  private readonly medicalCrossMat: THREE.MeshStandardMaterial;
   private readonly windowDarkMat: THREE.MeshStandardMaterial;
   private readonly glassMat: THREE.MeshPhysicalMaterial;
   private readonly waterMat: THREE.MeshPhysicalMaterial;
@@ -83,6 +87,10 @@ export class LandmarkBuilder {
     this.darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x26323c, roughness: 0.44, metalness: 0.72 });
     this.brassGoldMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.25, metalness: 0.85 });
     this.acpCladMat = new THREE.MeshStandardMaterial({ color: 0xb96839, roughness: 0.38, metalness: 0.32 });
+    this.hospitalWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.42, metalness: 0.08 });
+    this.brtsBlueMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.34, metalness: 0.45 });
+    this.greeneryMat = new THREE.MeshStandardMaterial({ color: 0x2b7a3d, roughness: 0.85, metalness: 0.02 });
+    this.medicalCrossMat = this.makeEmissiveMat(0xdc2626, 0xef4444);
     this.windowDarkMat = new THREE.MeshStandardMaterial({
       color: 0x1e3346,
       emissive: 0x2c1f10,
@@ -305,6 +313,8 @@ export class LandmarkBuilder {
       this.buildCrystalMall(chunk, buildingsGroup, farGroup, bodies);
     } else if (key === 'c_-3_0') {
       this.buildRaiyaCircle(buildingsGroup, farGroup, bodies);
+    } else if (key === 'c_-3_-2') {
+      this.buildNanavatiChowkArea(chunk, buildingsGroup, farGroup, bodies);
     } else if (key === 'c_-2_-2') {
       this.buildOldAirportTerminal(chunk, buildingsGroup, farGroup, bodies);
     }
@@ -964,5 +974,216 @@ export class LandmarkBuilder {
     farGroup.add(farTerm);
 
     bodies.push(this.physics.addStaticBox(box.cx, 4.6, box.cz, w * 0.5, 4.6, d * 0.5, box.angle));
+  }
+
+  // ==================== 10. NANAVATI CHOWK, BRTS SHELTERS & STERLING HOSPITAL ====================
+  private buildNanavatiChowkArea(
+    chunk: OsmChunk,
+    buildingsGroup: THREE.Group,
+    farGroup: THREE.Group,
+    bodies: CANNON.Body[]
+  ): void {
+    // A. Central Nanavati Chowk Civic Roundabout Monument (-2431.61, -1034.07)
+    // Inner island clear radius is 3.85 m so all circulating 150 ft Ring Road lanes stay unobstructed.
+    const cx = -2431.61;
+    const cz = -1034.07;
+    const circleG = new THREE.Group();
+    circleG.position.set(cx, 0, cz);
+    const cBatch = new PartBatcher();
+
+    cBatch.add(new THREE.CylinderGeometry(3.55, 3.72, 0.36, 28), this.creamStoneMat, 0, 0.18, 0);
+    cBatch.add(new THREE.CylinderGeometry(3.15, 3.2, 0.42, 24), this.greeneryMat, 0, 0.24, 0);
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      cBatch.add(
+        new THREE.IcosahedronGeometry(0.42, 1),
+        this.greeneryMat,
+        Math.cos(a) * 2.45,
+        0.58,
+        Math.sin(a) * 2.45
+      );
+    }
+    cBatch.add(new THREE.CylinderGeometry(1.35, 1.52, 1.15, 12), this.warmSandstoneMat, 0, 0.85, 0);
+    cBatch.add(new THREE.CylinderGeometry(0.55, 0.85, 5.8, 12), this.creamStoneMat, 0, 4.2, 0);
+    const domeGlowMat = this.makeEmissiveMat(0xfff1c4, 0xfbbf24);
+    cBatch.add(new THREE.SphereGeometry(0.68, 14, 10), domeGlowMat, 0, 7.35, 0);
+    cBatch.add(new THREE.OctahedronGeometry(0.75), this.brassGoldMat, 0, 8.25, 0);
+    cBatch.flushInto(circleG);
+
+    for (let d = 0; d < 2; d++) {
+      const sign = this.createSignBoard(
+        4.6,
+        1.1,
+        'NANAVATI CHOWK',
+        'નાણાવટી ચોક · ૧૫૦ ફૂટ રીંગ રોડ',
+        true,
+        '#f59e0b',
+        0.34
+      );
+      sign.position.set(0, 4.9, 0);
+      sign.rotation.y = d * (Math.PI / 2);
+      circleG.add(sign);
+    }
+    buildingsGroup.add(circleG);
+
+    const farPylon = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.95, 8.0, 8), this.creamStoneMat);
+    farPylon.position.set(cx, 4.0, cz);
+    farGroup.add(farPylon);
+    // Cross-box approximation keeps corner radius <= 3.53 m (< 3.85 m carriageway edge)
+    bodies.push(this.physics.addStaticBox(cx, 1.6, cz, 2.5, 1.6, 2.5));
+    bodies.push(this.physics.addStaticBox(cx, 1.6, cz, 2.5, 1.6, 2.5, Math.PI / 4));
+
+    // B. Paved Civic Corner Aprons (NE plaza near Wings IVF & SE corner) + Rajkot BRTS Bus Shelters
+    const plazaG = new THREE.Group();
+    const pBatch = new PartBatcher();
+
+    for (const [px, pz, pw, pd] of [
+      [-2406.5, -1056.0, 11.5, 11.5], // NE Plaza (set back well clear of 150 ft Ring Rd & Gandhigram feeder)
+      [-2409.5, -1023.5, 7.5, 7.5], // SE Corner Plaza (clear of residential road & building -557812)
+    ]) {
+      pBatch.add(new THREE.BoxGeometry(pw, 0.08, pd), this.creamStoneMat, px, 0.04, pz);
+      pBatch.add(new THREE.BoxGeometry(pw + 0.4, 0.16, 0.35), this.warmSandstoneMat, px, 0.08, pz - pd * 0.5);
+      pBatch.add(new THREE.BoxGeometry(pw + 0.4, 0.16, 0.35), this.warmSandstoneMat, px, 0.08, pz + pd * 0.5);
+      pBatch.add(new THREE.CylinderGeometry(1.1, 1.2, 0.45, 12), this.warmSandstoneMat, px, 0.24, pz);
+      pBatch.add(new THREE.IcosahedronGeometry(0.95, 1), this.greeneryMat, px, 0.85, pz);
+      pBatch.add(new THREE.BoxGeometry(2.1, 0.45, 0.65), this.darkSteelMat, px - 3.0, 0.28, pz + 2.5);
+      pBatch.add(new THREE.BoxGeometry(2.1, 0.45, 0.65), this.darkSteelMat, px + 3.0, 0.28, pz - 2.5);
+    }
+
+    // Two Rajkot BRTS Shelters along 150 Feet Ring Road outside carriageway curbs
+    const shelterBlueGlow = this.makeEmissiveMat(0x93c5fd, 0x3b82f6);
+    for (const [sx, sz, syaw] of [
+      [-2422.5, -1115.0, 0.17], // East (SB side) BRTS Nanavati Chowk Stop
+      [-2465.5, -1132.0, 0.15 + Math.PI], // West (NB side) BRTS Nanavati Chowk Stop
+    ]) {
+      const sh = new THREE.Group();
+      sh.position.set(sx, 0, sz);
+      sh.rotation.y = syaw;
+      const sb = new PartBatcher();
+      sb.add(new THREE.BoxGeometry(3.4, 0.26, 11.4), this.creamStoneMat, 0, 0.13, 0);
+      for (const lz of [-4.6, 0, 4.6]) {
+        sb.add(new THREE.CylinderGeometry(0.11, 0.13, 3.05, 8), this.darkSteelMat, 1.15, 1.55, lz);
+        sb.add(new THREE.CylinderGeometry(0.11, 0.13, 3.05, 8), this.darkSteelMat, -1.15, 1.55, lz);
+      }
+      sb.add(new THREE.BoxGeometry(0.08, 2.3, 10.6), this.glassMat, 1.15, 1.45, 0);
+      sb.add(new THREE.BoxGeometry(3.6, 0.28, 12.0), this.brtsBlueMat, 0, 3.18, 0);
+      sb.add(new THREE.BoxGeometry(3.7, 0.14, 12.1), shelterBlueGlow, 0, 3.04, 0);
+      sb.add(new THREE.BoxGeometry(0.6, 0.45, 3.4), this.darkSteelMat, 0.4, 0.48, -2.5);
+      sb.add(new THREE.BoxGeometry(0.6, 0.45, 3.4), this.darkSteelMat, 0.4, 0.48, 2.5);
+      sb.flushInto(sh);
+
+      const brtsSign = this.createSignBoard(
+        6.4,
+        0.9,
+        'BRTS · NANAVATI CHOWK',
+        'નાણાવટી ચોક · બીઆરટીએસ',
+        true,
+        '#60a5fa',
+        0.22
+      );
+      brtsSign.position.set(-1.72, 3.55, 0);
+      brtsSign.rotation.y = -Math.PI / 2;
+      sh.add(brtsSign);
+      plazaG.add(sh);
+      bodies.push(this.physics.addStaticBox(sx, 1.6, sz, 1.65, 1.6, 5.6, syaw));
+    }
+
+    // Arterial Overhead Gantry north of Nanavati Chowk spanning 150 Feet Ring Road dual carriageways
+    const gx = -2454.5;
+    const gz = -1178.0;
+    const gyaw = 0.145;
+    const gantry = new THREE.Group();
+    gantry.position.set(gx, 0, gz);
+    gantry.rotation.y = gyaw;
+    const gb = new PartBatcher();
+    gb.add(new THREE.CylinderGeometry(0.32, 0.4, 6.8, 10), this.darkSteelMat, -15.4, 3.4, 0);
+    gb.add(new THREE.CylinderGeometry(0.32, 0.4, 6.8, 10), this.darkSteelMat, 15.4, 3.4, 0);
+    gb.add(new THREE.BoxGeometry(31.6, 0.65, 0.65), this.darkSteelMat, 0, 6.65, 0);
+    gb.flushInto(gantry);
+    const gantrySign = this.createSignBoard(
+      14.5,
+      2.1,
+      '150 FEET RING ROAD · NANAVATI CHOWK',
+      '૧૫૦ ફૂટ રીંગ રોડ · નાણાવટી ચોક',
+      true,
+      '#e7af5d',
+      0.34
+    );
+    gantrySign.position.set(0, 6.65, 0);
+    gantry.add(gantrySign);
+    plazaG.add(gantry);
+
+    pBatch.flushInto(plazaG);
+    buildingsGroup.add(plazaG);
+
+    // C. Sterling Hospital, Rajkot (OSM footprint -67881821527911 at (-2508.1, -1190.9))
+    const hosp = this.findBuilding(chunk, -67881821527911);
+    const hbox = hosp
+      ? this.getRingAngle(hosp.ring)
+      : { cx: -2508.1, cz: -1190.9, lenX: 46, lenZ: 44, angle: 0.08 };
+    const hw = Math.min(48, Math.max(30, hbox.lenX));
+    const hd = Math.min(46, Math.max(28, hbox.lenZ));
+    // Align hospital building cleanly with 150 Feet Ring Road (+X local faces East toward Ring Road)
+    const hYaw = 0.09;
+    const hG = new THREE.Group();
+    hG.position.set(hbox.cx, 0, hbox.cz);
+    hG.rotation.y = hYaw;
+    const hBatch = new PartBatcher();
+
+    hBatch.add(new THREE.BoxGeometry(hw, 20.0, hd), this.hospitalWhiteMat, 0, 10.0, 0);
+    // Floor-by-floor clinical glass curtain bands & vertical mullions on all 4 facades
+    for (let fy = 2.2; fy <= 17.5; fy += 3.95) {
+      hBatch.add(new THREE.BoxGeometry(hw + 0.35, 2.15, hd * 0.82), this.glassMat, 0, fy, 0);
+      hBatch.add(new THREE.BoxGeometry(hw * 0.82, 2.15, hd + 0.35), this.glassMat, 0, fy, 0);
+    }
+    for (let fy = 4.0; fy <= 19.8; fy += 3.95) {
+      hBatch.add(new THREE.BoxGeometry(hw + 0.9, 0.55, hd + 0.9), this.hospitalWhiteMat, 0, fy, 0);
+    }
+    for (const mx of [-hw * 0.25, 0, hw * 0.25]) {
+      hBatch.add(new THREE.BoxGeometry(0.45, 19.4, hd + 0.6), this.darkSteelMat, mx, 9.7, 0);
+    }
+    for (const mz of [-hd * 0.25, 0, hd * 0.25]) {
+      hBatch.add(new THREE.BoxGeometry(hw + 0.6, 19.4, 0.45), this.darkSteelMat, 0, 9.7, mz);
+    }
+    hBatch.add(new THREE.BoxGeometry(hw + 0.8, 0.95, hd + 0.8), this.brtsBlueMat, 0, 19.8, 0);
+    // East emergency ambulance portico facing 150 Feet Ring Road (+X local)
+    hBatch.add(new THREE.BoxGeometry(4.8, 0.5, 14.0), this.hospitalWhiteMat, hw * 0.5 + 2.4, 4.4, 0);
+    for (const pzOff of [-5.8, 5.8]) {
+      hBatch.add(new THREE.CylinderGeometry(0.24, 0.28, 4.4, 8), this.darkSteelMat, hw * 0.5 + 4.3, 2.2, pzOff);
+    }
+    // Backlit Medical Cross on East facade
+    hBatch.add(new THREE.BoxGeometry(0.35, 3.8, 1.2), this.medicalCrossMat, hw * 0.5 + 0.55, 15.8, 0);
+    hBatch.add(new THREE.BoxGeometry(0.35, 1.2, 3.8), this.medicalCrossMat, hw * 0.5 + 0.55, 15.8, 0);
+    hBatch.flushInto(hG);
+
+    const hospSignE = this.createSignBoard(
+      16.0,
+      2.4,
+      'STERLING HOSPITAL · EMERGENCY',
+      'સ્ટર્લિંગ હોસ્પિટલ · રાજકોટ',
+      true,
+      '#60a5fa',
+      0.38
+    );
+    hospSignE.position.set(hw * 0.48, 21.4, 0);
+    hospSignE.rotation.y = Math.PI / 2;
+    const hospSignS = this.createSignBoard(
+      14.0,
+      2.2,
+      'STERLING HOSPITAL',
+      'સ્ટર્લિંગ હોસ્પિટલ',
+      true,
+      '#60a5fa',
+      0.38
+    );
+    hospSignS.position.set(0, 21.4, hd * 0.48);
+    hG.add(hospSignE, hospSignS);
+    buildingsGroup.add(hG);
+
+    const farHosp = new THREE.Mesh(new THREE.BoxGeometry(hw, 20.2, hd), this.hospitalWhiteMat);
+    farHosp.position.set(hbox.cx, 10.1, hbox.cz);
+    farHosp.rotation.y = hYaw;
+    farGroup.add(farHosp);
+    bodies.push(this.physics.addStaticBox(hbox.cx, 10.0, hbox.cz, hw * 0.5, 10.0, hd * 0.5, hYaw));
   }
 }

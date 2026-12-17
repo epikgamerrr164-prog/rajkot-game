@@ -241,6 +241,23 @@ export const RAJKOT_LANDMARKS: RajkotLandmarkDef[] = [
     sourceNote: 'Kalawad Rd commercial parcel 1840408778 (~29×29m principal-axis footprint) in c_-3_1 (procedural recreation).',
   },
   {
+    id: 'nanavati-chowk',
+    name: 'Nanavati Chowk',
+    gujaratiName: 'નાણાવટી ચોક',
+    category: 'junction',
+    x: -2431.6,
+    z: -1034.1,
+    lat: 22.3053,
+    lon: 70.7684,
+    chunkKey: 'c_-3_-2',
+    inStarterArea: false,
+    discoverRadius: 65,
+    replacedBuildingIds: [-187701519197987, -67881821527911],
+    description:
+      'Major 150 Feet Ring Road BRTS junction linking Gandhigram and Girirajnagar beside Sterling Hospital and Wings IVF Medical Hub.',
+    sourceNote: 'OSM Nanavati Chowk roundabout 374237108 (-2431.6, -1034.1) & Sterling Hospital footprint -67881821527911 in c_-3_-2.',
+  },
+  {
     id: 'raiya-circle',
     name: 'Raiya Circle',
     gujaratiName: 'રૈયા ચોકડી',
