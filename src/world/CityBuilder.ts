@@ -11,17 +11,13 @@ import { overlapsNanavatiBrts } from './NanavatiBrtsSite';
 import { InfrastructureBuilder, type InfraLampPlacement } from './InfrastructureBuilder';
 import { FenceColliderIndex, RaceCourseBuilder } from './RaceCourseBuilder';
 import { REPLACED_LANDMARK_BUILDING_IDS } from './LandmarkCatalog';
+import { selectNeighborhoodBuildings } from './NeighborhoodBuildings';
+import type { MapLoader } from './MapLoader';
 import type { ManualWallFeature } from './ManualCorrections';
 
 /**
- * Landmarks-only world mode.
- *
- * The source chunks still carry every Overture/OSM building footprint for the
- * full-city map, routing, landmark host lookups and developer tools, but generic
- * infill buildings are no longer turned into 3D meshes or colliders. Only the
- * Gandhigram player home and the curated major Rajkot places are built.
- *
- * Flip this to `true` to restore the full generic city (about 103k buildings).
+ * Outside the two selected neighborhoods, only curated landmarks render.
+ * The full Overture/OSM dataset remains available to the map and routing.
  */
 const ENABLE_GENERIC_CITY_BUILDINGS = false;
 
@@ -126,7 +122,7 @@ export class CityBuilder {
     mat.customProgramCacheKey = () => `anti_tile_${freq}_${strength}`;
   }
 
-  constructor(scene: THREE.Scene, physics: PhysicsWorld) {
+  constructor(scene: THREE.Scene, physics: PhysicsWorld, private readonly map: MapLoader) {
     this.scene = scene;
     this.physics = physics;
     this.textures = createCityTextures();
@@ -464,16 +460,14 @@ export class CityBuilder {
       utilityPlacements,
       wireSegments
     );
-    const renderedBldgs = ENABLE_GENERIC_CITY_BUILDINGS
-      ? this.buildBuildings(
-          chunk.buildings,
-          roadClearance,
-          buildingsGroup,
-          farGroup,
-          detailGroup,
-          bodies
-        )
-      : 0;
+    const renderedBldgs = this.buildBuildings(
+      ENABLE_GENERIC_CITY_BUILDINGS ? chunk.buildings : selectNeighborhoodBuildings(chunk, this.map),
+      roadClearance,
+      buildingsGroup,
+      farGroup,
+      detailGroup,
+      bodies
+    );
     if (manualWalls.length > 0) {
       this.buildManualWalls(manualWalls, detailGroup, bodies);
     }
@@ -1627,15 +1621,16 @@ export class CityBuilder {
           const pz = pos.getZ(i);
           // Outward-facing horizontal tangent: readable on every facade.
           const horiz = px * norm.getZ(i) - pz * norm.getX(i);
-          uv.setXY(i, horiz / 13.8, py / 14.0);
+          // Avoid wrapping the ground-floor shop/door strip onto upper storeys.
+          uv.setXY(i, horiz / 13.8, (py - b.minHeight) / Math.max(14, depth + 0.05));
         }
       }
       uv.needsUpdate = true;
 
       const bid = Math.abs(b.id);
-      let paletteIdx = bid % 10;
-      if (b.kind === 'commercial' || b.kind === 'office' || b.height >= 17) {
-        paletteIdx = bid % 3 === 0 ? 9 : 1;
+      let paletteIdx = [3, 6, 7][bid % 3];
+      if (b.kind === 'office') {
+        paletteIdx = 1;
       } else if (
         b.amenity === 'museum' ||
         b.amenity === 'temple' ||
@@ -1643,14 +1638,10 @@ export class CityBuilder {
         b.kind === 'public'
       ) {
         paletteIdx = 3;
-      } else if (b.kind === 'shopping_complex' || b.kind === 'retail' || b.kind === 'shop' || b.kind === 'mall') {
+      } else if (['commercial', 'shopping_complex', 'retail', 'shop', 'mall'].includes(b.kind)) {
         paletteIdx = [0, 4, 9][bid % 3];
       } else if (b.kind === 'warehouse' || b.kind === 'industrial') {
         paletteIdx = 8;
-      } else if (b.kind === 'house' || depth < 8.2) {
-        paletteIdx = [3, 6, 7][bid % 3];
-      } else if (b.kind === 'apartments') {
-        paletteIdx = [0, 2, 5, 7][bid % 4];
       }
       buckets[paletteIdx].push(this.ensureStandardAttribs(geo));
       renderedCount++;
@@ -1717,7 +1708,7 @@ export class CityBuilder {
         }
 
         // 3D projecting balconies on multi-story apartments
-        if (!b.buildingPart && isCompactRect && depth >= 7.5 && obb.hx > 3.2 && bid % 2 === 0 && (paletteIdx === 0 || paletteIdx === 2 || paletteIdx === 5 || paletteIdx === 7)) {
+        if (ENABLE_GENERIC_CITY_BUILDINGS && !b.buildingPart && isCompactRect && depth >= 7.5 && obb.hx > 3.2 && bid % 2 === 0 && (paletteIdx === 0 || paletteIdx === 2 || paletteIdx === 5 || paletteIdx === 7)) {
           const floors = Math.min(3, Math.floor((depth - 3.6) / 3.4));
           for (let fl = 1; fl <= floors; fl++) {
             const by = b.minHeight + fl * 3.45;
@@ -1732,7 +1723,7 @@ export class CityBuilder {
         }
 
         // Ground-floor projecting shop awnings on commercial/retail blocks
-        if (!b.buildingPart && isCompactRect && obb.hx > 2.6 && (paletteIdx === 0 || paletteIdx === 2 || paletteIdx === 4 || paletteIdx === 5 || paletteIdx === 9)) {
+        if (ENABLE_GENERIC_CITY_BUILDINGS && !b.buildingPart && isCompactRect && obb.hx > 2.6 && (paletteIdx === 0 || paletteIdx === 2 || paletteIdx === 4 || paletteIdx === 5 || paletteIdx === 9)) {
           awnings.push({
             x: obb.cx + sinR * (obb.hz + 0.65),
             y: b.minHeight + 3.05,
@@ -1746,7 +1737,7 @@ export class CityBuilder {
         // Compound boundary walls, stone pillars & open iron entrance gates (skipping any wall segment touching a road)
         const isResCompound = (paletteIdx === 3 || paletteIdx === 6 || paletteIdx === 7) && obb.hx < 14 && obb.hz < 14 && bid % 3 !== 2;
         const isCivicCompound = (paletteIdx === 1 || paletteIdx === 4 || paletteIdx === 8) && obb.hx < 26 && obb.hz < 26 && bid % 4 === 0;
-        if (!b.buildingPart && isCompactRect && (isResCompound || isCivicCompound)) {
+        if (ENABLE_GENERIC_CITY_BUILDINGS && !b.buildingPart && isCompactRect && (isResCompound || isCivicCompound)) {
           const margin = isCivicCompound ? 2.4 : 1.7;
           const wallOutZ = obb.hz + margin;
           const wallOutX = obb.hx + margin;
@@ -1802,7 +1793,7 @@ export class CityBuilder {
         }
 
         // Commercial parking bays marked cleanly outside shopfront compounds
-        if (!b.buildingPart && (paletteIdx === 0 || paletteIdx === 2 || paletteIdx === 5) && obb.hx > 4.5 && obb.hx < 22 && bid % 3 === 1) {
+        if (ENABLE_GENERIC_CITY_BUILDINGS && !b.buildingPart && (paletteIdx === 0 || paletteIdx === 2 || paletteIdx === 5) && obb.hx > 4.5 && obb.hx < 22 && bid % 3 === 1) {
           const pxBase = obb.cx + sinR * (obb.hz + 2.5);
           const pzBase = obb.cz + cosR * (obb.hz + 2.5);
           if (!clearance.overlapsRoad(pxBase, pzBase, 1.5)) {

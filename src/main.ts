@@ -104,7 +104,7 @@ async function initGame(): Promise<void> {
   // 3. Core Systems
   const physics = new PhysicsWorld();
   const mapLoader = new MapLoader();
-  const cityBuilder = new CityBuilder(scene, physics);
+  const cityBuilder = new CityBuilder(scene, physics, mapLoader);
   await cityBuilder.loadGeographicTerrain();
   const playerHome = new GandhigramHome(scene, physics);
   registerRestrictedCompoundZone((x, z) => playerHome.isInsideCompound(x, z));

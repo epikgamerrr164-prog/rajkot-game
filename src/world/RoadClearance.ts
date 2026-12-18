@@ -25,9 +25,9 @@ const CELL = 64;
 export class RoadClearance {
   private cells = new Map<string, Segment[]>();
 
-  constructor(roads: readonly ClearanceRoad[]) {
+  constructor(roads: readonly ClearanceRoad[], includePedestrianWays = false) {
     for (const road of roads) {
-      if (road.bridge || ['footway', 'path', 'pedestrian', 'cycleway'].includes(road.highway)) continue;
+      if (road.bridge || (!includePedestrianWays && ['footway', 'path', 'pedestrian', 'cycleway'].includes(road.highway))) continue;
       for (let i = 1; i < road.points.length; i++) {
         const segment = { road, a: road.points[i - 1], b: road.points[i], width: road.width };
         const pad = road.width / 2 + 3;

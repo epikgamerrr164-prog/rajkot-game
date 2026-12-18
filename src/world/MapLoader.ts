@@ -152,15 +152,12 @@ export class MapLoader {
       [-228878670782008, -2466.0, -790.6],
       [-260260675798258, -2469.4, -694.8],
     ];
-    const isHomeZoneCleared =
-      deletedIds.has(-230437753908555) && deletedIds.has(-14026954036667);
     this.overviewBuildingCount = blocks.length;
     for (const rect of blocks) {
       if (!rect || rect.length < 4) continue;
       const [cx, cz, hx, hz] = rect;
       if (
         (deletedIds.has(1581853619) && Math.abs(cx - -2119.41) < 1 && Math.abs(cz - -978.945) < 1) ||
-        (isHomeZoneCleared && cx >= -2180 && cx <= -2065 && cz >= -1062 && cz <= -908) ||
         removedOverviewRects.some(
           ([id, rx, rz]) => deletedIds.has(id) && Math.abs(cx - rx) < 0.3 && Math.abs(cz - rz) < 0.3
         )

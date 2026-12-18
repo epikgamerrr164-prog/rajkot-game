@@ -237,3 +237,22 @@ inventory (OSM + Google Maps reference, game-metre coordinates), the road
 network, what exists in the build today, what is missing, chunk-coverage
 findings F1–F5, and every approximation — written **before** any code change,
 per the staged plan (1 layout/roads, 2 structures, 3 activity/audio/optimisation).
+
+### Surrounding buildings and Gandhigram
+
+- Renders **175** mapped footprints within roughly 235 m of the player’s
+  Gandhigram home and **292** around the north, east, south and west sides of
+  Race Course. The Race Course frontage extends roughly 160 m beyond the
+  perimeter roads. The home compound, driveway, mapped roads and paths, parks
+  and sports grounds are excluded from infill.
+- Google Maps satellite views of [Gandhigram](https://www.google.com/maps/@22.30517,70.77125,425m/data=!3m1!1e3)
+  and [Race Course](https://www.google.com/maps/@22.3028,70.78915,1700m/data=!3m1!1e3)
+  were used as visual references. Shipped geometry uses the existing OSM and
+  Overture footprint data and its height/roof estimates. Façades, roof details
+  and shop signs are representative; individual properties were not surveyed.
+- Buildings use the existing chunk LOD, batched façade meshes and
+  proximity-based physics. The road clearance check includes adjoining chunks.
+  Removed 19 earlier bulk deletions near the home after checking their source
+  footprints against the driveway and surrounding roads.
+- In-game captures: [Gandhigram](screenshots/gandhigram-neighborhood.jpeg) and
+  [Race Course](screenshots/race-course-perimeter-buildings.jpeg).
