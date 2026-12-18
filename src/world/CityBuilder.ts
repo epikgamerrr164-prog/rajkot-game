@@ -11,7 +11,7 @@ import { overlapsNanavatiBrts } from './NanavatiBrtsSite';
 import { InfrastructureBuilder, type InfraLampPlacement } from './InfrastructureBuilder';
 import { FenceColliderIndex, RaceCourseBuilder } from './RaceCourseBuilder';
 import { REPLACED_LANDMARK_BUILDING_IDS } from './LandmarkCatalog';
-import { selectNeighborhoodBuildings } from './NeighborhoodBuildings';
+import { inGandhigramCore, selectNeighborhoodBuildings } from './NeighborhoodBuildings';
 import type { MapLoader } from './MapLoader';
 import type { ManualWallFeature } from './ManualCorrections';
 
@@ -1708,7 +1708,11 @@ export class CityBuilder {
         }
 
         // 3D projecting balconies on multi-story apartments
-        if (ENABLE_GENERIC_CITY_BUILDINGS && !b.buildingPart && isCompactRect && depth >= 7.5 && obb.hx > 3.2 && bid % 2 === 0 && (paletteIdx === 0 || paletteIdx === 2 || paletteIdx === 5 || paletteIdx === 7)) {
+        const residentialFront = inGandhigramCore(obb.cx, obb.cz)
+          && ['house', 'apartments', 'residential', 'yes'].includes(b.kind)
+          && area >= 4 * obb.hx * obb.hz * 0.97
+          && !clearance.overlapsRoad(obb.cx + sinR * (obb.hz + 0.45), obb.cz + cosR * (obb.hz + 0.45), 3.2);
+        if ((residentialFront || ENABLE_GENERIC_CITY_BUILDINGS) && !b.buildingPart && isCompactRect && depth >= 7.5 && obb.hx > 3.2 && bid % 2 === 0 && (residentialFront || [0, 2, 5, 7].includes(paletteIdx))) {
           const floors = Math.min(3, Math.floor((depth - 3.6) / 3.4));
           for (let fl = 1; fl <= floors; fl++) {
             const by = b.minHeight + fl * 3.45;

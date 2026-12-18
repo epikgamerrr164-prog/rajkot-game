@@ -7,6 +7,10 @@ import { RoadClearance, type ClearanceRoad } from './RoadClearance';
 type Point = readonly [number, number];
 
 const HOME_RADIUS = 235;
+// Work extent around the home and Nanavati approach, not an administrative boundary.
+export function inGandhigramCore(x: number, z: number): boolean {
+  return x >= -2520 && x <= -1930 && z >= -1420 && z <= -880;
+}
 const RACE_COURSE_FRONTAGE_DEPTH = 160;
 const footprintEdge: ClearanceRoad = { points: [], width: 0, highway: '' };
 
@@ -64,7 +68,7 @@ export function selectNeighborhoodBuildings(chunk: OsmChunk, map: MapLoader): Bu
 
     const x = ring.reduce((sum, p) => sum + p[0], 0) / ring.length;
     const z = ring.reduce((sum, p) => sum + p[1], 0) / ring.length;
-    const nearHome = Math.hypot(x - home.x, z - home.z) <= HOME_RADIUS;
+    const nearHome = inGandhigramCore(x, z) || Math.hypot(x - home.x, z - home.z) <= HOME_RADIUS;
     const nearRaceCourse = x >= -715 && x <= 178 && z >= -1445 && z <= -50 &&
       raceCourseBoundary.some((a, i) => distanceToEdge([x, z], a, raceCourseBoundary[(i + 1) % raceCourseBoundary.length]) <= RACE_COURSE_FRONTAGE_DEPTH);
     if (!nearHome && !nearRaceCourse) return false;

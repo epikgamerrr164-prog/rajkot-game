@@ -16,6 +16,7 @@ export class MinimapAndNav {
   private readonly ctx: CanvasRenderingContext2D;
   private readonly mapLoader: MapLoader;
   private readonly scene: THREE.Scene;
+  private readonly hospitals: NavTarget[];
 
   private target: NavTarget | null = null;
   private route: [number, number][] = [];
@@ -30,6 +31,7 @@ export class MinimapAndNav {
     this.ctx = canvas.getContext('2d')!;
     this.mapLoader = mapLoader;
     this.scene = scene;
+    this.hospitals = mapLoader.getPois().filter(poi => poi.category === 'hospital');
 
     // 3D GPS Route ribbon in world space
     const lineGeo = new THREE.BufferGeometry();
@@ -237,6 +239,20 @@ export class MinimapAndNav {
     }
 
     // 5. Shops & Parked Vehicles
+    for (const hospital of this.hospitals) {
+      const x = (hospital.x - px) * scale;
+      const z = (hospital.z - pz) * scale;
+      if (x * x + z * z > (clipR - 6) ** 2) continue;
+      ctx.save();
+      ctx.translate(x, z);
+      ctx.rotate(-headingRad);
+      ctx.fillStyle = '#263747';
+      ctx.fillRect(-5, -5, 10, 10);
+      ctx.fillStyle = '#b7e5ff';
+      ctx.fillRect(-3.5, -1, 7, 2);
+      ctx.fillRect(-1, -3.5, 2, 7);
+      ctx.restore();
+    }
     for (const s of this.shops) {
       const sx = (s.x - px) * scale;
       const sz = (s.z - pz) * scale;
