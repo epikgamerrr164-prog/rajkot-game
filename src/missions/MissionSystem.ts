@@ -24,14 +24,14 @@ export class MissionSystem {
   };
 
   private onToast: (msg: string) => void;
-  private onReward?: (rupees: number) => void;
+  private onReward?: (rupees: number, missionId: string) => void;
   private pulseTime = 0;
 
   constructor(
     scene: THREE.Scene,
     nav: MinimapAndNav,
     onToast: (msg: string) => void,
-    onReward?: (rupees: number) => void
+    onReward?: (rupees: number, missionId: string) => void
   ) {
     this.scene = scene;
     this.nav = nav;
@@ -165,6 +165,14 @@ export class MissionSystem {
   public startMission(id: string, playerX: number, playerZ: number): void {
     const m = this.missions.find((x) => x.id === id);
     if (!m) return;
+    if (this.state.completedIds.has(m.id)) {
+      this.onToast(`${m.title} is already completed — reward already paid`);
+      return;
+    }
+    if (this.state.active) {
+      this.onToast('Finish or cancel your current mission first');
+      return;
+    }
     this.state.active = m;
     this.state.waypointIndex = 0;
     this.state.timeRemaining = m.timeLimitSec ?? 0;
@@ -209,11 +217,12 @@ export class MissionSystem {
     if (dist <= (wp.radius ?? 16)) {
       this.state.waypointIndex++;
       if (this.state.waypointIndex >= m.waypoints.length) {
+        const alreadyPaid = this.state.completedIds.has(m.id);
         this.state.completedIds.add(m.id);
-        if (m.rewardRupees && this.onReward) {
-          this.onReward(m.rewardRupees);
+        if (!alreadyPaid && m.rewardRupees && this.onReward) {
+          this.onReward(m.rewardRupees, m.id);
         }
-        this.onToast(`★ ${m.rewardText}`);
+        this.onToast(alreadyPaid ? `${m.title} repeated — no extra reward` : `★ ${m.rewardText}`);
         this.cancelMission(playerX, playerZ);
       } else {
         const nextWp = m.waypoints[this.state.waypointIndex];

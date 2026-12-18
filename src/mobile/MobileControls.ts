@@ -26,6 +26,7 @@ interface ActivePointer {
 
 const ICONS = {
   pause: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.4"/><rect x="14" y="5" width="4" height="14" rx="1.4"/></svg>`,
+  phone: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.8" width="10" height="18.4" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10.5 5.2h3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="12" cy="18.4" r="1" fill="currentColor"/></svg>`,
   camera: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h2.2l1.3-1.8a1.5 1.5 0 0 1 1.2-.6h1.6a1.5 1.5 0 0 1 1.2.6L15.3 6h2.2A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5v-8Z" fill="none" stroke="currentColor" stroke-width="1.9"/><circle cx="12" cy="12.5" r="3.4" fill="none" stroke="currentColor" stroke-width="1.9"/></svg>`,
   jump: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5 6.5 10.5h3.5V16h4v-5.5h3.5L12 4.5Z"/><path d="M5.5 19.5c3.8-1.4 9.2-1.4 13 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`,
   sprint: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 3.5 6 13.5h5.2L9.8 20.5l8.2-10.5h-5.3l.8-6.5Z"/></svg>`,
@@ -57,6 +58,7 @@ const WIDGET_LABELS: Record<string, string> = {
   world: 'Interact',
   camera: 'Camera',
   pause: 'Pause',
+  phone: 'Smartphone',
   gas: 'Accelerator',
   brake: 'Brake',
   reverse: 'Reverse',
@@ -133,6 +135,7 @@ export class MobileControls {
 
       <div class="mc-top-right">
         <button type="button" class="mc-btn mc-btn-sm" data-action="camera" data-widget="camera" aria-label="Switch camera">${ICONS.camera}</button>
+        <button type="button" class="mc-btn mc-btn-sm" data-action="phone" data-widget="phone" aria-label="Smartphone">${ICONS.phone}</button>
         <button type="button" class="mc-btn mc-btn-sm" data-action="pause" data-widget="pause" aria-label="Pause">${ICONS.pause}</button>
       </div>
 

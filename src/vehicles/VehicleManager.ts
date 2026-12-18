@@ -249,7 +249,7 @@ export class VehicleManager {
 
   public setActiveFuel(fuel: number): void {
     if (this.activeVehicle) {
-      this.vehicleFuel.set(this.activeVehicle, THREE.MathUtils.clamp(fuel, 8, 100));
+      this.vehicleFuel.set(this.activeVehicle, THREE.MathUtils.clamp(fuel, 0, 100));
     }
   }
 
@@ -1284,7 +1284,7 @@ export class VehicleManager {
       v.vehicle.setBrake(v.brakeForce * 0.4, wi);
     }
     if (typeof fuel === 'number') {
-      this.vehicleFuel.set(v, THREE.MathUtils.clamp(fuel, 5, 100));
+      this.vehicleFuel.set(v, THREE.MathUtils.clamp(fuel, 0, 100));
     }
     v.meshGroup.position.set(x, y, z);
     v.meshGroup.quaternion.set(
@@ -1413,8 +1413,9 @@ export class VehicleManager {
         (speedKmh >= active.topSpeedKmh && rawThrottle > 0) ||
         (isReversing && Math.abs(forwardSpeed) * 3.6 >= 25);
 
+      const currentFuel = this.vehicleFuel.get(active) ?? 100;
       let force = 0;
-      if (!isBraking && !maxReached) {
+      if (!isBraking && !maxReached && currentFuel > 0) {
         force = active.throttleState * active.engineForce * (isReversing ? 0.5 : gearbox.torqueScale);
       }
 
@@ -1458,13 +1459,13 @@ export class VehicleManager {
       const skid = active.vehicle.wheelInfos.some(w => w.raycastResult.hasHit && w.skidInfo < 0.75);
       if (speedKmh > 12 && skid) this.sound.playSkid(Math.min(1, speedKmh / 60));
 
-      let fuel = this.vehicleFuel.get(active) ?? 92;
-      if (Math.abs(rawThrottle) > 0.08) {
-        fuel = Math.max(8, fuel - dt * 0.16);
-      } else {
-        fuel = Math.min(100, fuel + dt * 0.02);
+      // Distance-based consumption: an empty tank cannot accelerate, and fuel
+      // no longer regenerates while coasting.
+      if (currentFuel > 0) {
+        const travelled = Math.abs(forwardSpeed) * dt;
+        const idleBurn = Math.abs(rawThrottle) > 0.08 ? dt * 0.015 : 0;
+        this.vehicleFuel.set(active, Math.max(0, currentFuel - travelled * 0.011 - idleBurn));
       }
-      this.vehicleFuel.set(active, fuel);
 
       this.lastBraking = isBraking;
       this.lastReversing = isReversing;

@@ -23,6 +23,8 @@ export type BindableAction =
   | 'map'
   | 'missions'
   | 'wardrobe'
+  | 'phone'
+  | 'service'
   | 'debug';
 
 export type KeyBindings = Record<BindableAction, string>;
@@ -43,6 +45,8 @@ export const DEFAULT_KEY_BINDINGS: KeyBindings = {
   map: 'KeyM',
   missions: 'KeyJ',
   wardrobe: 'KeyK',
+  phone: 'KeyP',
+  service: 'KeyE',
   debug: 'F3',
 };
 
@@ -62,6 +66,8 @@ export const ACTION_LABELS: Record<BindableAction, { en: string; gu: string }> =
   map: { en: 'Full City Map', gu: 'શહેરનો નકશો' },
   missions: { en: 'Missions Journal', gu: 'મિશન યાદી' },
   wardrobe: { en: 'Character & Outfit', gu: 'પાત્ર અને પોશાક' },
+  phone: { en: 'Smartphone · Jobs & Wallet', gu: 'સ્માર્ટફોન · કામ અને વોલેટ' },
+  service: { en: 'Refuel / Repair / Wash', gu: 'ઇંધણ / સમારકામ / ધોવા' },
   debug: { en: 'Developer Debug HUD', gu: 'ડેવલપર માહિતી' },
 };
 

@@ -1,5 +1,8 @@
 import type { WeatherType } from '../environment/WeatherSystem';
 import type { OutfitColors } from '../player/OutfitConfig';
+import type { EconomySnapshot } from '../economy/Economy';
+import type { JobSnapshot } from '../jobs/JobSystem';
+import type { VehicleServicesSnapshot } from '../economy/VehicleServices';
 
 export type SaveSlotId = 'autosave' | 'slot1' | 'slot2' | 'slot3';
 
@@ -45,6 +48,10 @@ export interface RajkotSaveData {
   waypoint: { x: number; z: number; label: string } | null;
   expanded10km: boolean;
   outfit?: OutfitColors;
+  /** Optional so saves written before the economy update still load. */
+  economy?: EconomySnapshot;
+  jobs?: JobSnapshot;
+  vehicleServices?: VehicleServicesSnapshot;
 }
 
 export interface SaveSlotSummary {

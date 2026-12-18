@@ -6,7 +6,11 @@ export interface ShopItem {
   name: string;
   price: number;
   description: string;
-  effect: 'sprint_boost' | 'vehicle_tune' | 'monsoon_gear' | 'souvenir';
+  effect: 'sprint_boost' | 'vehicle_tune' | 'monsoon_gear' | 'souvenir' | 'food' | 'drink' | 'clothing' | 'accessory';
+  /** Health restored when a food or drink item is consumed. */
+  nutrition?: number;
+  /** Stamina restored when a food or drink item is consumed. */
+  stamina?: number;
 }
 
 export interface CityShop {
@@ -77,6 +81,24 @@ export class ShopSystem {
             price: 180,
             description: 'Collectible Rajkot city souvenir.',
             effect: 'souvenir',
+          },
+          {
+            id: 'vada-pav',
+            name: 'Rajkot Vada Pav',
+            price: 60,
+            description: 'Fresh vada pav. Restores 28 health when eaten.',
+            effect: 'food',
+            nutrition: 28,
+            stamina: 10,
+          },
+          {
+            id: 'nimbu-pani',
+            name: 'Nimbu Pani',
+            price: 25,
+            description: 'Sweet lime cooler. Restores 12 health and 18 stamina.',
+            effect: 'drink',
+            nutrition: 12,
+            stamina: 18,
           },
         ],
       },
@@ -155,6 +177,20 @@ export class ShopSystem {
             price: 280,
             description: 'Rare local craft collectible.',
             effect: 'souvenir',
+          },
+          {
+            id: 'cotton-kurta',
+            name: 'Kathiyawadi Cotton Kurta',
+            price: 450,
+            description: 'Light cotton kurta for Rajkot summers. Kept in your bag.',
+            effect: 'clothing',
+          },
+          {
+            id: 'sunglasses',
+            name: 'Sitaram Nagar Sunglasses',
+            price: 220,
+            description: 'Polarised sunglasses for bright afternoons. Kept in your bag.',
+            effect: 'accessory',
           },
         ],
       },

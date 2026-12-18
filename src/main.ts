@@ -22,6 +22,11 @@ import { HUD, type HUDMissionEntry, type PauseSection, type UIMode } from './ui/
 import { SoundEngine } from './audio/SoundEngine';
 import { WeatherSystem } from './environment/WeatherSystem';
 import { ShopSystem } from './world/ShopSystem';
+import { ServiceStations } from './world/ServiceStations';
+import { Economy } from './economy/Economy';
+import { VehicleServices } from './economy/VehicleServices';
+import { JobSystem } from './jobs/JobSystem';
+import { Smartphone, type PhoneTab, type PhoneViewData } from './ui/Smartphone';
 import { SaveSystem, type RajkotSaveData, type SaveSlotId } from './state/SaveSystem';
 import { LandmarkDiscovery } from './state/LandmarkDiscovery';
 import { OUT_OF_BOUNDS_LANDMARKS, RAJKOT_LANDMARKS } from './world/LandmarkCatalog';
@@ -116,6 +121,9 @@ async function initGame(): Promise<void> {
   const pedestrians = new PedestrianManager(scene, mapLoader, sound);
   pedestrians.setFenceColliders(cityBuilder.fenceColliders);
   const shops = new ShopSystem(scene);
+  const stations = new ServiceStations(scene);
+  const economy = new Economy();
+  const vehicleServices = new VehicleServices();
   const discovery = new LandmarkDiscovery();
   const postPipeline = new PostProcessingPipeline(renderer, scene, camera);
   sound.setVolumes(gameSettings.audio);
@@ -128,12 +136,13 @@ async function initGame(): Promise<void> {
   let vehicles!: VehicleManager;
   let hud!: HUD;
   let devMapTools!: DevMapTools;
-  let rupeeCount = 1250;
+  let jobs!: JobSystem;
+  let phone!: Smartphone;
   let pendingVehicleTune = false;
+  let phoneRefreshTimer = 0;
   let streamerReady = false;
   let leaveHomeObjectiveActive = false;
   let wakeUpTimer = 0;
-  const inventory = new Set<string>();
 
   function getFocusPos(): THREE.Vector3 {
     const activeV = vehicles?.getActiveVehicle?.();
@@ -335,7 +344,10 @@ async function initGame(): Promise<void> {
       homeState: playerHome.getState(),
       timeHours: atmosphere.timeHours,
       weather: weather.current,
-      rupees: rupeeCount,
+      rupees: economy.balance,
+      economy: economy.snapshot(),
+      jobs: jobs.snapshot(),
+      vehicleServices: vehicleServices.snapshot(),
       completedMissions: Array.from(missions.state.completedIds),
       discoveredLandmarks: discovery.getDiscoveredIds(),
       activeMissionId: missions.state.active?.id ?? null,
@@ -357,7 +369,9 @@ async function initGame(): Promise<void> {
   }
 
   async function loadFromData(data: RajkotSaveData, silent = false): Promise<void> {
-    rupeeCount = data.rupees ?? 1250;
+    economy.restore(data.economy ?? { rupees: data.rupees ?? 1250 });
+    vehicleServices.restore(data.vehicleServices);
+    jobs.restore(data.jobs);
     atmosphere.setTimeHours(data.timeHours ?? 10.5);
     weather.setWeather(data.weather ?? 'clear');
     missions.setCompletedIds(data.completedMissions ?? []);
@@ -409,10 +423,11 @@ async function initGame(): Promise<void> {
       player.setActive(true);
       player.restorePose(data.player.x, data.player.y, data.player.z, data.player.yaw);
     }
+    const focusAfterLoad = getFocusPos();
     if (data.waypoint) {
-      const f = getFocusPos();
-      nav.setDestination({ name: data.waypoint.label, x: data.waypoint.x, z: data.waypoint.z }, f.x, f.z);
+      nav.setDestination({ name: data.waypoint.label, x: data.waypoint.x, z: data.waypoint.z }, focusAfterLoad.x, focusAfterLoad.z);
     }
+    jobs.resumeNavigation(focusAfterLoad.x, focusAfterLoad.z);
     hud.setMissions(buildMissionEntries());
     setGameMode('playing');
     if (!silent) hud.showToast(`Loaded save (${data.locationName || 'Rajkot'})`);
@@ -475,10 +490,144 @@ async function initGame(): Promise<void> {
     hud?.showToast('Arrived at Shanti Nivas · Gandhigram');
   }
 
+  function phoneVehicleId(): string {
+    return vehicles.getActiveVehicle()?.id ?? 'car-hatch';
+  }
+
+  function serviceCost(kind: 'fuel' | 'repair' | 'clean'): number {
+    const id = phoneVehicleId();
+    if (kind === 'repair') return vehicleServices.repairCost(id);
+    if (kind === 'clean') return vehicleServices.cleanCost(id);
+    const poses = vehicles.getPlayerVehiclePoses();
+    const fuel = poses[id]?.fuel ?? 100;
+    return Math.ceil(Math.max(0, 100 - fuel) * 2.5);
+  }
+
+  function buildPhoneData(focus: THREE.Vector3): PhoneViewData {
+    const id = phoneVehicleId();
+    const poses = vehicles.getPlayerVehiclePoses();
+    const active = vehicles.getActiveVehicle();
+    const vehicle = {
+      id,
+      label: active?.label ?? (id === 'bike-sport' ? 'Street Naked 390' : 'Rajkot Compact (Hatch)'),
+      fuel: active ? vehicles.getActiveFuel() : poses[id]?.fuel ?? 100,
+      condition: vehicleServices.get(id).condition,
+      cleanliness: vehicleServices.get(id).cleanliness,
+      tuned: economy.getItemCount('engine-tune-installed') > 0,
+    };
+    const route = nav.getRoute();
+    let routeLength = 0;
+    for (let i = 1; i < route.length; i += 1) {
+      routeLength += Math.hypot(route[i][0] - route[i - 1][0], route[i][1] - route[i - 1][1]);
+    }
+    const station = stations.getNearby(focus.x, focus.z);
+    return {
+      time: atmosphere.getFormattedTime(),
+      rupees: economy.balance,
+      level: economy.level,
+      xp: economy.experience,
+      achievements: economy.getAchievements(),
+      transactions: economy.getTransactions(),
+      inventory: economy.getInventory(),
+      offers: jobs.getOffers(),
+      activeJob: jobs.getActiveJob(),
+      stats: jobs.getStats(),
+      messages: jobs.getMessages(),
+      destination: nav.getDestination(),
+      routeLength,
+      vehicle,
+      atHome: playerHome.isInsideCompound(focus.x, focus.z, 0),
+      nearService: station?.kind ?? null,
+      serviceCost: station ? serviceCost(station.kind) : 0,
+    };
+  }
+
+  function openPhone(tab?: PhoneTab): void {
+    if (!phone) return;
+    const focus = getFocusPos();
+    phone.show(buildPhoneData(focus), tab);
+    hud.openSection('phone', false);
+    syncInputLock();
+  }
+
+  function consumeInventoryItem(id: string): void {
+    const item = shops.getShops().flatMap((s) => s.items).find((i) => i.id === id);
+    if (!item || (item.effect !== 'food' && item.effect !== 'drink')) {
+      hud.showToast(`${id} is stored in your bag`);
+      return;
+    }
+    if (!economy.consumeItem(id)) {
+      hud.showToast(`No ${item.name} left in your bag`);
+      return;
+    }
+    player.setVitals(
+      Math.min(100, player.getHealth() + (item.nutrition ?? 0)),
+      Math.min(100, player.getStamina() + (item.stamina ?? 0))
+    );
+    sound.playShopChime();
+    hud.showToast(`Ate ${item.name} · Health ${player.getHealth()} · Stamina ${player.getStamina()}`);
+    if (phone?.isVisible()) openPhone('wallet');
+  }
+
+  function useService(kind: 'fuel' | 'repair' | 'clean'): void {
+    const focus = getFocusPos();
+    const station = stations.getNearby(focus.x, focus.z);
+    if (!station || station.kind !== kind) {
+      hud.showToast(`No ${kind} station nearby — drive to a marked service point`);
+      return;
+    }
+    const active = vehicles.getActiveVehicle();
+    if (!active) {
+      hud.showToast('Enter your personal vehicle before using this service');
+      return;
+    }
+    const cost = serviceCost(kind);
+    if (cost <= 0) {
+      hud.showToast(kind === 'fuel' ? 'Tank is already full' : kind === 'repair' ? 'Vehicle is in perfect condition' : 'Vehicle is already clean');
+      return;
+    }
+    if (!economy.debit(cost, 'service', `${station.name} · ${kind}`)) {
+      hud.showToast(`Need ₹${cost} for this service`);
+      return;
+    }
+    if (kind === 'fuel') vehicles.setActiveFuel(100);
+    else if (kind === 'repair') vehicleServices.repair(active.id);
+    else vehicleServices.clean(active.id);
+    sound.playShopChime();
+    hud.showToast(`Paid ₹${cost} at ${station.name} · ${kind === 'fuel' ? 'Tank full' : kind === 'repair' ? 'Condition restored' : 'Vehicle washed'}`);
+    if (phone?.isVisible()) openPhone('vehicle');
+  }
+
+  function useNearbyService(): void {
+    const focus = getFocusPos();
+    const station = stations.getNearby(focus.x, focus.z);
+    if (!station) {
+      hud.showToast('No service station nearby — look for the amber fuel, blue repair or teal wash marker');
+      return;
+    }
+    useService(station.kind);
+  }
+
+  function sleepAtHome(): void {
+    const focus = getFocusPos();
+    if (!playerHome.isInsideCompound(focus.x, focus.z, 0)) {
+      hud.showToast('Sleep is only available at Shanti Nivas');
+      return;
+    }
+    atmosphere.setTimeHours((atmosphere.timeHours + 8) % 24);
+    player.setVitals(100, 100);
+    wakeUpTimer = 1.1;
+    hud.showToast('Slept at home · Health and stamina fully restored');
+    openPhone('home');
+  }
+
   async function startNewGameAtHome(): Promise<void> {
     setGameMode('loading');
     hud.setLoadingProgress(0.82, 'Preparing Shanti Nivas · Gandhigram...');
     discovery.reset();
+    economy.reset();
+    vehicleServices.reset();
+    jobs.restore(null);
     interactiveMap?.setDiscoveredIds([]);
     hud?.setDiscoveredLandmarks([]);
     if (vehicles.getActiveVehicle()) {
@@ -504,13 +653,17 @@ async function initGame(): Promise<void> {
     leaveHomeObjectiveActive = true;
     hud.setMissions(buildMissionEntries());
     setGameMode('playing');
-    hud.showToast('8:00 AM · Welcome home to Shanti Nivas, Gandhigram! Head downstairs to leave home.');
+    hud.showToast('8:00 AM · Welcome home! ₹5,000 in your wallet · Press [P] for jobs.');
+    hud.showToast('New jobs available in the smartphone · Food, Taxi & Courier.');
   }
 
   /** Free Roam now begins at the player's home instead of Race Course. */
   async function startFreeRoamAtHome(): Promise<void> {
     setGameMode('loading');
     hud.setLoadingProgress(0.82, 'Preparing Shanti Nivas · Gandhigram...');
+    economy.reset();
+    vehicleServices.reset();
+    jobs.restore(null);
     if (vehicles.getActiveVehicle()) {
       vehicles.tryToggleVehicle(player.getPosition());
     }
@@ -680,28 +833,40 @@ async function initGame(): Promise<void> {
       hud.showToast('Save slot deleted');
     },
     onBuyShopItem: (_shop, item) => {
-      if (rupeeCount < item.price) {
-        hud.showToast(`Need ₹${item.price} — complete missions to earn Rupees!`);
+      if (!economy.debit(item.price, 'shop', item.name)) {
+        hud.showToast(`Need ₹${item.price} — earn money from jobs and missions`);
         return false;
       }
-      rupeeCount -= item.price;
-      inventory.add(item.id);
+      economy.addItem(item.id, 1);
       sound.playShopChime();
       if (item.effect === 'sprint_boost') {
         player.setSprintBoost(true);
         hud.showToast(`Bought ${item.name}! Sprint Speed boosted +20%`);
       } else if (item.effect === 'vehicle_tune') {
         const tuned = vehicles.tuneActiveVehicle();
+        economy.addItem('engine-tune-installed', 1);
         if (tuned) {
           hud.showToast(`Tuned ${tuned}! +18% Engine Power & +20 km/h Top Speed`);
         } else {
           pendingVehicleTune = true;
           hud.showToast(`Bought ${item.name}! Applied automatically on entering a vehicle`);
         }
+      } else if (item.effect === 'food' || item.effect === 'drink') {
+        player.setVitals(
+          Math.min(100, player.getHealth() + (item.nutrition ?? 0)),
+          Math.min(100, player.getStamina() + (item.stamina ?? 0))
+        );
+        hud.showToast(`Bought ${item.name} · Eat from Wallet in your smartphone to restore health`);
       } else {
-        hud.showToast(`Bought ${item.name} for ₹${item.price}`);
+        hud.showToast(`Bought ${item.name} for ₹${item.price} · Stored in your smartphone bag`);
       }
       return true;
+    },
+    onOpenPhone: () => {
+      openPhone();
+    },
+    onPhoneVisibility: (open) => {
+      if (!open && phone?.isVisible()) phone.hide();
     },
     onModalStateChanged: () => {
       if (uiMode === 'playing' || uiMode === 'paused') {
@@ -716,6 +881,71 @@ async function initGame(): Promise<void> {
       const mc = ensureMobileControls();
       setGameMode('playing');
       mc.openCustomizer(Boolean(vehicles.getActiveVehicle()));
+      syncInputLock();
+    },
+  });
+
+  phone = new Smartphone(hud.getPhoneMount(), {
+    onAcceptJob: (id) => {
+      const p = getFocusPos();
+      jobs.accept(id, p.x, p.z);
+      openPhone('jobs');
+    },
+    onCancelJob: () => {
+      const p = getFocusPos();
+      jobs.cancel(p.x, p.z);
+      openPhone('jobs');
+    },
+    onRefreshJobs: () => {
+      jobs.refresh(true);
+      hud.showToast('New job offers generated from Rajkot roads');
+      openPhone('jobs');
+    },
+    onOpenMap: () => {
+      const p = getFocusPos();
+      hud.openSection('map', false);
+      interactiveMap.open(p.x, p.z, vehicles.getVehicles(), nav.getDestination(), nav.getRoute());
+    },
+    onNavigateHome: () => {
+      phone.hide();
+      hud.closeAllModals(false);
+      void navigateHome();
+    },
+    onFastTravelHome: () => {
+      phone.hide();
+      hud.closeAllModals(false);
+      void fastTravelHome();
+    },
+    onRecoverVehicles: () => recoverPersonalVehicles(),
+    onSleep: () => sleepAtHome(),
+    onSaveAtHome: () => {
+      if (!playerHome.isInsideCompound(getFocusPos().x, getFocusPos().z, 0)) {
+        hud.showToast('Return to Shanti Nivas to save at home');
+        return;
+      }
+      saveToSlot('slot1', false);
+    },
+    onUseItem: (id) => consumeInventoryItem(id),
+    onRefuel: () => useService('fuel'),
+    onRepair: () => useService('repair'),
+    onClean: () => useService('clean'),
+    onTune: () => {
+      if (!economy.debit(250, 'service', 'Engine tune-up')) {
+        hud.showToast('Need ₹250 for an engine tune-up');
+        return;
+      }
+      economy.addItem('engine-tune-installed', 1);
+      const tuned = vehicles.tuneActiveVehicle();
+      if (tuned) hud.showToast(`Engine tuned on ${tuned} · +18% power`);
+      else {
+        pendingVehicleTune = true;
+        hud.showToast('Tune-up paid · applied when you next enter a vehicle');
+      }
+      openPhone('vehicle');
+    },
+    onClose: () => {
+      phone.hide();
+      hud.closeAllModals(false);
       syncInputLock();
     },
   });
@@ -792,12 +1022,20 @@ async function initGame(): Promise<void> {
 
   // 4. HUD, Minimap, Interactive Map, GPS, Shops, Save/Load & Missions
   shops.initNearRoads(mapLoader, spawnRoad.x, spawnRoad.z);
+  stations.init(mapLoader);
   pedestrians.initCityActivity(shops.getShops());
   traffic.setActivityAnchors(pedestrians.getBusStops(), pedestrians.getVendorSpots());
   pedestrians.setDensityMultiplier(densityToScale(gameSettings.graphics.pedestrianDensity));
   traffic.setDensityMultiplier(densityToScale(gameSettings.graphics.trafficDensity));
 
   nav = new MinimapAndNav(hud.getMinimapCanvas(), mapLoader, scene);
+  jobs = new JobSystem(scene, mapLoader, economy, nav, {
+    toast: (msg) => hud.showToast(msg),
+    notify: (title, body) => hud.showNotification(title, body),
+    chime: () => sound.playShopChime(),
+  });
+  jobs.setShops(shops.getShops());
+  jobs.restore(null);
   devMapTools = new DevMapTools({
     mapLoader,
     cityBuilder,
@@ -843,8 +1081,8 @@ async function initGame(): Promise<void> {
     scene,
     nav,
     (msg) => hud.showToast(msg),
-    (amt) => {
-      rupeeCount += amt;
+    (amt, missionId) => {
+      economy.credit(amt, 'mission', `Mission · ${missionId}`, `mission:${missionId}`);
       sound.playShopChime();
     }
   );
@@ -902,8 +1140,12 @@ async function initGame(): Promise<void> {
     if (devMapTools?.isOpen() || uiMode !== 'playing' || hud.getActiveSection() !== 'none') {
       if (e.code === kb.map && hud.getActiveSection() === 'map' && !e.repeat) {
         e.preventDefault();
-        // ESC-equivalent close: returns to pause menu when opened from pause, otherwise to gameplay/menu.
         hud.closeSubModal();
+      } else if (e.code === kb.phone && hud.getActiveSection() === 'phone' && !e.repeat) {
+        e.preventDefault();
+        phone.hide();
+        hud.closeAllModals(false);
+        syncInputLock();
       }
       return;
     }
@@ -975,6 +1217,10 @@ async function initGame(): Promise<void> {
       hud.openSection('map', false);
     } else if (e.code === kb.missions && !e.repeat) {
       hud.openSection('missions', false);
+    } else if (e.code === kb.phone && !e.repeat) {
+      openPhone();
+    } else if (e.code === kb.service && !e.repeat) {
+      useNearbyService();
     } else if (e.code === kb.wardrobe && !e.repeat) {
       hud.openSection('character', false);
     } else if (e.code === 'KeyR' && !e.repeat) {
@@ -1049,6 +1295,12 @@ async function initGame(): Promise<void> {
         if (action === 'siren') {
           window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyU', bubbles: true, cancelable: true }));
           window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyU', bubbles: true }));
+          return;
+        }
+        if (action === 'phone') {
+          openPhone();
+          syncInputLock();
+          syncMobileContext();
           return;
         }
         let mappedAction = action;
@@ -1425,7 +1677,30 @@ async function initGame(): Promise<void> {
         x: s.ringMesh.position.x,
         z: s.ringMesh.position.z,
       })),
-    getWallet: () => ({ rupees: rupeeCount, items: Array.from(inventory), sprintBoosted: player.isSprintBoosted() }),
+    getWallet: () => ({
+      rupees: economy.balance,
+      items: Object.keys(economy.getInventory()),
+      transactions: economy.getTransactions(),
+      sprintBoosted: player.isSprintBoosted(),
+    }),
+    getEconomyDebug: () => ({
+      balance: economy.balance,
+      level: economy.level,
+      xp: economy.experience,
+      inventory: economy.getInventory(),
+      achievements: economy.getAchievements(),
+      completions: economy.getCompletions(),
+      transactions: economy.getTransactions(),
+    }),
+    getJobsDebug: () => ({
+      offers: jobs.getOffers(),
+      active: jobs.getActiveJob(),
+      stats: jobs.getStats(),
+      messages: jobs.getMessages(),
+    }),
+    getServiceStationsDebug: () => stations.getStations().map((s) => ({ id: s.id, kind: s.kind, name: s.name, x: s.x, z: s.z })),
+    getShopsDebug: () => shops.getShops().map((s) => ({ id: s.id, name: s.name, category: s.category, x: s.x, z: s.z, items: s.items.map((i) => ({ id: i.id, name: i.name, price: i.price, effect: i.effect })) })),
+    openSmartphone: (tab?: PhoneTab) => openPhone(tab),
     raycastScreen: (ndcX: number, ndcY: number) => {
       const rc = new THREE.Raycaster();
       rc.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
@@ -1460,6 +1735,35 @@ async function initGame(): Promise<void> {
       cityBuilder.syncPhysicsProximity(x, z, true);
       playerHome.update(0.016, new THREE.Vector3(x, y, z), atmosphere.nightFactor);
       syncMobileContext();
+      return true;
+    },
+    /** Debug-only helpers used for automated job/economy validation. */
+    enterPersonalVehicleDebug: (id: string) => {
+      const active = vehicles.getActiveVehicle();
+      if (active?.id === id) return true;
+      const v = vehicles.getVehicles().find((item) => item.id === id);
+      if (!v) return false;
+      const entered = vehicles.enterVehicleById(
+        id,
+        v.chassisBody.position.x,
+        v.chassisBody.position.y,
+        v.chassisBody.position.z,
+        0
+      );
+      if (!entered) return false;
+      player.setActive(false);
+      player.enterVehicleSeat(entered, true);
+      return true;
+    },
+    setActiveFuelDebug: (fuel: number) => {
+      if (!vehicles.getActiveVehicle()) return false;
+      vehicles.setActiveFuel(fuel);
+      return true;
+    },
+    teleportActiveVehicleDebug: (x: number, z: number) => {
+      const active = vehicles.getActiveVehicle();
+      if (!active) return false;
+      vehicles.repositionVehicle(active.id, x, 1.2, z, 0, vehicles.getActiveFuel());
       return true;
     },
     teleportToRoad: (x: number, z: number, yaw?: number) => {
@@ -1659,7 +1963,12 @@ async function initGame(): Promise<void> {
 
     if (uiMode === 'playing') {
       shops.update(dt, atmosphere.timeHours);
+      stations.update(dt);
       missions.update(dt, focusPos.x, focusPos.z);
+      jobs.update(dt, focusPos.x, focusPos.z, vehicles.getActiveVehicle()?.id ?? null);
+      if (activeV) {
+        vehicleServices.wear(activeV.id, (vehicles.getSpeedKmh() / 3.6) * dt);
+      }
       if (leaveHomeObjectiveActive && playerHome.hasLeftCompoundGate(focusPos.x, focusPos.z)) {
         leaveHomeObjectiveActive = false;
         hud.showToast('Left Shanti Nivas! Drive your personal car or bike across Rajkot.');
@@ -1683,6 +1992,12 @@ async function initGame(): Promise<void> {
         pedestrians.getActiveCount(),
         curSpeedKmh
       );
+
+      phoneRefreshTimer += dt;
+      if (phoneRefreshTimer >= 1 && phone?.isVisible()) {
+        phoneRefreshTimer = 0;
+        phone.refresh(buildPhoneData(focusPos));
+      }
 
       autosaveTimer += dt;
       if (autosaveTimer >= 30) {
@@ -1764,22 +2079,34 @@ async function initGame(): Promise<void> {
             }
           }
         }
+        const stationNear = stations.getNearby(focusPos.x, focusPos.z);
+        if (!prompt && stationNear) {
+          const verb = stationNear.kind === 'fuel' ? 'Refuel' : stationNear.kind === 'repair' ? 'Repair' : 'Wash';
+          prompt = `[${gameSettings.controls.bindings.service.replace('Key', '')}] ${verb} at ${stationNear.name}`;
+        }
+        const jobPrompt = jobs.getPrompt(focusPos.x, focusPos.z);
+        if (!prompt && jobPrompt) prompt = jobPrompt;
       }
 
       const activeM = missions.state.active;
-      const hasObj = Boolean(activeM || dest || leaveHomeObjectiveActive);
+      const activeJobForHud = jobs.getActiveJob();
+      const hasObj = Boolean(activeM || activeJobForHud || dest || leaveHomeObjectiveActive);
       const objTitle = activeM
         ? `MISSION · ${activeM.title}`
+        : activeJobForHud
+          ? `JOB · ${activeJobForHud.offer.type.toUpperCase()}`
+          : dest
+            ? 'GPS WAYPOINT'
+            : 'SHANTI NIVAS · HOME';
+      const objDetail = activeJobForHud
+        ? `${activeJobForHud.stage === 'pickup' ? 'Pickup' : 'Deliver'} · ${activeJobForHud.stage === 'pickup' ? activeJobForHud.offer.pickup.name : activeJobForHud.offer.dropoff.name}${navDist !== null ? ` (${navDist} m)` : ''}`
         : dest
-          ? 'GPS WAYPOINT'
-          : 'SHANTI NIVAS · HOME';
-      const objDetail = dest
-        ? `${dest.name}${navDist !== null ? ` (${navDist} m)` : ''}`
-        : activeM
-          ? activeM.description
-          : leaveHomeObjectiveActive
-            ? 'Leave Home (walk downstairs & exit gate)'
-            : '';
+          ? `${dest.name}${navDist !== null ? ` (${navDist} m)` : ''}`
+          : activeM
+            ? activeM.description
+            : leaveHomeObjectiveActive
+              ? 'Leave Home (walk downstairs & exit gate)'
+              : '';
 
       hud.update(hudTimer || 0.12, {
         mode: uiMode,
@@ -1793,7 +2120,7 @@ async function initGame(): Promise<void> {
         weatherLabel: weather.getLabel(),
         streetName: roadInfo.name || 'Race Course Ring Rd',
         locationLabel: 'Rajkot',
-        rupees: rupeeCount,
+        rupees: economy.balance,
         health: player.getHealth(),
         stamina: player.getStamina(),
         objectiveTitle: objTitle,

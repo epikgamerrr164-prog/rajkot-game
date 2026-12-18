@@ -35,7 +35,7 @@ import {
 import { CharacterPreview } from './CharacterPreview';
 
 export type UIMode = 'loading' | 'menu' | 'playing' | 'paused';
-export type PauseSection = 'none' | 'pause' | 'map' | 'missions' | 'character' | 'settings' | 'saves' | 'credits' | 'shop';
+export type PauseSection = 'none' | 'pause' | 'map' | 'missions' | 'character' | 'settings' | 'saves' | 'credits' | 'shop' | 'phone';
 
 export interface HUDMissionEntry {
   id: string;
@@ -85,6 +85,8 @@ export interface HUDCallbacks {
   onBuyShopItem: (shop: CityShop, item: ShopItem) => boolean;
   onModalStateChanged: (isModalOpen: boolean) => void;
   onCustomizeMobileHud?: () => void;
+  onOpenPhone?: () => void;
+  onPhoneVisibility?: (open: boolean) => void;
 }
 
 export interface HUDUpdatePayload {
@@ -341,7 +343,10 @@ export class HUD {
             RAJKOT <span id="hud-city-gu" class="hud-city-gu">રાજકોટ</span>
           </div>
           <div id="hud-subline" class="hud-subline">Shanti Nivas · Gandhigram · 10:30 AM · Clear</div>
-          <div id="hud-wallet" class="hud-wallet">₹1,250</div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <div id="hud-wallet" class="hud-wallet">₹5,000</div>
+            <button id="hud-phone-btn" class="hud-phone-btn" data-action="phone" title="Smartphone [P]" aria-label="Open smartphone">▣</button>
+          </div>
         </div>
 
         <div id="hud-objective" class="hud-top-right">
@@ -401,6 +406,7 @@ export class HUD {
           <button data-pause="resume" class="menu-nav-btn primary"><span>Resume Game</span><span class="menu-btn-meta">PLAY</span></button>
           <button data-pause="map" class="menu-nav-btn"><span>Full City Map</span><span class="menu-btn-meta">M</span></button>
           <button data-pause="missions" class="menu-nav-btn"><span>Missions</span><span class="menu-btn-meta">J</span></button>
+          <button data-pause="phone" class="menu-nav-btn"><span>Smartphone · Jobs & Wallet</span><span class="menu-btn-meta">P</span></button>
           <button data-pause="character" class="menu-nav-btn"><span>Character & Outfit</span><span class="menu-btn-meta">K</span></button>
           <button data-pause="settings" class="menu-nav-btn"><span>Settings</span><span class="menu-btn-meta">OPTIONS</span></button>
           <button data-pause="save" class="menu-nav-btn"><span>Save Game</span><span class="menu-btn-meta">SLOTS</span></button>
@@ -544,7 +550,10 @@ export class HUD {
         </div>
       </div>
 
-      <!-- 13. CONFIRMATION DIALOG -->
+      <!-- 13. IN-GAME SMARTPHONE (mounted by Smartphone.ts) -->
+      <div id="phone-mount"></div>
+
+      <!-- 14. CONFIRMATION DIALOG -->
       <div id="screen-confirm" class="modal-overlay hidden" style="z-index:50;">
         <div class="modal-card confirm-box">
           <div class="modal-title" style="font-size:16px;">Confirm Action</div>
@@ -674,6 +683,7 @@ export class HUD {
         if (action === 'resume') this.cb.onResumeGame();
         else if (action === 'map') this.openSection('map', true);
         else if (action === 'missions') this.openSection('missions', true);
+        else if (action === 'phone') this.cb.onOpenPhone?.();
         else if (action === 'character') this.openSection('character', true);
         else if (action === 'settings') this.openSettingsModal(true);
         else if (action === 'save') this.openSavesModal('save', true);
@@ -768,6 +778,13 @@ export class HUD {
     minimapFrame.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'touch') openMapFromMinimap(e);
     });
+
+    const phoneBtn = this.q('#hud-phone-btn');
+    phoneBtn.addEventListener('click', () => this.cb.onOpenPhone?.());
+  }
+
+  public getPhoneMount(): HTMLElement {
+    return this.q('#phone-mount');
   }
 
   private bindGlobalKeyCapture(): void {
@@ -875,6 +892,7 @@ export class HUD {
     if (section === 'saves') this.renderSavesList();
     if (section === 'map') this.renderMapLandmarksSidebar();
 
+    this.cb.onPhoneVisibility?.(section === 'phone');
     this.cb.onModalStateChanged(this.uiMode !== 'playing' || section !== 'none');
   }
 
@@ -915,6 +933,7 @@ export class HUD {
     this.creditsScreen.classList.add('hidden');
     this.shopScreen.classList.add('hidden');
     this.confirmScreen.classList.add('hidden');
+    this.cb.onPhoneVisibility?.(false);
     if (notify) {
       this.cb.onModalStateChanged(this.uiMode !== 'playing');
     }
@@ -1062,6 +1081,19 @@ export class HUD {
     this.dialogueEl.innerHTML = `<strong style="color:var(--teal);">${speaker}:</strong> ${line}`;
     this.dialogueEl.classList.remove('hidden');
     this.dialogueTimer = duration;
+  }
+
+  /** Job/payment notification. Text is set through DOM properties, never as markup. */
+  public showNotification(title: string, body: string, duration = 4.2): void {
+    this.toastEl.textContent = '';
+    const heading = document.createElement('strong');
+    heading.style.cssText = 'display:block;color:var(--amber);';
+    heading.textContent = title;
+    const detail = document.createElement('span');
+    detail.textContent = body;
+    this.toastEl.append(heading, detail);
+    this.toastEl.classList.remove('hidden');
+    this.toastTimer = duration;
   }
 
   public update(dt: number, p: HUDUpdatePayload): void {
