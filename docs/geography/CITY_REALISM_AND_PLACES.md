@@ -228,3 +228,12 @@ approximated. Traffic uses the game's existing vehicle system.
 Screenshots: `screenshots/nanavati-photo-rebuild.jpeg`,
 `screenshots/nanavati-sterling-rebuild.jpeg`, and
 `screenshots/nanavati-rebuild-aerial.jpeg`.
+
+## 9. Race Course reconstruction (in progress)
+
+The Race Course area rebuild has its own pre-change audit:
+**`RACE_COURSE_ACCURACY_REPORT.md`**. It records the verified facility
+inventory (OSM + Google Maps reference, game-metre coordinates), the road
+network, what exists in the build today, what is missing, chunk-coverage
+findings F1–F5, and every approximation — written **before** any code change,
+per the staged plan (1 layout/roads, 2 structures, 3 activity/audio/optimisation).
