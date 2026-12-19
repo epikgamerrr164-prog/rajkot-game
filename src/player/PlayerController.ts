@@ -8,7 +8,8 @@ import { CharacterRig, type CharacterDebugInfo, type FootstepKind } from './Char
 import { DEFAULT_OUTFIT, type OutfitColors } from './OutfitConfig';
 import { DEFAULT_KEY_BINDINGS, type KeyBindings } from '../state/GameSettings';
 
-export type CameraMode = 'third' | 'first';
+/** 'near', 'far' and 'hood' are vehicle-only modes cycled by VehicleManager. */
+export type CameraMode = 'third' | 'first' | 'near' | 'far' | 'hood';
 export type PlayerStance = 'Standing' | 'Sprinting' | 'Crouching' | 'Airborne';
 
 /** Minimal vehicle contract needed to seat the character (keeps modules decoupled). */
@@ -347,8 +348,9 @@ export class PlayerController {
   }
 
   /** Advance the seated character animation while a vehicle is being driven. */
-  public updateInVehicle(dt: number): void {
+  public updateInVehicle(dt: number, firstPerson = false): void {
     if (!this.inVehicle) return;
+    this.mesh.visible = !firstPerson && !this.hideDriverInVehicle;
     if (this.transfer > 0) {
       this.transfer = Math.max(0, this.transfer - dt / 0.52);
       const t = THREE.MathUtils.smoothstep(this.transfer, 0, 1);

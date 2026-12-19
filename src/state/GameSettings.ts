@@ -20,6 +20,9 @@ export type BindableAction =
   | 'talk'
   | 'horn'
   | 'camera'
+  | 'engine'
+  | 'headlights'
+  | 'hazard'
   | 'map'
   | 'missions'
   | 'wardrobe'
@@ -42,6 +45,9 @@ export const DEFAULT_KEY_BINDINGS: KeyBindings = {
   talk: 'KeyQ',
   horn: 'KeyH',
   camera: 'KeyV',
+  engine: 'KeyI',
+  headlights: 'KeyL',
+  hazard: 'KeyZ',
   map: 'KeyM',
   missions: 'KeyJ',
   wardrobe: 'KeyK',
@@ -63,11 +69,14 @@ export const ACTION_LABELS: Record<BindableAction, { en: string; gu: string }> =
   talk: { en: 'Greet / Talk NPC', gu: 'વાતચીત કરો' },
   horn: { en: 'Vehicle Horn', gu: 'હોર્ન વગાડો' },
   camera: { en: 'Switch Camera (1st/3rd)', gu: 'કેમેરા બદલો' },
+  engine: { en: 'Start / Stop Engine', gu: 'એન્જિન ચાલુ / બંધ' },
+  headlights: { en: 'Toggle Headlights', gu: 'હેડલાઇટ ચાલુ / બંધ' },
+  hazard: { en: 'Hazard Indicators', gu: 'હેઝાર્ડ લાઇટ' },
   map: { en: 'Full City Map', gu: 'શહેરનો નકશો' },
   missions: { en: 'Missions Journal', gu: 'મિશન યાદી' },
   wardrobe: { en: 'Character & Outfit', gu: 'પાત્ર અને પોશાક' },
   phone: { en: 'Smartphone · Jobs & Wallet', gu: 'સ્માર્ટફોન · કામ અને વોલેટ' },
-  service: { en: 'Refuel / Repair / Wash', gu: 'ઇંધણ / સમારકામ / ધોવા' },
+  service: { en: 'Repair / Wash', gu: 'સમારકામ / ધોવા' },
   debug: { en: 'Developer Debug HUD', gu: 'ડેવલપર માહિતી' },
 };
 
@@ -97,6 +106,9 @@ export interface ControlsSettingsState {
   bindings: KeyBindings;
   mouseSensitivity: number;
   cameraSensitivity: number;
+  cameraShake: number;
+  speedBasedFov: boolean;
+  steeringSensitivity: number;
   invertMouseY: boolean;
   controllerEnabled: boolean;
 }
@@ -238,6 +250,9 @@ export function getDefaultGameSettings(): PersistedGameSettings {
       bindings: { ...DEFAULT_KEY_BINDINGS },
       mouseSensitivity: 1.0,
       cameraSensitivity: 1.0,
+      cameraShake: 0.5,
+      speedBasedFov: true,
+      steeringSensitivity: 1,
       invertMouseY: false,
       controllerEnabled: true,
     },
@@ -276,6 +291,11 @@ export function loadGameSettings(): PersistedGameSettings {
       controls: {
         ...def.controls,
         ...(parsed.controls ?? {}),
+        cameraShake: Number.isFinite(parsed.controls?.cameraShake)
+          ? Math.max(0, Math.min(1, Number(parsed.controls?.cameraShake))) : def.controls.cameraShake,
+        steeringSensitivity: Number.isFinite(parsed.controls?.steeringSensitivity)
+          ? Math.max(0.5, Math.min(1.5, Number(parsed.controls?.steeringSensitivity))) : 1,
+        speedBasedFov: parsed.controls?.speedBasedFov !== false,
         bindings: {
           ...def.controls.bindings,
           ...(parsed.controls?.bindings ?? {}),

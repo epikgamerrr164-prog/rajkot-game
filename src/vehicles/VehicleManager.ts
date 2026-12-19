@@ -9,14 +9,29 @@ import type { CameraMode } from '../player/PlayerController';
 import { Transmission } from './Transmission';
 import type { VehicleAssets, VehicleAssetInstance } from './VehicleAssets';
 import { DEFAULT_KEY_BINDINGS, type KeyBindings } from '../state/GameSettings';
+import type { VehicleServices } from '../economy/VehicleServices';
+import type { DrivingSurface, SurfaceSample, SurfaceSampler } from './VehicleSurfaces';
+
+const DAMAGE_COLOR = new THREE.Color(0x3d3733);
 
 export interface VehicleTelemetry {
   speedKmh: number;
   rpmNorm: number;
   gearLabel: string;
-  fuel: number;
   isBraking: boolean;
   isReversing: boolean;
+  /** New driving-state fields; optional so older HUD consumers still compile. */
+  engineOn?: boolean;
+  headlightsOn?: boolean;
+  indicator?: number;
+  hazardOn?: boolean;
+  handbrake?: boolean;
+  condition?: number;
+  engineCondition?: number;
+  tireCondition?: number;
+  surface?: DrivingSurface;
+  surfaceGrip?: number;
+  skidding?: boolean;
 }
 
 export interface FleetVehicleSpec {
@@ -82,6 +97,15 @@ export interface DrivableVehicle {
   indicator?: number;
   manualIndicator?: number;
   indicatorMats?: [THREE.MeshStandardMaterial, THREE.MeshStandardMaterial];
+  /** Runtime driving state, independent of cosmetic/economy state. */
+  engineOn: boolean;
+  /** null = automatic (night), true/false = manual override. */
+  headlightsOn: boolean | null;
+  hazardOn: boolean;
+  /** Last applied surface sample, refreshed at a low frequency. */
+  surface: SurfaceSample | null;
+  /** Cloned body materials for visual wear (player vehicles only). */
+  visualMaterials?: { mat: THREE.MeshStandardMaterial; base: THREE.Color; opacity: number }[];
 }
 
 export class VehicleManager {
@@ -97,6 +121,8 @@ export class VehicleManager {
   private lastBraking = false;
   private lastReversing = false;
   private lastThrottle = 0;
+  private lastHandbrake = false;
+  private lastSkidding = false;
 
   // Smooth chase + free-orbit camera state
   private camOrbitYaw = 0;
@@ -108,7 +134,6 @@ export class VehicleManager {
   private controllerEnabled = true;
   private inputEnabled = true;
   private bindings: KeyBindings = { ...DEFAULT_KEY_BINDINGS };
-  private readonly vehicleFuel = new WeakMap<DrivableVehicle, number>();
   private lastMouseMoveTime = 0;
   private isDragging = false;
   private readonly camPosSmoothed = new THREE.Vector3();
@@ -127,6 +152,28 @@ export class VehicleManager {
   private readonly activeHeadTarget: THREE.Object3D;
   private readonly activeSirenLight: THREE.PointLight;
 
+  // Persistent services and licensed surface data are injected by main.ts so
+  // VehicleManager does not depend on map/weather construction order.
+  private services: VehicleServices | null = null;
+  private surfaceSampler: SurfaceSampler | null = null;
+  private readonly impactCooldown = new WeakMap<DrivableVehicle, number>();
+  private readonly bumpCooldown = new WeakMap<DrivableVehicle, number>();
+  private surfaceTimer = 0;
+  private readonly neutralSurface: SurfaceSample = {
+    kind: 'asphalt', grip: 1, drag: 0.004,
+  };
+  private cameraShake = 0.35;
+  private speedBasedFov = true;
+  private steeringSensitivity = 1;
+  private cameraTrauma = 0;
+  private readonly dustPoints: THREE.Points;
+  private readonly smokePoints: THREE.Points;
+  private readonly particleScratch = new THREE.Vector3();
+  private readonly particleFwd = new THREE.Vector3();
+  private readonly physicsUp = new CANNON.Vec3(0, 1, 0);
+  private readonly physicsScratchA = new CANNON.Vec3();
+  private readonly physicsScratchB = new CANNON.Vec3();
+
   constructor(
     scene: THREE.Scene,
     physics: PhysicsWorld,
@@ -143,6 +190,12 @@ export class VehicleManager {
     this.activeHeadSpot.target = this.activeHeadTarget;
     this.activeSirenLight = new THREE.PointLight(0xff2222, 0, 18, 1.6);
     this.scene.add(this.activeHeadSpot, this.activeHeadTarget, this.activeSirenLight);
+
+    // Two shared, fixed-size particle systems: dust on loose surfaces and
+    // smoke from a damaged engine. No per-frame geometry allocations.
+    this.dustPoints = this.createParticleSystem(0xc9a978, 48, 0.42);
+    this.smokePoints = this.createParticleSystem(0x40464c, 28, 0.55);
+    this.scene.add(this.dustPoints, this.smokePoints);
 
     window.addEventListener('keydown', (e) => {
       if (
@@ -161,10 +214,30 @@ export class VehicleManager {
           const next = this.activeVehicle.manualIndicator === direction ? 0 : direction;
           this.activeVehicle.manualIndicator = next;
           this.activeVehicle.indicator = next;
+          this.activeVehicle.hazardOn = next === 2;
         }
         if (e.code === 'KeyU' && this.activeVehicle.isEmergency) {
           e.preventDefault();
           this.activeVehicle.sirenOn = !this.activeVehicle.sirenOn;
+        }
+        if (e.code === this.bindings.engine) {
+          e.preventDefault();
+          this.activeVehicle.engineOn = !this.activeVehicle.engineOn;
+          if (this.activeVehicle.engineOn) this.sound.playEngineStart(this.activeVehicle.audioProfile ?? this.activeVehicle.kind);
+          else this.sound.playEngineStop();
+        }
+        if (e.code === this.bindings.headlights) {
+          e.preventDefault();
+          this.activeVehicle.headlightsOn = this.activeVehicle.headlightsOn === null
+            ? true
+            : !this.activeVehicle.headlightsOn;
+        }
+        if (e.code === this.bindings.hazard) {
+          e.preventDefault();
+          const active = this.activeVehicle;
+          active.hazardOn = !active.hazardOn;
+          active.manualIndicator = active.hazardOn ? 2 : 0;
+          active.indicator = active.manualIndicator;
         }
       }
     });
@@ -195,19 +268,114 @@ export class VehicleManager {
 
     // Run motorcycle & 3-wheeler stabilization on every physics substep
     this.physics.world.addEventListener('preStep', () => {
-      let steer = 0;
-      if (this.activeVehicle && this.inputEnabled) {
-        if (this.keys.has(this.bindings.left) || this.keys.has('ArrowLeft')) steer += 1;
-        if (this.keys.has(this.bindings.right) || this.keys.has('ArrowRight')) steer -= 1;
-      }
       for (const v of this.vehicles) {
+        const steer = v === this.activeVehicle ? v.steerState : 0;
         if (v.kind === 'motorcycle') {
           this.stabilizeMotorcycle(v, v === this.activeVehicle ? steer : 0);
         } else if (v.kind === 'autorickshaw') {
           this.stabilizeThreeWheeler(v, v === this.activeVehicle ? steer : 0);
+        } else {
+          this.preventUnrealisticFlip(v);
         }
       }
     });
+  }
+
+  /** Collision audio, damage and camera trauma, shared by every chassis. */
+  private handleImpact(v: DrivableVehicle, impact: number): void {
+    if (v !== this.activeVehicle || impact < 2.2) return;
+    this.sound.playCollision(impact);
+    this.cameraTrauma = Math.min(1, this.cameraTrauma + Math.min(0.45, impact * 0.022));
+    const last = this.impactCooldown.get(v) ?? -Infinity;
+    if (impact >= 4 && this.elapsed - last > 0.35) {
+      this.impactCooldown.set(v, this.elapsed);
+      const loss = this.services?.applyImpact(v.id, impact, v.kind === 'car') ?? 0;
+      if (loss > 0 && impact >= 9) {
+        this.sound.playSuspension(1);
+      }
+    }
+  }
+
+  /** Fixed-size, reusable particle buffers for dust and engine smoke. */
+  private createParticleSystem(color: number, count: number, size: number): THREE.Points {
+    const positions = new Float32Array(count * 3);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.PointsMaterial({
+      color, size, transparent: true, opacity: 0, depthWrite: false,
+      sizeAttenuation: true,
+    });
+    const pts = new THREE.Points(geo, mat);
+    pts.frustumCulled = false;
+    pts.visible = false;
+    return pts;
+  }
+
+  public setServices(services: VehicleServices): void {
+    this.services = services;
+  }
+
+  public setSurfaceSampler(sampler: SurfaceSampler): void {
+    this.surfaceSampler = sampler;
+  }
+
+  public setCameraShake(amount: number): void {
+    this.cameraShake = THREE.MathUtils.clamp(amount, 0, 1);
+  }
+
+  public setDrivingPreferences(speedBasedFov: boolean, steeringSensitivity: number): void {
+    this.speedBasedFov = speedBasedFov;
+    this.steeringSensitivity = steeringSensitivity;
+  }
+
+  public applyVehicleRuntimeState(
+    id: string,
+    state: { engineOn?: boolean; headlightsOn?: boolean | null } | null | undefined
+  ): void {
+    const v = this.vehicles.find(vehicle => vehicle.id === id);
+    if (!v || !state) return;
+    if (typeof state.engineOn === 'boolean') v.engineOn = state.engineOn;
+    if (state.headlightsOn === null || typeof state.headlightsOn === 'boolean') v.headlightsOn = state.headlightsOn;
+  }
+
+  public getVehicleRuntimeState(id = this.activeVehicle?.id): {
+    engineOn: boolean; headlightsOn: boolean | null; hazardOn: boolean;
+    condition: number; engineCondition: number; tireCondition: number;
+    headlightsBroken: boolean; windowsBroken: boolean;
+    surface: DrivingSurface; surfaceGrip: number;
+  } | null {
+    const v = this.vehicles.find(vehicle => vehicle.id === id);
+    if (!v) return null;
+    const s = this.services?.get(v.id);
+    const surface = v.surface ?? this.neutralSurface;
+    return {
+      engineOn: v.engineOn,
+      headlightsOn: v.headlightsOn,
+      hazardOn: v.hazardOn,
+      condition: s?.condition ?? 100,
+      engineCondition: s?.engine ?? 100,
+      tireCondition: s?.tires ?? 100,
+      headlightsBroken: s?.headlightsBroken ?? false,
+      windowsBroken: s?.windowsBroken ?? false,
+      surface: surface.kind,
+      surfaceGrip: surface.grip,
+    };
+  }
+
+  /** Cycles vehicle-specific camera modes; on-foot code keeps third/first. */
+  public cycleCameraMode(): CameraMode {
+    const bike = this.activeVehicle?.kind === 'motorcycle';
+    const order: CameraMode[] = bike
+      ? ['third', 'near', 'far', 'first']
+      : ['third', 'near', 'far', 'first', 'hood'];
+    const idx = order.indexOf(this.cameraMode);
+    const next = order[(idx + 1) % order.length];
+    this.setCameraMode(next);
+    return next;
+  }
+
+  public getCameraMode(): CameraMode {
+    return this.cameraMode;
   }
 
   public setSensitivity(sens: number): void {
@@ -242,52 +410,69 @@ export class VehicleManager {
     this.lastMouseMoveTime = performance.now();
   }
 
-  public getActiveFuel(): number {
-    if (!this.activeVehicle) return 100;
-    return this.vehicleFuel.get(this.activeVehicle) ?? 100;
-  }
-
-  public setActiveFuel(fuel: number): void {
-    if (this.activeVehicle) {
-      this.vehicleFuel.set(this.activeVehicle, THREE.MathUtils.clamp(fuel, 0, 100));
-    }
-  }
-
   public setCameraMode(mode: CameraMode): void {
     if (this.activeVehicle && mode !== this.cameraMode) this.modeBlend = 0;
     this.cameraMode = mode;
     this.camOrbitYaw = 0;
-    this.camPitch = mode === 'first' ? 0.04 : 0.24;
+    this.camPitch = mode === 'first' || mode === 'hood' ? 0.04 : mode === 'far' ? 0.33 : 0.22;
+    if (mode === 'near') this.camDistance = 4.3;
+    else if (mode === 'far') this.camDistance = 13.5;
+    else if (mode === 'third') this.camDistance = this.activeVehicle?.kind === 'motorcycle' ? 5.4 : 7.6;
     this.camInitialized = false;
   }
 
   public getTelemetry(): VehicleTelemetry {
     const active = this.activeVehicle;
+    const extra = this.telemetryExtras(active);
     if (!active) {
-      return { speedKmh: 0, rpmNorm: 0, gearLabel: 'N', fuel: 100, isBraking: false, isReversing: false };
+      return { speedKmh: 0, rpmNorm: 0, gearLabel: 'N', isBraking: false, isReversing: false, ...extra };
     }
-    const fuel = Math.round(this.vehicleFuel.get(active) ?? 100);
     const speedKmh = this.getSpeedKmh();
     if (this.lastReversing) {
       return {
         speedKmh,
-        rpmNorm: Math.min(1, 0.25 + speedKmh / 45),
+        rpmNorm: active.engineOn ? Math.min(1, 0.25 + speedKmh / 45) : 0,
         gearLabel: 'R',
-        fuel,
         isBraking: this.lastBraking,
         isReversing: true,
+        ...extra,
       };
     }
     const box = this.gearboxes.get(active);
-    const gear = speedKmh < 2 && Math.abs(this.lastThrottle) < 0.1 ? 0 : box?.gear ?? 1;
-    const rpmNorm = box?.rpm ?? 0.15;
+    const gear = !active.engineOn || (speedKmh < 2 && Math.abs(this.lastThrottle) < 0.1) ? 0 : box?.gear ?? 1;
+    const rpmNorm = active.engineOn ? box?.rpm ?? 0.15 : 0;
     return {
       speedKmh,
       rpmNorm,
       gearLabel: gear === 0 ? 'N' : String(gear),
-      fuel,
       isBraking: this.lastBraking,
       isReversing: false,
+      ...extra,
+    };
+  }
+
+  private telemetryExtras(active: DrivableVehicle | null): Partial<VehicleTelemetry> {
+    if (!active) {
+      return {
+        engineOn: false, headlightsOn: false, indicator: 0, hazardOn: false,
+        handbrake: false, condition: 100, engineCondition: 100, tireCondition: 100,
+        surface: 'asphalt', surfaceGrip: 1, skidding: false,
+      };
+    }
+    const s = this.services?.get(active.id);
+    const surface = active.surface ?? this.neutralSurface;
+    return {
+      engineOn: active.engineOn,
+      headlightsOn: this.activeHeadSpot.intensity > 0,
+      indicator: active.indicator ?? 0,
+      hazardOn: active.hazardOn,
+      handbrake: this.lastHandbrake,
+      condition: s?.condition ?? 100,
+      engineCondition: s?.engine ?? 100,
+      tireCondition: s?.tires ?? 100,
+      surface: surface.kind,
+      surfaceGrip: Number(surface.grip.toFixed(2)),
+      skidding: this.lastSkidding,
     };
   }
 
@@ -347,7 +532,8 @@ export class VehicleManager {
     this.scene.add(meshGroup);
     chassisBody.addEventListener('collide', (ev: { contact: CANNON.ContactEquation }) => {
       const impact = Math.abs(ev.contact.getImpactVelocityAlongNormal());
-      if (this.activeVehicle?.chassisBody === chassisBody) this.sound.playCollision(impact);
+      const hit = this.vehicles.find(item => item.chassisBody === chassisBody);
+      if (hit) this.handleImpact(hit, impact);
     });
 
     const wheelMeshes = spec.wheels.map(() => {
@@ -383,9 +569,14 @@ export class VehicleManager {
       topSpeedKmh: spec.topSpeedKmh,
       steerState: 0,
       throttleState: 0,
+      ...this.baseRuntimeState(),
     };
     this.vehicles.push(record);
     return record;
+  }
+
+  private baseRuntimeState(): Pick<DrivableVehicle, 'engineOn' | 'headlightsOn' | 'hazardOn' | 'surface'> {
+    return { engineOn: true, headlightsOn: null, hazardOn: false, surface: null };
   }
 
   private attachAsset(v: DrivableVehicle, asset: VehicleAssetInstance): void {
@@ -395,6 +586,22 @@ export class VehicleManager {
       }
     }
     v.bodyMesh.add(asset.root);
+    // Player vehicles get private material clones so wear/damage tinting never
+    // affects an NPC sharing the same GLB template.
+    if (v.playerDrivable) {
+      const visuals: NonNullable<DrivableVehicle['visualMaterials']> = [];
+      const lights = new Set(Object.values(asset.lights).flat());
+      asset.root.traverse((node) => {
+        const mesh = node as THREE.Mesh;
+        const mat = mesh.material;
+        if (!mesh.isMesh || !(mat instanceof THREE.MeshStandardMaterial)) return;
+        if (lights.has(mat)) return;
+        const clone = mat.clone();
+        mesh.material = clone;
+        visuals.push({ mat: clone, base: clone.color.clone(), opacity: clone.opacity });
+      });
+      v.visualMaterials = visuals;
+    }
     const wheelCount = Math.max(1, v.vehicle.wheelInfos.length);
     asset.wheels.forEach((wheel, i) => {
       if (i >= v.vehicle.wheelInfos.length) return;
@@ -833,9 +1040,8 @@ export class VehicleManager {
 
     chassisBody.addEventListener('collide', (ev: { contact: CANNON.ContactEquation }) => {
       const impact = Math.abs(ev.contact.getImpactVelocityAlongNormal());
-      if (this.activeVehicle?.chassisBody === chassisBody) {
-        this.sound.playCollision(impact);
-      }
+      const hit = this.vehicles.find(item => item.chassisBody === chassisBody);
+      if (hit) this.handleImpact(hit, impact);
     });
 
     const wheelMeshes = vehicle.wheelInfos.map((wi) => this.createWheelMesh(wi.radius, 0.25));
@@ -864,6 +1070,7 @@ export class VehicleManager {
       topSpeedKmh: 165,
       steerState: 0,
       throttleState: 0,
+      ...this.baseRuntimeState(),
     };
     this.vehicles.push(record);
     return record;
@@ -985,9 +1192,8 @@ export class VehicleManager {
 
     chassisBody.addEventListener('collide', (ev: { contact: CANNON.ContactEquation }) => {
       const impact = Math.abs(ev.contact.getImpactVelocityAlongNormal());
-      if (this.activeVehicle?.chassisBody === chassisBody) {
-        this.sound.playCollision(impact);
-      }
+      const hit = this.vehicles.find(item => item.chassisBody === chassisBody);
+      if (hit) this.handleImpact(hit, impact);
     });
 
     const wheelMeshes = vehicle.wheelInfos.map((wi) => this.createWheelMesh(wi.radius, 0.15));
@@ -1009,11 +1215,12 @@ export class VehicleManager {
       seatMount: this.createSeatMount(bodyMesh, new THREE.Vector3(0, 0.45, -0.15)),
       cockpitEyeLocal: new THREE.Vector3(0, 1.15, 0.08),
       maxSteer: 0.5,
-      engineForce: 3200,
+      engineForce: 1550,
       brakeForce: 58,
       topSpeedKmh: 150,
       steerState: 0,
       throttleState: 0,
+      ...this.baseRuntimeState(),
     };
     this.vehicles.push(record);
     return record;
@@ -1145,9 +1352,8 @@ export class VehicleManager {
 
     chassisBody.addEventListener('collide', (ev: { contact: CANNON.ContactEquation }) => {
       const impact = Math.abs(ev.contact.getImpactVelocityAlongNormal());
-      if (this.activeVehicle?.chassisBody === chassisBody) {
-        this.sound.playCollision(impact);
-      }
+      const hit = this.vehicles.find(item => item.chassisBody === chassisBody);
+      if (hit) this.handleImpact(hit, impact);
     });
 
     const wheelMeshes = vehicle.wheelInfos.map((wi) => this.createWheelMesh(wi.radius, 0.16));
@@ -1175,6 +1381,7 @@ export class VehicleManager {
       topSpeedKmh: 85,
       steerState: 0,
       throttleState: 0,
+      ...this.baseRuntimeState(),
     };
     this.vehicles.push(record);
     return record;
@@ -1191,6 +1398,10 @@ export class VehicleManager {
         v.vehicle.applyEngineForce(0, i);
         v.vehicle.setBrake(v.brakeForce * 0.5, i);
       }
+      v.engineOn = false;
+      v.hazardOn = false;
+      v.manualIndicator = 0;
+      this.sound.playEngineStop();
       this.activeVehicle = null;
       this.camInitialized = false;
 
@@ -1240,14 +1451,31 @@ export class VehicleManager {
   }
 
   private activateVehicle(v: DrivableVehicle): void {
+    const previous = this.activeVehicle;
+    if (previous && previous !== v) {
+      previous.engineOn = false;
+      previous.indicator = 0;
+      previous.hazardOn = false;
+      previous.manualIndicator = 0;
+      for (let i = 0; i < previous.vehicle.wheelInfos.length; i++) {
+        previous.vehicle.applyEngineForce(0, i);
+        previous.vehicle.setBrake(previous.brakeForce * 0.5, i);
+      }
+    }
     this.modeBlend = 0;
     this.previousSpeed = 0;
     this.cameraSurge = 0;
     this.activeVehicle = v;
+    this.setCameraMode('third');
+    this.currentCamDist = this.camDistance;
+    this.surfaceTimer = 0.12;
     this.camOrbitYaw = 0;
     this.camPitch = v.kind === 'motorcycle' ? 0.22 : 0.25;
     this.camDistance = v.chaseDistance ?? (v.kind === 'motorcycle' ? 5.4 : 7.6);
     this.camInitialized = false;
+    // Entering starts the engine; it can then be stopped with the engine key.
+    v.engineOn = true;
+    this.sound.playEngineStart(v.audioProfile ?? v.kind);
   }
 
   public enterVehicleById(id: string, x?: number, y?: number, z?: number, yaw?: number): DrivableVehicle | null {
@@ -1265,8 +1493,7 @@ export class VehicleManager {
     x: number,
     y: number,
     z: number,
-    yaw?: number,
-    fuel?: number
+    yaw?: number
   ): DrivableVehicle | null {
     const v = this.vehicles.find((item) => item.id === id && item.playerDrivable);
     if (!v) return null;
@@ -1283,9 +1510,6 @@ export class VehicleManager {
       v.vehicle.applyEngineForce(0, wi);
       v.vehicle.setBrake(v.brakeForce * 0.4, wi);
     }
-    if (typeof fuel === 'number') {
-      this.vehicleFuel.set(v, THREE.MathUtils.clamp(fuel, 0, 100));
-    }
     v.meshGroup.position.set(x, y, z);
     v.meshGroup.quaternion.set(
       v.chassisBody.quaternion.x,
@@ -1296,8 +1520,8 @@ export class VehicleManager {
     return v;
   }
 
-  public getPlayerVehiclePoses(): Record<string, { x: number; y: number; z: number; yaw: number; fuel: number }> {
-    const out: Record<string, { x: number; y: number; z: number; yaw: number; fuel: number }> = {};
+  public getPlayerVehiclePoses(): Record<string, { x: number; y: number; z: number; yaw: number }> {
+    const out: Record<string, { x: number; y: number; z: number; yaw: number }> = {};
     for (const v of this.getDrivableVehicles()) {
       const euler = new THREE.Euler().setFromQuaternion(
         new THREE.Quaternion(
@@ -1313,7 +1537,6 @@ export class VehicleManager {
         y: v.chassisBody.position.y,
         z: v.chassisBody.position.z,
         yaw: euler.y,
-        fuel: this.vehicleFuel.get(v) ?? 100,
       };
     }
     return out;
@@ -1354,6 +1577,13 @@ export class VehicleManager {
   public update(dt: number, camera: THREE.PerspectiveCamera, nightFactor: number): void {
     this.elapsed += dt;
     const active = this.activeVehicle;
+    this.surfaceTimer += dt;
+    if (active && this.surfaceSampler && this.surfaceTimer >= 0.12) {
+      this.surfaceTimer = 0;
+      active.surface = this.surfaceSampler(active.meshGroup.position.x, active.meshGroup.position.z);
+    }
+    const surface = active?.surface ?? this.neutralSurface;
+    const perf = active ? this.services?.getPerformance(active.id) : null;
     let rawThrottle = 0;
     let steerInput = 0;
     let handbrake = false;
@@ -1364,7 +1594,7 @@ export class VehicleManager {
       if (this.keys.has(this.bindings.left) || this.keys.has('ArrowLeft')) steerInput += 1;
       if (this.keys.has(this.bindings.right) || this.keys.has('ArrowRight')) steerInput -= 1;
       rawThrottle = THREE.MathUtils.clamp(rawThrottle + touchInput.throttle, -1, 1);
-      steerInput = THREE.MathUtils.clamp(steerInput + touchInput.steer, -1, 1);
+      steerInput = THREE.MathUtils.clamp(steerInput + touchInput.steer * this.steeringSensitivity, -1, 1);
       handbrake = touchInput.handbrake || this.keys.has(this.bindings.jump) || this.keys.has('Space');
       if (this.controllerEnabled && navigator.getGamepads) {
         const pads = navigator.getGamepads();
@@ -1398,9 +1628,9 @@ export class VehicleManager {
       const isBraking =
         touchInput.brake ||
         handbrake ||
-        (rawThrottle < 0 && forwardSpeed > 0.9) ||
-        (rawThrottle > 0 && forwardSpeed < -0.9);
-      const isReversing = !isBraking && rawThrottle < -0.05 && forwardSpeed <= 0.9;
+        (rawThrottle < 0 && forwardSpeed > 0.25) ||
+        (rawThrottle > 0 && forwardSpeed < -0.25);
+      const isReversing = active.engineOn && !isBraking && rawThrottle < -0.05;
       let gearbox = this.gearboxes.get(active);
       if (!gearbox) { gearbox = new Transmission(); this.gearboxes.set(active, gearbox); }
       if (gearbox.update(dt, speedKmh, rawThrottle, isReversing)) this.sound.playGearShift();
@@ -1413,10 +1643,11 @@ export class VehicleManager {
         (speedKmh >= active.topSpeedKmh && rawThrottle > 0) ||
         (isReversing && Math.abs(forwardSpeed) * 3.6 >= 25);
 
-      const currentFuel = this.vehicleFuel.get(active) ?? 100;
       let force = 0;
-      if (!isBraking && !maxReached && currentFuel > 0) {
-        force = active.throttleState * active.engineForce * (isReversing ? 0.5 : gearbox.torqueScale);
+      if (active.engineOn && !isBraking && !maxReached && rawThrottle * active.throttleState > 0) {
+        force = active.throttleState * active.engineForce
+          * (isReversing ? (active.kind === 'motorcycle' ? 0.28 : 0.5) : gearbox.torqueScale)
+          * (perf?.engine ?? 1);
       }
 
       // In cannon-es (indexForwardAxis=2, axleLocal=(-1,0,0)), negative engineForce drives forward (+Z)
@@ -1424,10 +1655,10 @@ export class VehicleManager {
       if (active.kind === 'car') {
         active.vehicle.setSteeringValue(active.steerState, 0);
         active.vehicle.setSteeringValue(active.steerState, 1);
-        active.vehicle.applyEngineForce(driveForce * 0.4, 0);
-        active.vehicle.applyEngineForce(driveForce * 0.4, 1);
-        active.vehicle.applyEngineForce(driveForce * 0.6, 2);
-        active.vehicle.applyEngineForce(driveForce * 0.6, 3);
+        active.vehicle.applyEngineForce(driveForce * 0.5, 0);
+        active.vehicle.applyEngineForce(driveForce * 0.5, 1);
+        active.vehicle.applyEngineForce(0, 2);
+        active.vehicle.applyEngineForce(0, 3);
       } else if (active.kind === 'autorickshaw') {
         active.vehicle.setSteeringValue(active.steerState, 0);
         active.vehicle.applyEngineForce(0, 0);
@@ -1435,14 +1666,15 @@ export class VehicleManager {
         active.vehicle.applyEngineForce(driveForce * 0.5, 2);
       } else {
         active.vehicle.setSteeringValue(active.steerState, 0);
-        active.vehicle.applyEngineForce(driveForce * 0.45, 0);
-        active.vehicle.applyEngineForce(driveForce * 0.55, 1);
+        active.vehicle.applyEngineForce(0, 0);
+        active.vehicle.applyEngineForce(driveForce, 1);
       }
 
+      const brakingScale = perf?.braking ?? 1;
       const bForce = handbrake
-        ? active.brakeForce * 1.35
+        ? active.brakeForce * 1.35 * brakingScale
         : isBraking
-          ? active.brakeForce
+          ? active.brakeForce * brakingScale
           : Math.abs(rawThrottle) < 0.05
             ? 2.8
             : 0;
@@ -1452,24 +1684,35 @@ export class VehicleManager {
       for (let i = 0; i < active.vehicle.wheelInfos.length; i++) {
         const rear = active.kind === 'car' ? i >= 2 : i >= 1;
         const wheel = active.vehicle.wheelInfos[i];
-        active.vehicle.setBrake(handbrake ? (rear ? bForce : 0) : bForce, i);
-        const targetGrip = baseGrip[i] * (handbrake && rear && speedKmh > 8 ? 0.42 : 1);
+        const brakeBias = active.kind === 'motorcycle' ? (rear ? 0.6 : 1.4) : (rear ? 0.8 : 1.2);
+        active.vehicle.setBrake(handbrake ? (rear ? bForce : 0) : bForce * brakeBias * surface.grip, i);
+        const handbrakeGrip = handbrake && rear && speedKmh > 8 ? 0.42 : 1;
+        const surfaceGrip = surface.grip * (perf?.grip ?? 1);
+        const targetGrip = baseGrip[i] * handbrakeGrip * surfaceGrip;
         wheel.frictionSlip = THREE.MathUtils.damp(wheel.frictionSlip, targetGrip, 10, dt);
       }
       const skid = active.vehicle.wheelInfos.some(w => w.raycastResult.hasHit && w.skidInfo < 0.75);
+      this.lastSkidding = skid;
       if (speedKmh > 12 && skid) this.sound.playSkid(Math.min(1, speedKmh / 60));
 
-      // Distance-based consumption: an empty tank cannot accelerate, and fuel
-      // no longer regenerates while coasting.
-      if (currentFuel > 0) {
-        const travelled = Math.abs(forwardSpeed) * dt;
-        const idleBurn = Math.abs(rawThrottle) > 0.08 ? dt * 0.015 : 0;
-        this.vehicleFuel.set(active, Math.max(0, currentFuel - travelled * 0.011 - idleBurn));
+      // Loose surfaces and water add rolling resistance; breakers and curbs
+      // add suspension travel and a spring/damper sound at the crossing.
+      if (surface.drag > 0 && Math.abs(forwardSpeed) > 0.2) {
+        active.chassisBody.velocity.scale(-surface.drag * active.chassisBody.mass, this.physicsScratchA);
+        active.chassisBody.force.vadd(this.physicsScratchA, active.chassisBody.force);
+      }
+      const lastBump = this.bumpCooldown.get(active) ?? 0;
+      if (this.elapsed - lastBump > 0.25 && speedKmh > 5 &&
+          active.vehicle.wheelInfos.some(w => w.raycastResult.hasHit && w.suspensionRelativeVelocity < -1.4)) {
+        this.bumpCooldown.set(active, this.elapsed);
+        this.sound.playSuspension(0.6);
+        this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.15);
       }
 
       this.lastBraking = isBraking;
       this.lastReversing = isReversing;
       this.lastThrottle = rawThrottle;
+      this.lastHandbrake = handbrake;
 
       if (active.steeringWheel) {
         if (active.kind === 'car') {
@@ -1490,10 +1733,15 @@ export class VehicleManager {
       this.lastBraking = false;
       this.lastReversing = false;
       this.lastThrottle = 0;
+      this.lastHandbrake = false;
+      this.lastSkidding = false;
     }
 
-    this.sound.updateEngine(active ? (active.audioProfile ?? active.kind) : null, this.getSpeedKmh(), rawThrottle,
-      active ? this.gearboxes.get(active)?.rpm : undefined);
+    this.sound.updateEngine(
+      active && active.engineOn ? (active.audioProfile ?? active.kind) : null,
+      this.getSpeedKmh(), active && active.engineOn ? rawThrottle : 0,
+      active ? this.gearboxes.get(active)?.rpm : undefined
+    );
     if (active?.isEmergency && active.sirenOn) {
       this.sound.playSirenPulse(active.assetKey === 'ambulance');
     }
@@ -1512,7 +1760,23 @@ export class VehicleManager {
         v.tailLightMat.emissiveIntensity = 0.2 + nightFactor * 0.8;
         v.reverseLightMat.emissiveIntensity = 0;
       }
-      v.headLightMat.emissiveIntensity = 0.25 + nightFactor * 2.4;
+      const state = v.playerDrivable ? this.services?.get(v.id) : undefined;
+      const lightsOn = v === active ? (v.headlightsOn ?? nightFactor > 0.35) : nightFactor > 0.35;
+      v.headLightMat.emissiveIntensity = state?.headlightsBroken
+        ? (Math.sin(this.elapsed * 31 + v.id.length) > 0.93 ? 0.32 : 0.02)
+        : lightsOn ? 0.5 + nightFactor * 2.4 : 0.05;
+      for (const lamp of v.asset?.lights.Headlamp ?? []) {
+        lamp.emissiveIntensity = v.headLightMat.emissiveIntensity;
+      }
+      if (v.playerDrivable && v.visualMaterials) {
+        const wear = THREE.MathUtils.clamp(1 - (state?.condition ?? 100) / 100, 0, 1) * 0.34;
+        for (const visual of v.visualMaterials) {
+          visual.mat.color.copy(visual.base).lerp(DAMAGE_COLOR, wear);
+          if (visual.mat.transparent) {
+            visual.mat.opacity = state?.windowsBroken ? visual.opacity * 0.72 : visual.opacity;
+          }
+        }
+      }
 
       v.meshGroup.position.set(
         v.chassisBody.position.x,
@@ -1545,7 +1809,11 @@ export class VehicleManager {
       const frontDist = active.kind === 'motorcycle' ? 1.0 : active.assetKey === 'bus' ? 3.5 : active.assetKey === 'truck' ? 3.0 : 2.0;
       this.activeHeadSpot.position.copy(active.meshGroup.position).addScaledVector(fwd, frontDist).add(new THREE.Vector3(0, 0.45, 0));
       this.activeHeadTarget.position.copy(active.meshGroup.position).addScaledVector(fwd, frontDist + 24.0).add(new THREE.Vector3(0, -0.35, 0));
-      this.activeHeadSpot.intensity = nightFactor * 58;
+      const broken = this.services?.get(active.id).headlightsBroken ?? false;
+      const lightsOn = active.headlightsOn ?? nightFactor > 0.35;
+      this.activeHeadSpot.intensity = lightsOn && !broken && active.engineOn
+        ? (0.55 + nightFactor * 0.45) * 58
+        : 0;
       if (active.isEmergency && active.sirenOn) {
         const redPhase = (this.elapsed % 0.48) < 0.22;
         this.activeSirenLight.position.copy(active.meshGroup.position).add(new THREE.Vector3(0, 2.35, 0));
@@ -1559,6 +1827,8 @@ export class VehicleManager {
       this.activeSirenLight.intensity = 0;
     }
 
+    this.updateDrivingParticles(active, surface);
+
     // Camera update (1st-person cockpit or 3rd-person chase with anti-clipping)
     if (active) {
       const pos = active.meshGroup.position;
@@ -1570,8 +1840,11 @@ export class VehicleManager {
       const vehYaw = Math.atan2(vehFwd.x, vehFwd.z);
       const speedKmh = this.getSpeedKmh();
 
-      if (this.cameraMode === 'first') {
-        const eyeWorld = active.cockpitEyeLocal
+      if (this.cameraMode === 'first' || this.cameraMode === 'hood') {
+        const eyeLocal = this.cameraMode === 'hood' && active.kind === 'car'
+          ? new THREE.Vector3(0, active.cockpitEyeLocal.y + 0.14, active.cockpitEyeLocal.z + 1.55)
+          : active.cockpitEyeLocal;
+        const eyeWorld = eyeLocal
           .clone()
           .applyQuaternion(active.meshGroup.quaternion)
           .add(pos);
@@ -1641,7 +1914,7 @@ export class VehicleManager {
         camera.position.sub(pos).lerp(this.previousEye, k).add(pos);
         camera.quaternion.slerp(this.previousView, k);
       }
-      if (this.cameraMode === 'third') {
+      if (this.cameraMode !== 'first' && this.cameraMode !== 'hood') {
         // Recheck the actual interpolated camera, including entry transitions.
         const origin = new CANNON.Vec3(pos.x, pos.y + 1.35, pos.z);
         const hit = new CANNON.RaycastResult();
@@ -1654,11 +1927,75 @@ export class VehicleManager {
           this.camPosSmoothed.copy(camera.position);
         }
       }
-      const targetFov = THREE.MathUtils.clamp(60 + speedKmh * 0.08, 60, 72);
+      const targetFov = this.speedBasedFov ? Math.min(72, 60 + speedKmh * 0.08) : 60;
       if (Math.abs(camera.fov - targetFov) > 0.05) {
         camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-5 * dt));
         camera.updateProjectionMatrix();
       }
+
+      // Adjustable, bounded camera shake from collisions and rough surfaces.
+      this.cameraTrauma = Math.max(0, this.cameraTrauma - dt * 0.9);
+      if (this.cameraShake > 0 && this.cameraTrauma > 0) {
+        const amp = this.cameraShake * this.cameraTrauma * 0.075;
+        camera.position.x += Math.sin(this.elapsed * 47.3) * amp;
+        camera.position.y += Math.sin(this.elapsed * 61.7 + 1.7) * amp * 0.7;
+        camera.position.z += Math.cos(this.elapsed * 53.1) * amp * 0.6;
+      }
+    }
+  }
+
+  /** Dust and smoke are shared fixed-size buffers, never allocated per frame. */
+  private updateDrivingParticles(v: DrivableVehicle | null, surface: SurfaceSample): void {
+    const speed = v ? Math.abs(v.chassisBody.velocity.x) + Math.abs(v.chassisBody.velocity.z) : 0;
+    const dusty = Boolean(v && (surface.kind === 'dirt' || surface.kind === 'grass') && speed > 5
+      && Math.abs(v.throttleState) > 0.15);
+    const smoke = Boolean(v && v.engineOn && (this.services?.get(v.id).condition ?? 100) < 55);
+
+    const update = (points: THREE.Points, enabled: boolean, rearward: boolean): void => {
+      points.visible = enabled;
+      if (!enabled || !v) return;
+      const attr = points.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = attr.array as Float32Array;
+      const pos = v.meshGroup.position;
+      const fwd = this.particleFwd.set(0, 0, 1).applyQuaternion(v.meshGroup.quaternion);
+      for (let i = 0; i < arr.length; i += 3) {
+        const spread = rearward ? 1.1 : 0.4;
+        const phase = (this.elapsed * (rearward ? 1.4 : 0.55) + i * 0.31) % 1;
+        const side = ((i * 37) % 11) / 11 - 0.5;
+        const back = rearward ? -1.5 - phase * 2.5 : 1.3 + phase * 0.5;
+        this.particleScratch.set(
+          pos.x + fwd.x * back + side * spread + Math.sin(i) * 0.2,
+          pos.y + (rearward ? 0.25 + phase * 0.8 : 0.85 + phase * 1.8),
+          pos.z + fwd.z * back + side * spread + Math.cos(i) * 0.2
+        );
+        arr[i] = this.particleScratch.x;
+        arr[i + 1] = this.particleScratch.y;
+        arr[i + 2] = this.particleScratch.z;
+      }
+      attr.needsUpdate = true;
+      (points.material as THREE.PointsMaterial).opacity = rearward
+        ? Math.min(0.4, 0.08 + speed * 0.012)
+        : Math.min(0.42, (55 - (this.services?.get(v.id).condition ?? 100)) / 90);
+    };
+    update(this.dustPoints, dusty, true);
+    update(this.smokePoints, smoke, false);
+  }
+
+  /** Gentle self-righting for cars and failed bikes; prevents endless flips. */
+  private preventUnrealisticFlip(v: DrivableVehicle): void {
+    const body = v.chassisBody;
+    body.quaternion.vmult(this.physicsUp, this.physicsScratchA);
+    const alignment = this.physicsScratchA.dot(this.physicsUp);
+    if (alignment > 0.82) return;
+    this.physicsScratchA.cross(this.physicsUp, this.physicsScratchB);
+    const strength = (0.82 - alignment) * body.mass * 9;
+    if (this.physicsScratchB.lengthSquared() > 0.0001) {
+      this.physicsScratchB.normalize();
+      this.physicsScratchB.scale(strength, this.physicsScratchB);
+      body.torque.vadd(this.physicsScratchB, body.torque);
+    }
+    if (alignment < 0.2 && body.angularVelocity.lengthSquared() > 2) {
+      body.angularVelocity.scale(0.94, body.angularVelocity);
     }
   }
 
@@ -1690,6 +2027,18 @@ export class VehicleManager {
     v.chassisBody.quaternion.vmult(up, localUp);
 
     const speed = Math.hypot(v.chassisBody.velocity.x, v.chassisBody.velocity.z);
+    // A slow, badly upright bike is treated as a fall: it cannot steer away
+    // until recovered, and a damaged bike may not self-right at all.
+    const fallen = localUp.y < 0.45 && speed < 2.2;
+    const state = this.services?.get(v.id);
+    const canSelfRight = !fallen || (state?.condition ?? 100) > 25;
+    if (!canSelfRight) return;
+    if (fallen) {
+      const axis = localUp.cross(up);
+      v.chassisBody.torque.x += axis.x * 1200;
+      v.chassisBody.torque.z += axis.z * 1200;
+      return;
+    }
     const targetLean = steerInput * Math.min(0.32, speed * 0.024);
 
     const right = new CANNON.Vec3(1, 0, 0);

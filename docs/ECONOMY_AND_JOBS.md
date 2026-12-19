@@ -1,5 +1,8 @@
 # Economy and jobs — implementation notes
 
+Current driving builds use unlimited fuel. Refueling results in this document
+describe the original economy build; repair and wash services are still active.
+
 ## Implemented
 
 - **Wallet** (`src/economy/Economy.ts`) — rupees, signed transaction history

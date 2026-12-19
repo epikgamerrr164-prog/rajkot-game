@@ -503,6 +503,88 @@ export class SoundEngine {
     }
   }
 
+  /** Procedural starter motor, ignition and a short rev on engine start. */
+  public playEngineStart(kind: EngineAudioProfile | VehicleKind | null = 'car'): void {
+    if (!this.ctx || !this.engineBusGain || !this.noiseBuffer || this.muted || this.ctx.state === 'suspended') return;
+    const now = this.ctx.currentTime;
+    const crank = this.ctx.createOscillator();
+    const crankGain = this.ctx.createGain();
+    crank.type = 'square';
+    crank.frequency.setValueAtTime(28, now);
+    crank.frequency.linearRampToValueAtTime(52, now + 0.34);
+    crankGain.gain.setValueAtTime(0.001, now);
+    crankGain.gain.linearRampToValueAtTime(0.07, now + 0.04);
+    crankGain.gain.setValueAtTime(0.07, now + 0.3);
+    crankGain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+    crank.connect(crankGain);
+    crankGain.connect(this.engineBusGain);
+    crank.start(now);
+    crank.stop(now + 0.42);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = kind === 'motorcycle' ? 780 : 460;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now + 0.28);
+    g.gain.linearRampToValueAtTime(0.09, now + 0.34);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.engineBusGain);
+    src.start(now + 0.28);
+    src.stop(now + 0.64);
+  }
+
+  /** Winding-down sweep when the ignition is switched off. */
+  public playEngineStop(): void {
+    if (!this.ctx || !this.engineBusGain || !this.noiseBuffer || this.muted || this.ctx.state === 'suspended') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(110, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + 0.36);
+    g.gain.setValueAtTime(0.1, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+    osc.connect(g);
+    g.connect(this.engineBusGain);
+    osc.start(now);
+    osc.stop(now + 0.42);
+  }
+
+  /** Spring/damper thump for speed breakers, curbs and hard landings. */
+  public playSuspension(intensity = 1): void {
+    if (!this.ctx || !this.engineBusGain || !this.noiseBuffer || this.muted || this.ctx.state === 'suspended') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const og = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(115, now);
+    osc.frequency.exponentialRampToValueAtTime(48, now + 0.12);
+    og.gain.setValueAtTime(Math.min(0.14, 0.05 + intensity * 0.05), now);
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    osc.connect(og);
+    og.connect(this.engineBusGain);
+    osc.start(now);
+    osc.stop(now + 0.16);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 320;
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(Math.min(0.09, intensity * 0.055), now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    src.connect(bp);
+    bp.connect(ng);
+    ng.connect(this.engineBusGain);
+    src.start(now);
+    src.stop(now + 0.12);
+  }
+
   public playGearShift(): void {
     if (!this.ctx || !this.engineBusGain || this.muted) return;
     const now = this.ctx.currentTime;

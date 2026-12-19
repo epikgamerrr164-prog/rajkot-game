@@ -6,7 +6,6 @@ export type PhoneTab = 'gps' | 'jobs' | 'messages' | 'contacts' | 'wallet' | 've
 export interface PhoneVehicleState {
   id: string;
   label: string;
-  fuel: number;
   condition: number;
   cleanliness: number;
   tuned: boolean;
@@ -28,7 +27,7 @@ export interface PhoneViewData {
   routeLength: number;
   vehicle: PhoneVehicleState | null;
   atHome: boolean;
-  nearService: 'fuel' | 'repair' | 'clean' | null;
+  nearService: 'repair' | 'clean' | null;
   serviceCost: number;
 }
 
@@ -43,7 +42,6 @@ export interface PhoneCallbacks {
   onSleep: () => void;
   onSaveAtHome: () => void;
   onUseItem: (id: string) => void;
-  onRefuel: () => void;
   onRepair: () => void;
   onClean: () => void;
   onTune: () => void;
@@ -290,14 +288,13 @@ export class Smartphone {
       <div class="phone-card-title">MY VEHICLE <span>મારું વાહન</span></div>
       ${v ? `
         <div class="phone-kv"><span>Vehicle</span><strong>${escapeHtml(v.label)}</strong></div>
-        <div class="phone-meter"><span>Fuel</span><div><i style="width:${v.fuel}%"></i></div><b>${Math.round(v.fuel)}%</b></div>
+        <div class="phone-kv"><span>Fuel</span><strong>Unlimited</strong></div>
         <div class="phone-meter"><span>Condition</span><div><i style="width:${v.condition}%"></i></div><b>${Math.round(v.condition)}%</b></div>
         <div class="phone-meter"><span>Clean</span><div><i style="width:${v.cleanliness}%"></i></div><b>${Math.round(v.cleanliness)}%</b></div>
         <div class="phone-kv"><span>Engine tune</span><strong>${v.tuned ? 'Installed' : 'Not installed'}</strong></div>
       ` : '<div class="phone-empty">No personal vehicle is active. Walk to your car or bike and press F.</div>'}
       <div class="phone-subhead">SERVICES · NEARBY: ${d.nearService ?? 'none'}</div>
       <div class="phone-row">
-        ${this.buttonHtml('Refuel · ₹' + d.serviceCost, d.nearService === 'fuel')}
         ${this.buttonHtml('Repair · ₹' + d.serviceCost, d.nearService === 'repair')}
         ${this.buttonHtml('Wash · ₹' + d.serviceCost, d.nearService === 'clean')}
       </div>
@@ -307,7 +304,7 @@ export class Smartphone {
       </div>
     </div>`;
     const buttons = this.screen.querySelectorAll<HTMLButtonElement>('.phone-btn');
-    const actions = [() => this.cb.onRefuel(), () => this.cb.onRepair(), () => this.cb.onClean(), () => this.cb.onTune(), () => this.cb.onRecoverVehicles()];
+    const actions = [() => this.cb.onRepair(), () => this.cb.onClean(), () => this.cb.onTune(), () => this.cb.onRecoverVehicles()];
     buttons.forEach((btn, i) => {
       btn.disabled = btn.disabled || !v;
       const action = actions[i];

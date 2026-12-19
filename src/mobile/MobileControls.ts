@@ -65,6 +65,9 @@ const WIDGET_LABELS: Record<string, string> = {
   handbrake: 'Handbrake',
   horn: 'Horn',
   siren: 'Siren',
+  engine: 'Engine Start/Stop',
+  headlights: 'Headlights',
+  hazard: 'Hazard Lights',
 };
 
 function clamp(v: number, min: number, max: number): number {
@@ -162,6 +165,9 @@ export class MobileControls {
           <span class="mc-icon-slot">${ICONS.enterCar}</span>
         </button>
         <button type="button" class="mc-btn mc-btn-md driving-only" data-action="horn" data-widget="horn" aria-label="Horn">${ICONS.horn}</button>
+        <button type="button" class="mc-btn mc-btn-sm mc-btn-text driving-only" data-action="engine" data-widget="engine" aria-label="Start or stop engine">IGN</button>
+        <button type="button" class="mc-btn mc-btn-sm mc-btn-text driving-only" data-action="headlights" data-widget="headlights" aria-label="Toggle headlights">LGT</button>
+        <button type="button" class="mc-btn mc-btn-sm mc-btn-text driving-only" data-action="hazard" data-widget="hazard" aria-label="Toggle hazard indicators">HZD</button>
         <button type="button" class="mc-btn mc-btn-md driving-only mc-context-btn mc-context-hidden" data-action="siren" data-widget="siren" aria-label="Emergency siren">${ICONS.siren}</button>
       </div>
 

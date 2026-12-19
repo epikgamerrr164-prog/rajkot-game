@@ -194,8 +194,11 @@ export class HUD {
   private vehGearEl!: HTMLElement;
   private vehNameEl!: HTMLElement;
   private vehFlagsEl!: HTMLElement;
-  private vehFuelText!: HTMLElement;
-  private vehFuelFill!: HTMLElement;
+  private vehRpmFill!: HTMLElement;
+  private vehEngineState!: HTMLElement;
+  private vehIndicators!: HTMLElement;
+  private vehCondition!: HTMLElement;
+  private vehSurface!: HTMLElement;
 
   private minimapCanvas!: HTMLCanvasElement;
   private gpsCanvas!: HTMLCanvasElement;
@@ -376,11 +379,18 @@ export class HUD {
               <span id="veh-name">Maruti Swift</span>
               <span id="veh-flags">Lights Off</span>
             </div>
-            <div class="veh-meta-row">
-              <span>Fuel</span>
-              <span id="veh-fuel-text">95%</span>
+            <div class="veh-rpm-row">
+              <span>RPM</span>
+              <div class="veh-rpm-track"><div id="veh-rpm-fill" class="veh-rpm-fill" style="width:14%;"></div></div>
             </div>
-            <div class="veh-fuel-track"><div id="veh-fuel-fill" class="veh-fuel-fill" style="width:95%;"></div></div>
+            <div class="veh-meta-row">
+              <span id="veh-engine-state">Engine On</span>
+              <span id="veh-indicators">—</span>
+            </div>
+            <div class="veh-meta-row">
+              <span id="veh-condition">Engine 100% · Tyres 100%</span>
+              <span id="veh-surface">Asphalt</span>
+            </div>
           </div>
         </div>
 
@@ -598,8 +608,11 @@ export class HUD {
     this.vehGearEl = this.q('#veh-gear');
     this.vehNameEl = this.q('#veh-name');
     this.vehFlagsEl = this.q('#veh-flags');
-    this.vehFuelText = this.q('#veh-fuel-text');
-    this.vehFuelFill = this.q('#veh-fuel-fill');
+    this.vehRpmFill = this.q('#veh-rpm-fill');
+    this.vehEngineState = this.q('#veh-engine-state');
+    this.vehIndicators = this.q('#veh-indicators');
+    this.vehCondition = this.q('#veh-condition');
+    this.vehSurface = this.q('#veh-surface');
 
     this.minimapCanvas = this.q('#minimap-canvas') as HTMLCanvasElement;
     this.gpsCanvas = this.q('#gps-canvas') as HTMLCanvasElement;
@@ -1146,9 +1159,19 @@ export class HUD {
       this.vehGearEl.textContent = p.telemetry.gearLabel;
       this.vehNameEl.textContent = p.vehicleLabel;
       const sirenTxt = p.hasEmergencySiren ? (p.sirenOn ? ' · Siren ON' : ' · Siren [U]') : '';
-      this.vehFlagsEl.textContent = `${p.headlightsOn ? 'Lights ON' : 'Lights Auto'}${sirenTxt}`;
-      this.vehFuelText.textContent = `${p.telemetry.fuel}%`;
-      this.vehFuelFill.style.width = `${p.telemetry.fuel}%`;
+      const tele = p.telemetry;
+      this.vehFlagsEl.textContent = `${p.headlightsOn ? 'Lights ON' : 'Lights Off'}${sirenTxt}`;
+      this.vehRpmFill.style.width = `${Math.round(Math.max(0, Math.min(1, tele.rpmNorm ?? 0)) * 100)}%`;
+      const engineLabel = tele.engineOn === false ? 'Engine OFF · [I]' : 'Engine On';
+      this.vehEngineState.textContent = tele.handbrake ? `${engineLabel} · HANDBRAKE` : engineLabel;
+      const indicator = tele.indicator ?? 0;
+      this.vehIndicators.textContent = tele.hazardOn ? '⚠ HAZARD'
+        : indicator === 2 ? '⚠ HAZARD'
+          : indicator === -1 ? '◀ LEFT'
+            : indicator === 1 ? 'RIGHT ▶'
+              : '—';
+      this.vehCondition.textContent = `Engine ${Math.round(tele.engineCondition ?? 100)}% · Tyres ${Math.round(tele.tireCondition ?? 100)}%`;
+      this.vehSurface.textContent = (tele.surface ?? 'asphalt').replace('-', ' ');
     } else {
       this.vehicleCard.classList.add('hidden');
     }
@@ -1676,6 +1699,26 @@ export class HUD {
       (v) => { c.cameraSensitivity = v; this.cb.onSettingsChanged(this.settings); }
     ));
 
+    grid.appendChild(this.makeSliderRow(
+      'Camera Shake',
+      'Collision and rough-road camera movement while driving',
+      0,
+      1,
+      0.1,
+      c.cameraShake ?? 0.5,
+      `${Math.round((c.cameraShake ?? 0.5) * 100)}%`,
+      (v) => { c.cameraShake = v; this.cb.onSettingsChanged(this.settings); }
+    ));
+
+    grid.appendChild(this.makeToggleRow('Speed-Based Driving FOV', 'Widen the driving view at speed', c.speedBasedFov, (chk) => {
+      c.speedBasedFov = chk;
+      this.cb.onSettingsChanged(this.settings);
+    }));
+    grid.appendChild(this.makeSliderRow(
+      'Touch Steering Sensitivity', 'Response of steering pads and the touch wheel',
+      0.5, 1.5, 0.1, c.steeringSensitivity, `${c.steeringSensitivity.toFixed(1)}x`,
+      (v) => { c.steeringSensitivity = v; this.cb.onSettingsChanged(this.settings); }
+    ));
     grid.appendChild(this.makeToggleRow('Invert Mouse Y-Axis', 'Flip vertical camera pitch', c.invertMouseY, (chk) => {
       c.invertMouseY = chk;
       this.cb.onSettingsChanged(this.settings);

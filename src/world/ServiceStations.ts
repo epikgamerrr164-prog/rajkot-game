@@ -1,8 +1,7 @@
 import * as THREE from 'three';
 import type { MapLoader } from './MapLoader';
-import type { PoiData } from '../types/world';
 
-export type ServiceKind = 'fuel' | 'repair' | 'clean';
+export type ServiceKind = 'repair' | 'clean';
 
 export interface ServiceStation {
   id: string;
@@ -15,14 +14,12 @@ export interface ServiceStation {
 }
 
 const COLORS: Record<ServiceKind, number> = {
-  fuel: 0xf59e0b,
   repair: 0x60a5fa,
   clean: 0x2dd4bf,
 };
 
 /**
- * World markers for paid vehicle services. Locations come from OSM fuel POIs
- * and the existing mapped workshop; each is snapped to a real carriageway.
+ * World markers for paid garage and wash services, snapped to a carriageway.
  */
 export class ServiceStations {
   private readonly stations: ServiceStation[] = [];
@@ -32,13 +29,7 @@ export class ServiceStations {
 
   public init(map: MapLoader): void {
     this.stations.length = 0;
-    const pois: PoiData[] = map.getPois();
     const seeds: Array<{ id: string; kind: ServiceKind; name: string; x: number; z: number }> = [];
-
-    for (const poi of pois) {
-      if (poi.category !== 'fuel') continue;
-      seeds.push({ id: `fuel-${poi.id}`, kind: 'fuel', name: poi.name, x: poi.x, z: poi.z });
-    }
     // Existing mapped/fictional workshop from the shop system seed in main.ts.
     seeds.push({ id: 'garage-kalawad', kind: 'repair', name: 'Patel Auto Care & Tuning', x: -520, z: 140 });
     seeds.push({ id: 'wash-gandhigram', kind: 'clean', name: 'Gandhigram Car Wash', x: -2060, z: -1010 });

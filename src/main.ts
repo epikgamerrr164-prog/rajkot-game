@@ -12,6 +12,7 @@ import { CityBuilder } from './world/CityBuilder';
 import { ChunkStreamer } from './world/ChunkStreamer';
 import { PlayerController } from './player/PlayerController';
 import { VehicleManager } from './vehicles/VehicleManager';
+import { createVehicleSurfaceSampler } from './vehicles/VehicleSurfaces';
 import { AtmosphereSystem } from './environment/AtmosphereSystem';
 import { TrafficSystem } from './simulation/TrafficSystem';
 import { PedestrianManager } from './simulation/PedestrianManager';
@@ -22,7 +23,7 @@ import { HUD, type HUDMissionEntry, type PauseSection, type UIMode } from './ui/
 import { SoundEngine } from './audio/SoundEngine';
 import { WeatherSystem } from './environment/WeatherSystem';
 import { ShopSystem } from './world/ShopSystem';
-import { ServiceStations } from './world/ServiceStations';
+import { ServiceStations, type ServiceKind } from './world/ServiceStations';
 import { Economy } from './economy/Economy';
 import { VehicleServices } from './economy/VehicleServices';
 import { JobSystem } from './jobs/JobSystem';
@@ -290,6 +291,8 @@ async function initGame(): Promise<void> {
       vehicles.setInvertMouseY(gameSettings.controls.invertMouseY);
       vehicles.setControllerEnabled(gameSettings.controls.controllerEnabled);
       vehicles.setKeyBindings(gameSettings.controls.bindings);
+      vehicles.setCameraShake(gameSettings.controls.cameraShake);
+      vehicles.setDrivingPreferences(gameSettings.controls.speedBasedFov, gameSettings.controls.steeringSensitivity);
     }
     hud?.setSettings(gameSettings);
   }
@@ -337,9 +340,10 @@ async function initGame(): Promise<void> {
             y: av.chassisBody.position.y,
             z: av.chassisBody.position.z,
             yaw: new THREE.Euler().setFromQuaternion(av.meshGroup.quaternion, 'YXZ').y,
+            engineOn: av.engineOn,
+            headlightsOn: av.headlightsOn,
           }
         : null,
-      vehicleFuel: av ? vehicles.getActiveFuel() : 100,
       parkedVehicles: vehicles.getPlayerVehiclePoses(),
       homeState: playerHome.getState(),
       timeHours: atmosphere.timeHours,
@@ -399,7 +403,7 @@ async function initGame(): Promise<void> {
     if (data.parkedVehicles) {
       for (const [vid, pose] of Object.entries(data.parkedVehicles)) {
         if (vid !== data.vehicleId) {
-          vehicles.repositionVehicle(vid, pose.x, pose.y, pose.z, pose.yaw, pose.fuel);
+          vehicles.repositionVehicle(vid, pose.x, pose.y, pose.z, pose.yaw);
         }
       }
     }
@@ -412,7 +416,7 @@ async function initGame(): Promise<void> {
         data.vehiclePos.yaw
       );
       if (restored) {
-        if (typeof data.vehicleFuel === 'number') vehicles.setActiveFuel(data.vehicleFuel);
+        vehicles.applyVehicleRuntimeState(restored.id, data.vehiclePos);
         player.setActive(false);
         player.enterVehicleSeat(restored, true);
       }
@@ -437,8 +441,8 @@ async function initGame(): Promise<void> {
   function parkPersonalVehiclesAtHome(): void {
     const carPose = playerHome.getCarParkingPose();
     const bikePose = playerHome.getBikeParkingPose();
-    vehicles.repositionVehicle('car-hatch', carPose.x, carPose.y, carPose.z, carPose.yaw, 100);
-    vehicles.repositionVehicle('bike-sport', bikePose.x, bikePose.y, bikePose.z, bikePose.yaw, 100);
+    vehicles.repositionVehicle('car-hatch', carPose.x, carPose.y, carPose.z, carPose.yaw);
+    vehicles.repositionVehicle('bike-sport', bikePose.x, bikePose.y, bikePose.z, bikePose.yaw);
   }
 
   function recoverPersonalVehicles(): void {
@@ -446,10 +450,10 @@ async function initGame(): Promise<void> {
     const carPose = playerHome.getCarParkingPose();
     const bikePose = playerHome.getBikeParkingPose();
     if (!active || active.id !== 'car-hatch') {
-      vehicles.repositionVehicle('car-hatch', carPose.x, carPose.y, carPose.z, carPose.yaw, 100);
+      vehicles.repositionVehicle('car-hatch', carPose.x, carPose.y, carPose.z, carPose.yaw);
     }
     if (!active || active.id !== 'bike-sport') {
-      vehicles.repositionVehicle('bike-sport', bikePose.x, bikePose.y, bikePose.z, bikePose.yaw, 100);
+      vehicles.repositionVehicle('bike-sport', bikePose.x, bikePose.y, bikePose.z, bikePose.yaw);
     }
     const f = getFocusPos();
     interactiveMap?.syncState(f.x, f.z, vehicles.getVehicles(), nav?.getDestination?.() ?? null, nav?.getRoute?.() ?? []);
@@ -494,23 +498,18 @@ async function initGame(): Promise<void> {
     return vehicles.getActiveVehicle()?.id ?? 'car-hatch';
   }
 
-  function serviceCost(kind: 'fuel' | 'repair' | 'clean'): number {
+  function serviceCost(kind: ServiceKind): number {
     const id = phoneVehicleId();
     if (kind === 'repair') return vehicleServices.repairCost(id);
-    if (kind === 'clean') return vehicleServices.cleanCost(id);
-    const poses = vehicles.getPlayerVehiclePoses();
-    const fuel = poses[id]?.fuel ?? 100;
-    return Math.ceil(Math.max(0, 100 - fuel) * 2.5);
+    return vehicleServices.cleanCost(id);
   }
 
   function buildPhoneData(focus: THREE.Vector3): PhoneViewData {
     const id = phoneVehicleId();
-    const poses = vehicles.getPlayerVehiclePoses();
     const active = vehicles.getActiveVehicle();
     const vehicle = {
       id,
       label: active?.label ?? (id === 'bike-sport' ? 'Street Naked 390' : 'Rajkot Compact (Hatch)'),
-      fuel: active ? vehicles.getActiveFuel() : poses[id]?.fuel ?? 100,
       condition: vehicleServices.get(id).condition,
       cleanliness: vehicleServices.get(id).cleanliness,
       tuned: economy.getItemCount('engine-tune-installed') > 0,
@@ -569,7 +568,7 @@ async function initGame(): Promise<void> {
     if (phone?.isVisible()) openPhone('wallet');
   }
 
-  function useService(kind: 'fuel' | 'repair' | 'clean'): void {
+  function useService(kind: ServiceKind): void {
     const focus = getFocusPos();
     const station = stations.getNearby(focus.x, focus.z);
     if (!station || station.kind !== kind) {
@@ -583,18 +582,17 @@ async function initGame(): Promise<void> {
     }
     const cost = serviceCost(kind);
     if (cost <= 0) {
-      hud.showToast(kind === 'fuel' ? 'Tank is already full' : kind === 'repair' ? 'Vehicle is in perfect condition' : 'Vehicle is already clean');
+      hud.showToast(kind === 'repair' ? 'Vehicle is in perfect condition' : 'Vehicle is already clean');
       return;
     }
     if (!economy.debit(cost, 'service', `${station.name} · ${kind}`)) {
       hud.showToast(`Need ₹${cost} for this service`);
       return;
     }
-    if (kind === 'fuel') vehicles.setActiveFuel(100);
-    else if (kind === 'repair') vehicleServices.repair(active.id);
+    if (kind === 'repair') vehicleServices.repair(active.id);
     else vehicleServices.clean(active.id);
     sound.playShopChime();
-    hud.showToast(`Paid ₹${cost} at ${station.name} · ${kind === 'fuel' ? 'Tank full' : kind === 'repair' ? 'Condition restored' : 'Vehicle washed'}`);
+    hud.showToast(`Paid ₹${cost} at ${station.name} · ${kind === 'repair' ? 'Condition restored' : 'Vehicle washed'}`);
     if (phone?.isVisible()) openPhone('vehicle');
   }
 
@@ -602,7 +600,7 @@ async function initGame(): Promise<void> {
     const focus = getFocusPos();
     const station = stations.getNearby(focus.x, focus.z);
     if (!station) {
-      hud.showToast('No service station nearby — look for the amber fuel, blue repair or teal wash marker');
+      hud.showToast('No service station nearby — look for the blue repair or teal wash marker');
       return;
     }
     useService(station.kind);
@@ -926,7 +924,6 @@ async function initGame(): Promise<void> {
       saveToSlot('slot1', false);
     },
     onUseItem: (id) => consumeInventoryItem(id),
-    onRefuel: () => useService('fuel'),
     onRepair: () => useService('repair'),
     onClean: () => useService('clean'),
     onTune: () => {
@@ -989,6 +986,9 @@ async function initGame(): Promise<void> {
 
   // Drivable cars, motorcycles & auto-rickshaws parked cleanly along Race Course Ring Road & Jubilee/Shastri
   vehicles = new VehicleManager(scene, physics, renderer.domElement, sound);
+  vehicles.setServices(vehicleServices);
+  const drivingSurfaceSampler = createVehicleSurfaceSampler(mapLoader, weather);
+  vehicles.setSurfaceSampler(drivingSurfaceSampler);
   const vehicleAssets = new VehicleAssets(renderer);
 
   const fwdX = Math.sin(spawnRoad.heading);
@@ -1232,9 +1232,17 @@ async function initGame(): Promise<void> {
       const res = weather.cycleWeather();
       hud.showToast(`Weather: ${res.label}`);
     } else if (e.code === kb.camera && !e.repeat) {
-      const mode = player.toggleCameraMode();
-      vehicles.setCameraMode(mode);
-      hud.showToast(`Camera: ${mode === 'first' ? 'First-Person' : 'Third-Person'}`);
+      if (vehicles.getActiveVehicle()) {
+        const mode = vehicles.cycleCameraMode();
+        const labels: Record<string, string> = {
+          third: 'Chase', near: 'Near Chase', far: 'Far Chase', first: 'Interior', hood: 'Hood',
+        };
+        hud.showToast(`Camera: ${labels[mode] ?? mode}`);
+      } else {
+        const mode = player.toggleCameraMode();
+        vehicles.setCameraMode(mode);
+        hud.showToast(`Camera: ${mode === 'first' ? 'First-Person' : 'Third-Person'}`);
+      }
     } else if (e.code === 'KeyN' && !e.repeat) {
       const muted = sound.toggleMute();
       hud.showToast(muted ? 'Audio Muted' : 'Audio Enabled');
@@ -1397,6 +1405,28 @@ async function initGame(): Promise<void> {
       pixelRatio: renderer.getPixelRatio(), webgl2: renderer.capabilities.isWebGL2 }),
     getVehicleAssetStatus: () => vehicleAssets.status,
     getVehicleTelemetry: () => vehicles.getTelemetry(),
+    getVehicleRuntime: (id?: string) => vehicles.getVehicleRuntimeState(id),
+    probeDrivingSurface: (x: number, z: number) => drivingSurfaceSampler(x, z),
+    setEngineDebug: (on: boolean) => {
+      const v = vehicles.getActiveVehicle();
+      if (!v) return false;
+      v.engineOn = Boolean(on);
+      return true;
+    },
+    setHeadlightsDebug: (on: boolean | null) => {
+      const v = vehicles.getActiveVehicle();
+      if (!v) return false;
+      v.headlightsOn = on;
+      return true;
+    },
+    applyCollisionDamageDebug: (impact: number) => {
+      const v = vehicles.getActiveVehicle();
+      if (!v) return null;
+      const before = vehicleServices.get(v.id).condition;
+      vehicleServices.applyImpact(v.id, impact, v.kind === 'car');
+      return { before, after: vehicleServices.get(v.id).condition };
+    },
+    setCameraShakeDebug: (amount: number) => vehicles.setCameraShake(amount),
     getVehicleDiagnostics: () => vehicles.getVehicles().map(v => ({
       id: v.id, imported: Boolean(v.asset), indicator: v.indicator ?? 0,
       steering: v.steerState, throttle: v.throttleState,
@@ -1579,8 +1609,9 @@ async function initGame(): Promise<void> {
     },
     getStance: () => player.getStance(),
     isCrouched: () => player.isCrouched(),
-    getCameraMode: () => player.getCameraMode(),
+    getCameraMode: () => vehicles.getActiveVehicle() ? vehicles.getCameraMode() : player.getCameraMode(),
     toggleCameraMode: () => {
+      if (vehicles.getActiveVehicle()) return vehicles.cycleCameraMode();
       const m = player.toggleCameraMode();
       vehicles.setCameraMode(m);
       return m;
@@ -1755,15 +1786,10 @@ async function initGame(): Promise<void> {
       player.enterVehicleSeat(entered, true);
       return true;
     },
-    setActiveFuelDebug: (fuel: number) => {
-      if (!vehicles.getActiveVehicle()) return false;
-      vehicles.setActiveFuel(fuel);
-      return true;
-    },
     teleportActiveVehicleDebug: (x: number, z: number) => {
       const active = vehicles.getActiveVehicle();
       if (!active) return false;
-      vehicles.repositionVehicle(active.id, x, 1.2, z, 0, vehicles.getActiveFuel());
+      vehicles.repositionVehicle(active.id, x, 1.2, z, 0);
       return true;
     },
     teleportToRoad: (x: number, z: number, yaw?: number) => {
@@ -1906,7 +1932,7 @@ async function initGame(): Promise<void> {
       perfStats.physicsMs = perfStats.physicsMs * 0.9 + (performance.now() - physicsStart) * 0.1;
       player.update(dt, camera);
       vehicles.update(dt, camera, atmosphere.nightFactor);
-      player.updateInVehicle(dt);
+      player.updateInVehicle(dt, vehicles.getCameraMode() === 'first');
       if (wakeUpTimer > 0) {
         wakeUpTimer = Math.max(0, wakeUpTimer - dt);
         const t = wakeUpTimer / 1.6;
@@ -2081,7 +2107,7 @@ async function initGame(): Promise<void> {
         }
         const stationNear = stations.getNearby(focusPos.x, focusPos.z);
         if (!prompt && stationNear) {
-          const verb = stationNear.kind === 'fuel' ? 'Refuel' : stationNear.kind === 'repair' ? 'Repair' : 'Wash';
+          const verb = stationNear.kind === 'repair' ? 'Repair' : 'Wash';
           prompt = `[${gameSettings.controls.bindings.service.replace('Key', '')}] ${verb} at ${stationNear.name}`;
         }
         const jobPrompt = jobs.getPrompt(focusPos.x, focusPos.z);
@@ -2135,7 +2161,7 @@ async function initGame(): Promise<void> {
         vehicleLabel: activeV ? activeV.label : null,
         telemetry: tel,
         muted: sound.isMuted(),
-        headlightsOn: nightFactor > 0.35,
+        headlightsOn: tel.headlightsOn ?? nightFactor > 0.35,
         sirenOn: Boolean(activeV?.isEmergency && activeV?.sirenOn),
         hasEmergencySiren: Boolean(activeV?.isEmergency),
       });

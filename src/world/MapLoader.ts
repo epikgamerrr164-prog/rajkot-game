@@ -573,6 +573,8 @@ export class MapLoader {
     z: number;
     heading: number;
     dist: number;
+    /** Additional geometry metadata for surface-aware driving; never changes routing. */
+    width?: number;
   } {
     const cx = Math.floor(x / SPATIAL_CELL);
     const cz = Math.floor(z / SPATIAL_CELL);
@@ -591,6 +593,7 @@ export class MapLoader {
     let bestX = x;
     let bestZ = z;
     let bestHeading = 0;
+    let bestWidth: number | undefined;
 
     for (const road of candidates) {
       if (road.highway === 'footway' || road.highway === 'path') continue;
@@ -633,11 +636,15 @@ export class MapLoader {
           bestX = px;
           bestZ = pz;
           bestHeading = Math.atan2(dx, dz);
+          bestWidth = road.width;
         }
       }
     }
 
-    return { name: bestName, x: bestX, z: bestZ, heading: bestHeading, dist: bestDist };
+    return {
+      name: bestName, x: bestX, z: bestZ, heading: bestHeading, dist: bestDist,
+      width: bestWidth,
+    };
   }
 
   public findNearestGraphNode(x: number, z: number): RoadNode | null {

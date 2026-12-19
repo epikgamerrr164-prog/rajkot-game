@@ -3,7 +3,7 @@ import { overlapsNanavatiBrts } from './NanavatiBrtsSite';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type * as CANNON from 'cannon-es';
 import type { AreaData, OsmChunk, RoadData } from '../types/world';
-import type { PhysicsWorld } from '../physics/PhysicsWorld';
+import { COLLISION_GROUPS, type PhysicsWorld } from '../physics/PhysicsWorld';
 import type { NearestCarriageway, RoadClearance } from './RoadClearance';
 import {
   RUNWAY,
@@ -1024,7 +1024,8 @@ export class InfrastructureBuilder {
         const mz = (z1 + z2) * 0.5;
         const seed = Math.abs(Math.round(mx + mz));
 
-        if (r.highway === 'tertiary' && segLen > 24 && seed % 7 === 0) {
+        if (r.highway === 'tertiary' && !r.bridge && !r.elevations?.length &&
+            !r.layer && segLen > 24 && seed % 7 === 0) {
           speedBreakers.push({ x: mx, z: mz, w: r.width * 0.88, yaw });
         }
         if (isMajor && seed % 9 === 0) {
@@ -1125,6 +1126,9 @@ export class InfrastructureBuilder {
       const sbGeo = new THREE.BoxGeometry(1, 0.1, 0.65);
       const inst = new THREE.InstancedMesh(sbGeo, this.hazardYellowMat, speedBreakers.length);
       speedBreakers.forEach((sb, idx) => {
+        bodies.push(this.physics.addStaticBox(
+          sb.x, 0.07, sb.z, sb.w * 0.5, 0.05, 0.325, sb.yaw, 0, COLLISION_GROUPS.GROUND
+        ));
         dummy.position.set(sb.x, 0.07, sb.z);
         dummy.rotation.set(0, sb.yaw, 0);
         dummy.scale.set(sb.w, 1, 1);

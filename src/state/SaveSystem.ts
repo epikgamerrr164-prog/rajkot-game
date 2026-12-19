@@ -13,7 +13,6 @@ export interface SavedVehiclePose {
   y: number;
   z: number;
   yaw: number;
-  fuel?: number;
 }
 
 export interface SavedHomeState {
@@ -34,8 +33,7 @@ export interface RajkotSaveData {
   health?: number;
   stamina?: number;
   vehicleId: string | null;
-  vehiclePos?: { x: number; y: number; z: number; yaw: number } | null;
-  vehicleFuel?: number;
+  vehiclePos?: { x: number; y: number; z: number; yaw: number; engineOn?: boolean; headlightsOn?: boolean | null } | null;
   parkedVehicles?: Record<string, SavedVehiclePose>;
   homeState?: SavedHomeState;
   timeHours: number;
