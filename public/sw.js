@@ -1,6 +1,6 @@
 /* Bump this version when deploying changed non-hashed world/model assets.
  * Never delete localStorage or IndexedDB saves. No background city prefetch. */
-const VERSION = 'rajkot-mobile-v7';
+const VERSION = 'rajkot-mobile-v8';
 const SHELL = VERSION + '-shell';
 const RUNTIME = VERSION + '-runtime';
 const MAX_BYTES = 64 * 1024 * 1024;

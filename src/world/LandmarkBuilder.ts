@@ -133,7 +133,7 @@ export class LandmarkBuilder {
   constructor(physics: PhysicsWorld, waterMat: THREE.MeshPhysicalMaterial) {
     this.physics = physics;
     this.nanavati = new NanavatiChowk(physics);
-    this.raceCourseBuildings = new RaceCourseBuildings();
+    this.raceCourseBuildings = new RaceCourseBuildings(physics);
     this.waterMat = waterMat;
 
     this.creamStoneMat = new THREE.MeshStandardMaterial({ color: 0xe6dac3, roughness: 0.78, metalness: 0.04 });
@@ -488,7 +488,8 @@ export class LandmarkBuilder {
     chunk: OsmChunk,
     buildingsGroup: THREE.Group,
     farGroup: THREE.Group,
-    bodies: CANNON.Body[]
+    bodies: CANNON.Body[],
+    renderedBuildingIds?: Set<number>
   ): void {
     const key = chunk.meta.district;
 
@@ -520,7 +521,7 @@ export class LandmarkBuilder {
       this.buildOldAirportTerminal(chunk, buildingsGroup, farGroup, bodies);
     }
 
-    this.raceCourseBuildings.buildChunk(chunk, buildingsGroup);
+    this.raceCourseBuildings.buildChunk(chunk, buildingsGroup, farGroup, bodies, renderedBuildingIds);
 
     // Major source-verified Rajkot places reconstructions for this chunk.
     for (const spec of MAJOR_PLACE_SPECS) {

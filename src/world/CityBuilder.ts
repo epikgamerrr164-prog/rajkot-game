@@ -460,8 +460,12 @@ export class CityBuilder {
       utilityPlacements,
       wireSegments
     );
+    const selectedBuildings = ENABLE_GENERIC_CITY_BUILDINGS
+      ? chunk.buildings
+      : selectNeighborhoodBuildings(chunk, this.map);
+    const renderedIds = new Set(selectedBuildings.map((b) => b.id));
     const renderedBldgs = this.buildBuildings(
-      ENABLE_GENERIC_CITY_BUILDINGS ? chunk.buildings : selectNeighborhoodBuildings(chunk, this.map),
+      selectedBuildings,
       roadClearance,
       buildingsGroup,
       farGroup,
@@ -495,7 +499,7 @@ export class CityBuilder {
     }
     this.buildStreetLamps(lampPlacements, detailGroup);
     this.buildUtilityPolesAndWires(utilityPlacements, wireSegments, detailGroup);
-    this.landmarkBuilder.buildChunkLandmarks(chunk, buildingsGroup, farGroup, bodies);
+    this.landmarkBuilder.buildChunkLandmarks(chunk, buildingsGroup, farGroup, bodies, renderedIds);
 
     const lampPositions = lampPlacements.map((l) => l.pos);
 

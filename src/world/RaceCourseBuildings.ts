@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { BuildingData, OsmChunk } from '../types/world';
+import type * as CANNON from 'cannon-es';
+import type { BuildingData, OsmChunk, RoadData } from '../types/world';
+import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import {
   RACE_COURSE_BUILDINGS,
   createComplexHeaderTexture,
@@ -106,6 +108,102 @@ function findRoadFacingEdge(b: BuildingData): FrontagePlacement | null {
   return best;
 }
 
+/** Recedes front-wall vertices slightly off adjacent road carriageways while preserving the building volume. */
+function recedeRingFromRoads(ring: readonly [number, number][], roads: readonly RoadData[]): [number, number][] {
+  if (ring.length < 3) return [];
+  let cx = 0;
+  let cz = 0;
+  for (const [x, z] of ring) {
+    cx += x;
+    cz += z;
+  }
+  cx /= ring.length;
+  cz /= ring.length;
+
+  const vehicleRoads = roads.filter(
+    (r) =>
+      (r.layer ?? 0) >= 0 &&
+      !r.bridge &&
+      !['footway', 'path', 'pedestrian', 'cycleway'].includes(r.highway)
+  );
+
+  return ring.map(([vx, vz]): [number, number] => {
+    let x = vx;
+    let z = vz;
+    for (const r of vehicleRoads) {
+      const req = r.width * 0.5 + 1.35;
+      for (let i = 0; i < r.points.length - 1; i++) {
+        const [ax, az] = r.points[i];
+        const [bx, bz] = r.points[i + 1];
+        const dx = bx - ax;
+        const dz = bz - az;
+        const l2 = dx * dx + dz * dz;
+        const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)) : 0;
+        const px = ax + dx * t;
+        const pz = az + dz * t;
+        const dist = Math.hypot(x - px, z - pz);
+        if (dist < req) {
+          let ux = cx - px;
+          let uz = cz - pz;
+          const uLen = Math.hypot(ux, uz);
+          if (uLen > 0.05) {
+            ux /= uLen;
+            uz /= uLen;
+            x = px + ux * req;
+            z = pz + uz * req;
+          }
+        }
+      }
+    }
+    return [x, z];
+  });
+}
+
+function computeObb(ring: readonly [number, number][]): { cx: number; cz: number; hx: number; hz: number; yaw: number } {
+  let angle = 0;
+  let maxLen = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const [ax, az] = ring[i];
+    const [bx, bz] = ring[(i + 1) % ring.length];
+    const l = Math.hypot(bx - ax, bz - az);
+    if (l > maxLen) {
+      maxLen = l;
+      angle = Math.atan2(bz - az, bx - ax);
+    }
+  }
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+  for (const [x, z] of ring) {
+    const u = x * cos + z * sin;
+    const v = -x * sin + z * cos;
+    if (u < minU) minU = u;
+    if (u > maxU) maxU = u;
+    if (v < minV) minV = v;
+    if (v > maxV) maxV = v;
+  }
+  const midU = (minU + maxU) * 0.5;
+  const midV = (minV + maxV) * 0.5;
+  return {
+    cx: midU * cos - midV * sin,
+    cz: midU * sin + midV * cos,
+    hx: Math.max(0.5, (maxU - minU) * 0.5),
+    hz: Math.max(0.5, (maxV - minV) * 0.5),
+    yaw: -angle,
+  };
+}
+
+function ringSpan(ring: readonly [number, number][]): { minX: number; maxX: number; minZ: number; maxZ: number } {
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const [x, z] of ring) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  return { minX, maxX, minZ, maxZ };
+}
+
 /**
  * Renders verified Race Course perimeter building facades, ground-floor shopfronts,
  * canopy awnings, rooftop complex nameboards and Akashvani tower on exact mapped footprints.
@@ -115,6 +213,8 @@ export class RaceCourseBuildings {
   private readonly staticMaterials = new Map<string, THREE.MeshStandardMaterial>();
   private readonly upperMaterials = new Map<string, THREE.MeshStandardMaterial>();
   private readonly beaconMaterials: THREE.MeshStandardMaterial[] = [];
+
+  constructor(private readonly physics: PhysicsWorld) {}
 
   private getSolidMat(color: string, roughness = 0.72, metalness = 0.15): THREE.MeshStandardMaterial {
     const k = `${color}:${roughness}:${metalness}`;
@@ -138,7 +238,13 @@ export class RaceCourseBuildings {
     }
   }
 
-  public buildChunk(chunk: OsmChunk, near: THREE.Group): void {
+  public buildChunk(
+    chunk: OsmChunk,
+    near: THREE.Group,
+    far: THREE.Group,
+    bodies: CANNON.Body[],
+    renderedIds?: Set<number>
+  ): void {
     const key = chunk.meta.district;
     if (!RC_CHUNKS.has(key)) return;
 
@@ -181,15 +287,87 @@ export class RaceCourseBuildings {
     };
 
     for (const spec of specs) {
-      const b = byId.get(spec.buildingId);
-      if (!b) continue;
-      const edge = findRoadFacingEdge(b);
+      const rawB = byId.get(spec.buildingId);
+      if (!rawB) continue;
+
+      let effectiveB: BuildingData = rawB;
+      const alreadyRendered = Boolean(renderedIds?.has(rawB.id));
+      const baseH = rawB.minHeight ?? 0;
+      const totalH = Math.max(4.5, rawB.height - baseH);
+
+      // If CityBuilder's RoadClearance filter culled the host footprint, extrude a solid 3D
+      // building body recessed cleanly behind the sidewalk curb so signage never floats.
+      if (!alreadyRendered) {
+        const adjRing = recedeRingFromRoads(rawB.ring, chunk.roads);
+        const sp = ringSpan(adjRing);
+        const sx = sp.maxX - sp.minX;
+        const sz = sp.maxZ - sp.minZ;
+        if (adjRing.length < 3 || sx < 4 || sz < 4) continue;
+
+        effectiveB = { ...rawB, ring: adjRing };
+        const shape = new THREE.Shape();
+        shape.moveTo(adjRing[0][0], -adjRing[0][1]);
+        for (let i = 1; i < adjRing.length; i++) shape.lineTo(adjRing[i][0], -adjRing[i][1]);
+        shape.closePath();
+
+        const shellGeo = new THREE.ExtrudeGeometry(shape, { depth: totalH, bevelEnabled: false, steps: 1 });
+        shellGeo.rotateX(-Math.PI / 2);
+        if (baseH > 0) shellGeo.translate(0, baseH, 0);
+
+        const uv = shellGeo.getAttribute('uv');
+        const pos = shellGeo.getAttribute('position');
+        const norm = shellGeo.getAttribute('normal');
+        for (let i = 0; i < uv.count; i++) {
+          if (Math.abs(norm.getY(i)) > 0.7) {
+            uv.setXY(i, 0.02, 0.02);
+          } else {
+            const horiz = pos.getX(i) * norm.getZ(i) - pos.getZ(i) * norm.getX(i);
+            uv.setXY(i, horiz / 11.5, (pos.getY(i) - baseH) / Math.max(12, totalH));
+          }
+        }
+        uv.needsUpdate = true;
+
+        const uKeySide = `upperSide:${spec.buildingId}`;
+        let sideWallMat = this.upperMaterials.get(uKeySide);
+        if (!sideWallMat) {
+          const wallTex = createUpperFacadeTexture(spec.wallColor, spec.accentColor, spec.kind);
+          sideWallMat = new THREE.MeshStandardMaterial({
+            map: wallTex,
+            roughness: spec.kind === 'retail' || spec.kind === 'bank' ? 0.42 : 0.68,
+            metalness: spec.kind === 'retail' || spec.kind === 'bank' ? 0.2 : 0.08,
+          });
+          this.upperMaterials.set(uKeySide, sideWallMat);
+        }
+        const roofMat = this.getSolidMat('#5b6470', 0.86, 0.05);
+        const shellMesh = new THREE.Mesh(shellGeo, [roofMat, sideWallMat]);
+        shellMesh.castShadow = true;
+        shellMesh.receiveShadow = true;
+        group.add(shellMesh);
+
+        // Oriented collider + far LOD proxy aligned cleanly to footprint edge
+        const obb = computeObb(adjRing);
+        bodies.push(
+          this.physics.addStaticBox(
+            obb.cx,
+            baseH + totalH * 0.5,
+            obb.cz,
+            obb.hx * 0.96,
+            totalH * 0.5,
+            obb.hz * 0.96,
+            obb.yaw
+          )
+        );
+        const farBox = new THREE.Mesh(new THREE.BoxGeometry(obb.hx * 2, totalH, obb.hz * 2), this.getSolidMat(spec.wallColor, 0.85, 0.05));
+        farBox.position.set(obb.cx, baseH + totalH * 0.5, obb.cz);
+        farBox.rotation.y = obb.yaw;
+        far.add(farBox);
+      }
+
+      const edge = findRoadFacingEdge(effectiveB);
       if (!edge) continue;
 
       const sin = Math.sin(edge.yaw);
       const cos = Math.cos(edge.yaw);
-      const baseH = b.minHeight ?? 0;
-      const totalH = Math.max(4.5, b.height - baseH);
       const usableW = Math.max(5.2, Math.min(edge.length - 0.12, 82));
       const shopH = Math.min(3.9, totalH * 0.62);
 
@@ -295,12 +473,12 @@ export class RaceCourseBuildings {
       if (spec.broadcastMast) {
         let cx = 0;
         let cz = 0;
-        for (const [rx, rz] of b.ring) {
+        for (const [rx, rz] of effectiveB.ring) {
           cx += rx;
           cz += rz;
         }
-        cx /= b.ring.length;
-        cz /= b.ring.length;
+        cx /= effectiveB.ring.length;
+        cz /= effectiveB.ring.length;
         const baseY = baseH + totalH;
         for (let seg = 0; seg < 6; seg++) {
           const segH = 4.5;
