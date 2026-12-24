@@ -1699,12 +1699,12 @@ function paintBrtsFence(ctx: CanvasRenderingContext2D, w: number, h: number): vo
 }
 
 export const NANAVATI_ART = {
-  brtsStationName: { w: 768, h: 320, paint: ((c, w, h) => {
+  brtsStationName: { w: 1024, h: 256, paint: ((c, w, h) => {
     c.fillStyle = '#4e6f95'; c.fillRect(0, 0, w, h);
-    c.fillStyle = '#6889ad'; c.fillRect(0, 0, w, h * 0.06);
-    c.fillRect(0, h * 0.94, w, h * 0.06);
-    text(c, 'નાણાવટી ચોક', w / 2, h * 0.39, w * 0.88, h * 0.38, '#f8fafc', { family: GUJ, weight: 700 });
-    text(c, 'ગાંધીગ્રામ', w / 2, h * 0.76, w * 0.74, h * 0.23, '#e2e8f0', { family: GUJ, weight: 600 });
+    c.fillStyle = '#6889ad'; c.fillRect(0, 0, w, h * 0.07);
+    c.fillRect(0, h * 0.93, w, h * 0.07);
+    text(c, 'નાણાવટી ચોક', w / 2, h * 0.39, w * 0.88, h * 0.40, '#f8fafc', { family: GUJ, weight: 700 });
+    text(c, 'ગાંધીગ્રામ', w / 2, h * 0.76, w * 0.74, h * 0.24, '#e2e8f0', { family: GUJ, weight: 600 });
   }) as ArtPainter },
   brtsStationInfo: { w: 384, h: 640, paint: ((c, w, h) => {
     c.fillStyle = '#c02d28'; c.fillRect(0, 0, w, h);

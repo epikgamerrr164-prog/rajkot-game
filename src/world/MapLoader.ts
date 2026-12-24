@@ -8,6 +8,7 @@ import type {
 } from '../types/world';
 import { ChunkCache } from './ChunkCache';
 import { ManualCorrectionsStore } from './ManualCorrections';
+import { flareNanavatiBrtsRoad } from './NanavatiBrtsSite';
 
 export interface RoadEdge {
   to: string;
@@ -117,12 +118,12 @@ export class MapLoader {
       if (!rawRoad.points || rawRoad.points.length < 2) continue;
       // Overview strips defaults for a few optional fields – restore them
       const patchedName = roadNamePatches.get(rawRoad.id);
-      const road: RoadData = {
+      const road: RoadData = flareNanavatiBrtsRoad({
         ...rawRoad,
         name: patchedName !== undefined ? patchedName : rawRoad.name,
         lanes: rawRoad.lanes ?? 2,
         layer: rawRoad.layer ?? 0,
-      };
+      });
       this.allRoads.push(road);
       this.insertSpatial(this.roadCells, road, road.points);
       this.addRoadToGraph(road);
@@ -268,7 +269,7 @@ export class MapLoader {
     return {
       ...raw,
       buildings: patched.buildings,
-      roads: patched.roads,
+      roads: patched.roads.map(flareNanavatiBrtsRoad),
       pois: patched.pois,
     };
   }

@@ -4,6 +4,7 @@ import type * as CANNON from 'cannon-es';
 import type { BuildingData, OsmChunk, PoiData, RoadData } from '../types/world';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import { NanavatiChowk } from './NanavatiChowk';
+import { RaceCourseBuildings } from './RaceCourseBuildings';
 
 type MajorPlaceStyle = 'heritage' | 'terminal' | 'institution' | 'hall' | 'temple' | 'cinema' | 'mosque';
 
@@ -112,6 +113,7 @@ class PartBatcher {
 export class LandmarkBuilder {
   private readonly physics: PhysicsWorld;
   private readonly nanavati: NanavatiChowk;
+  private readonly raceCourseBuildings: RaceCourseBuildings;
 
   private readonly creamStoneMat: THREE.MeshStandardMaterial;
   private readonly warmSandstoneMat: THREE.MeshStandardMaterial;
@@ -131,6 +133,7 @@ export class LandmarkBuilder {
   constructor(physics: PhysicsWorld, waterMat: THREE.MeshPhysicalMaterial) {
     this.physics = physics;
     this.nanavati = new NanavatiChowk(physics);
+    this.raceCourseBuildings = new RaceCourseBuildings();
     this.waterMat = waterMat;
 
     this.creamStoneMat = new THREE.MeshStandardMaterial({ color: 0xe6dac3, roughness: 0.78, metalness: 0.04 });
@@ -162,6 +165,7 @@ export class LandmarkBuilder {
 
   public updateNightEmissive(nightFactor: number): void {
     this.nanavati.updateNightEmissive(nightFactor);
+    this.raceCourseBuildings.updateNightEmissive(nightFactor);
     const glow = Math.max(0, nightFactor);
     for (const m of this.lanternMats) {
       m.emissiveIntensity = m === this.windowDarkMat ? glow * 0.95 : 0.25 + glow * 2.2;
@@ -515,6 +519,8 @@ export class LandmarkBuilder {
     } else if (key === 'c_-2_-2') {
       this.buildOldAirportTerminal(chunk, buildingsGroup, farGroup, bodies);
     }
+
+    this.raceCourseBuildings.buildChunk(chunk, buildingsGroup);
 
     // Major source-verified Rajkot places reconstructions for this chunk.
     for (const spec of MAJOR_PLACE_SPECS) {
